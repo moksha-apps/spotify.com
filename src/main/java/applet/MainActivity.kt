@@ -49,9 +49,16 @@ class MainActivity : ComponentActivity() {
     private var album by mutableStateOf<Album?>(null)
     private var albumKey: String? = null
     private var albumView = AlbumViewState()
+    private var browse: Browse? = null
+    private var searching by mutableStateOf(false)
+    private fun leaveSearch() {
+        if (browse?.back() != true) searching = false
+    }
     private var profilesOpen by mutableStateOf(false)
     private val dismissProfiles = object : OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() { profilesOpen = false }
+        override fun handleOnBackPressed() {
+            if (searching) leaveSearch() else profilesOpen = false
+        }
     }
     private var resumed by mutableStateOf(false)
     private var visited by mutableStateOf(false)
@@ -76,7 +83,12 @@ class MainActivity : ComponentActivity() {
                 val client = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = profile)
                 session = client
                 root.removeAllViews()
-                client.mount("main", root, foreground(), canvas.toArgb(), SiteOptions(protectedMedia = true)) { }
+                val catalogueHost = FrameLayout(this@MainActivity)
+                root.addView(catalogueHost)
+                val playerHost = FrameLayout(this@MainActivity)
+                root.addView(playerHost)
+                browse = Browse(client, catalogueHost, scope)
+                client.mount("main", playerHost, foreground(), canvas.toArgb(), SiteOptions(protectedMedia = true)) { }
                 ready = true
                 busy = false
                 watchAlbum(client)
@@ -104,6 +116,8 @@ class MainActivity : ComponentActivity() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                searching = false
+                browse = null
                 session?.close()
                 session = null
                 album = null
@@ -240,14 +254,20 @@ class MainActivity : ComponentActivity() {
 
     @Composable private fun Accounts() {
         val current = album
-        SideEffect { dismissProfiles.isEnabled = profilesOpen && current != null }
+        SideEffect { dismissProfiles.isEnabled = searching || (profilesOpen && current != null) }
+        if (searching && ready) {
+            browse?.Screen(::leaveSearch, ::visit)
+            return
+        }
         if (current != null && !profilesOpen) {
             val focus = androidx.compose.ui.platform.LocalFocusManager.current
             val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
             Column(Modifier.fillMaxSize().background(canvas).safeDrawingPadding().imePadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp)) {
                 if (!typing) Row(verticalAlignment = Alignment.CenterVertically) {
-                    BasicText("Spotify", Modifier.weight(1f), TextStyle(mint, 22.sp, FontWeight.Bold))
+                    Box(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Button("Search") { focus.clearFocus(force = true); searching = true }
+                    }
                     Box(Modifier.weight(1f)) {
                         Button("Profile ${active + 1}") { profilesOpen = true }
                     }
@@ -278,6 +298,7 @@ class MainActivity : ComponentActivity() {
             if (ready) Button("Open Spotify player", true, ::visit)
             else if (busy) BasicText("Opening profile…", style = TextStyle(secondary, 16.sp))
             else Button("Reconnect", true) { recreate() }
+            if (ready) Button("Search albums") { searching = true }
             error?.let { BasicText(it, Modifier.padding(vertical = 16.dp), TextStyle(Color(0xffffb7a7), 16.sp)) }
             Spacer(Modifier.height(32.dp))
             BasicText("Switching profiles closes the current player.", style = TextStyle(secondary, 14.sp))

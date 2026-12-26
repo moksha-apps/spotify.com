@@ -46,9 +46,34 @@ function album(body: Element) {
   return { album: JSON.stringify({ id, title, byline, tracks }) };
 }
 
+function results(body: Element) {
+  const location = body.ownerDocument.location;
+  if (location.origin !== 'https://open.spotify.com') return { payload: '' };
+  const route = /^\/(?:intl-[a-z-]+\/)?search\/album\/([^/]+)\/?$/.exec(location.pathname);
+  if (!route) return { payload: album(body).album };
+  let term: string;
+  try { term = decodeURIComponent(route[1]); } catch { return { payload: '' }; }
+  const page = body.querySelector('[data-testid="search-page"]');
+  const input = page?.querySelector<HTMLInputElement>('input[data-testid="search-input"]');
+  const container = page?.querySelector('[data-testid="infinite-scroll-list"]');
+  if (!container || !input || input.value !== term) return { payload: '' };
+  const hits = new Map<string, { id: string; title: string; byline: string }>();
+  for (const row of container.querySelectorAll(':scope > [role="group"]')) {
+    const titleNode = row.querySelector('p[id^="listrow-title-"]');
+    const id = /^listrow-title-([A-Za-z0-9]{22})$/.exec(titleNode?.id ?? '')?.[1];
+    const title = text(titleNode);
+    if (!id || !title) continue;
+    const byline = text(titleNode?.parentElement?.nextElementSibling ?? null);
+    hits.set(id, { id, title, byline });
+    if (hits.size >= 30) break;
+  }
+  return { payload: hits.size ? JSON.stringify({ term, hits: [...hits.values()] }) : '' };
+}
+
 startAgent(definePageModule({
   controls: { playback },
   readers: {
+    results: list({ root: 'html', items: 'body', key: () => 'browse', read: results }),
     catalogue: list({
       root: 'html', items: 'body', key: () => 'visible-album', read: album,
     }),

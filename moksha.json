@@ -12,6 +12,11 @@
       "id": "main",
       "startUrl": "https://open.spotify.com/",
       "lazy": false
+    },
+    {
+      "id": "browse",
+      "startUrl": "https://open.spotify.com/search",
+      "lazy": true
     }
   ],
   "routes": [
@@ -26,6 +31,12 @@
       "context": "main",
       "fields": {
         "album": "string"
+      }
+    },
+    "results": {
+      "context": "browse",
+      "fields": {
+        "payload": "string"
       }
     }
   },

@@ -32,7 +32,10 @@ internal data class Album(val id: String, val title: String, val artist: String,
 private fun decodeAlbum(json: String): Album? {
     val raw = Bindings.Row_catalogue(json).field_album
     if (raw.isBlank()) return null
-    val album = JSONObject(raw)
+    return parseAlbum(JSONObject(raw))
+}
+
+internal fun parseAlbum(album: JSONObject): Album {
     val rows = album.getJSONArray("tracks")
     val tracks = List(rows.length()) { i ->
         val row = rows.getJSONObject(i)
