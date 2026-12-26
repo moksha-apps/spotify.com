@@ -9,8 +9,9 @@ export function playback(request: Request, document: Document) {
   if (document.location.origin !== 'https://open.spotify.com') return {};
   const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
   if (request.action === 'stopLocal') {
-    for (const element of media) if (!element.paused) element.pause();
-    return {};
+    const playing = media.filter(element => !element.paused && element.remote?.state !== 'connected');
+    for (const element of playing) element.pause();
+    return { paused: playing.filter(element => element.paused).length };
   }
   const root = document.querySelector('[data-testid="npv-container"]');
   const item = root?.querySelector<HTMLAnchorElement>(

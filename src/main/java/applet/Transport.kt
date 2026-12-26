@@ -39,6 +39,14 @@ private data class TransportState(
     val next: Boolean, val back: Boolean,
 )
 
+private fun TransportState.confirms(action: String, before: TransportState): Boolean {
+    if (action == "Play" || action == "Pause") return generation == before.generation && label != action
+    if (generation != before.generation) return true
+    // Previous can restart the current item instead of selecting another one.
+    return action == "Previous" && elapsed in setOf("0:00", "0:01", "0:02") &&
+        before.elapsed !in setOf("0:00", "0:01", "0:02")
+}
+
 private suspend fun Session.readTransport(): TransportState? {
     val result = transport(JSONObject())
     if (!result.has("generation")) return null
@@ -56,6 +64,7 @@ private suspend fun Session.readTransport(): TransportState? {
     var sendCommand by remember(client) { mutableStateOf<((String, TransportState) -> Unit)?>(null) }
     LaunchedEffect(client, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var awaiting: Pair<String, TransportState>? = null
             val requests = kotlinx.coroutines.channels.Channel<Pair<String, TransportState>>(1)
             sendCommand = { action, expected ->
                 if (expected == state && !pending && requests.trySend(action to expected).isSuccess) pending = true
@@ -70,18 +79,17 @@ private suspend fun Session.readTransport(): TransportState? {
                         if (request != null) {
                             val (action, expected) = request
                             val input = JSONObject().put("action", action).put("generation", expected.generation)
+                            awaiting = request
                             val sent = client.transport(input).optBoolean("dispatched")
                             if (sent) delay(650)
-                            val result = client.readTransport()
-                            uncertain = !sent || result == null || when (action) {
-                                "Play", "Pause" -> result.generation != expected.generation || result.label == action
-                                else -> result.generation == expected.generation
-                            }
-                            state = result
-                            pending = false
-                        } else {
-                            state = client.readTransport()
                         }
+                        val result = client.readTransport()
+                        awaiting?.let { (action, expected) ->
+                            uncertain = result?.confirms(action, expected) != true
+                            if (!uncertain) awaiting = null
+                        }
+                        state = result
+                        if (request != null) pending = false
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
