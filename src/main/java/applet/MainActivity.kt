@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
     private var albumFailed by mutableStateOf(false)
     private var albumJob: Job? = null
     private var album by mutableStateOf<Album?>(null)
-    private var albumKey: Pair<String, String>? = null
+    private var albumKey: String? = null
     private var albumView = AlbumViewState()
     private var profilesOpen by mutableStateOf(false)
     private val dismissProfiles = object : OnBackPressedCallback(false) {
@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
                 client.observeAlbum { next ->
                     if (session === client) {
                         if (next != null) {
-                            val key = next.title to next.artist
+                            val key = next.id
                             if (albumKey != key) {
                                 albumKey = key
                                 albumView = AlbumViewState()

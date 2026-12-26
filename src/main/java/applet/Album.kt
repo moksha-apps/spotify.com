@@ -26,8 +26,8 @@ import computer.nirvana.moksha.sdk.FeedState
 import computer.nirvana.moksha.sdk.Session
 import org.json.JSONObject
 
-internal data class Track(val number: String, val name: String, val artists: String, val duration: String)
-internal data class Album(val title: String, val artist: String, val tracks: List<Track>)
+internal data class Track(val id: String, val number: String, val name: String, val artists: String, val duration: String)
+internal data class Album(val id: String, val title: String, val artist: String, val tracks: List<Track>)
 
 private fun decodeAlbum(json: String): Album? {
     val raw = Bindings.Row_catalogue(json).field_album
@@ -36,9 +36,9 @@ private fun decodeAlbum(json: String): Album? {
     val rows = album.getJSONArray("tracks")
     val tracks = List(rows.length()) { i ->
         val row = rows.getJSONObject(i)
-        Track(row.getString("number"), row.getString("name"), row.getString("artists"), row.getString("duration"))
+        Track(row.getString("id"), row.getString("number"), row.getString("name"), row.getString("artists"), row.getString("duration"))
     }
-    return Album(album.getString("title"), album.getString("byline"), tracks)
+    return Album(album.getString("id"), album.getString("title"), album.getString("byline"), tracks)
 }
 
 internal suspend fun Session.observeAlbum(update: (Album?) -> Unit) {
@@ -100,10 +100,10 @@ internal class AlbumViewState {
         if (matches.isEmpty()) {
             item("empty") { BasicText("No matches in the loaded tracks", style = TextStyle(quiet, 15.sp)) }
         }
-        items(matches, key = { (index, track) -> "$index-${track.name}" }) { (_, track) ->
+        items(matches, key = { (index, track) -> "$index-${track.id}" }) { (_, track) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 12.dp).semantics(mergeDescendants = true) {},
                 verticalAlignment = Alignment.CenterVertically) {
-                BasicText(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
+                if (track.number.isNotBlank()) BasicText(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
                 Column(Modifier.weight(1f)) {
                     BasicText(track.name, style = TextStyle(Color.White, 16.sp, FontWeight.Medium))
                     if (track.artists.isNotBlank()) {
