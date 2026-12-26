@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
     private var count by mutableIntStateOf(1)
     private var busy by mutableStateOf(true)
     private var error by mutableStateOf<String?>(null)
+    private var album by mutableStateOf<Album?>(null)
     private var ready by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,6 +65,15 @@ class MainActivity : ComponentActivity() {
                 client.mount("main", root, foreground(), canvas.toArgb()) { }
                 ready = true
                 busy = false
+                scope.launch {
+                    try {
+                        client.observeAlbum { if (session === client) album = it }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (session === client) album = null
+                    }
+                }
                 client.onSignal { signal ->
                     if (signal is SessionSignal.Website && !signal.visible && session === client) {
                         scope.launch {
@@ -86,6 +96,7 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) {
                 session?.close()
                 session = null
+                album = null
                 ready = false
                 busy = false
                 error = "Couldn't open this isolated profile. Update Android System WebView and retry."
@@ -136,6 +147,7 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             session = null
+            album = null
             previous?.close()
             recreate()
         }
@@ -181,6 +193,7 @@ class MainActivity : ComponentActivity() {
                 if (index != active) Button("Switch to profile ${index + 1}") { switchTo(index) }
             }
             Button("Add profile") { switchTo(count) }
+            album?.let { AlbumDetails(it) }
         }
     }
 

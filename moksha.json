@@ -21,7 +21,14 @@
   "capabilities": [
     "diagnostics"
   ],
-  "feeds": {},
+  "feeds": {
+    "catalogue": {
+      "context": "main",
+      "fields": {
+        "album": "string"
+      }
+    }
+  },
   "commands": {},
   "services": [],
   "classification": "memory"

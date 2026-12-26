@@ -36,3 +36,9 @@ Create then Playlist immediately created an empty list with an automatic name. T
 The private owner's menu included Edit details, Delete, Make public, Invite collaborators, taste exclusion, Move to folder, Share and desktop handoff. Move to folder opened a second menu with Create folder. No invitation sent, no folders created and no deletion attempted. Playlist track edits remain unverified.
 
 Browse then Audiobooks led to a genre hub with releases, editorial playlists, author links and recommendations. A book used the same show route as a podcast. Check cover and chapter controls before choosing the layout. The detail offered Save, Download, description expansion, a trailer button, ratings and recommendations. Main and chapter controls reported unavailable independently of the trailer. Load more chapters increased the number of play controls from seven to thirteen. A chapter is not playable merely because it has a button. An author page showed Follow, Audiobooks, About and per-book save, download and link controls.
+
+## Album field check
+
+A second album confirmed the desktop album page marker and entity header. Use the header's h1 and creator link. The track list included a grid header at row index one. Subtract that header only on this layout. One track listed four artist links. Read its internal track link separately, then its artist links and final time cell. A row's position distinguishes repeated recordings. Verify a separate layout before applying this rule to phones.
+
+The first Compose reader shows up to 50 currently mounted tracks after leaving a visible album. It omits duration when the final cell contains something other than a timestamp. It cannot establish completeness for a virtualized album. An absent grid supplies no list. No automatic navigation or media request occurs.
