@@ -242,6 +242,7 @@ class MainActivity : ComponentActivity() {
         val current = album
         SideEffect { dismissProfiles.isEnabled = profilesOpen && current != null }
         if (current != null && !profilesOpen) {
+            val focus = androidx.compose.ui.platform.LocalFocusManager.current
             val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
             Column(Modifier.fillMaxSize().background(canvas).safeDrawingPadding().imePadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp)) {
@@ -255,7 +256,10 @@ class MainActivity : ComponentActivity() {
                 AlbumDetails(current, albumView, Modifier.weight(1f))
                 error?.let { BasicText(it, style = TextStyle(secondary, 15.sp)) }
                 if (!typing) PlayerControls()
-                if (!typing) Button("Return to player", true, ::visit)
+                if (!typing) Button("Return to player", true) {
+                    focus.clearFocus(force = true)
+                    visit()
+                }
             }
             return
         }
