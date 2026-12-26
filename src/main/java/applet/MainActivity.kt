@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import computer.nirvana.moksha.client.SessionSignal
 import computer.nirvana.moksha.runtime.DebugControls
+import computer.nirvana.moksha.runtime.SiteOptions
 import computer.nirvana.moksha.runtime.WebsiteSheet
 import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
@@ -64,7 +65,7 @@ class MainActivity : ComponentActivity() {
                 val client = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = profile)
                 session = client
                 root.removeAllViews()
-                client.mount("main", root, foreground(), canvas.toArgb()) { }
+                client.mount("main", root, foreground(), canvas.toArgb(), SiteOptions(protectedMedia = true)) { }
                 ready = true
                 busy = false
                 watchAlbum(client)

@@ -42,3 +42,11 @@ Browse then Audiobooks led to a genre hub with releases, editorial playlists, au
 A second album confirmed the desktop album page marker and entity header. Use the header's h1 and creator link. The track list included a grid header at row index one. Read the visible number cell when numeric. A grid position can include disc separators. One track listed four artist links. Read its internal track link separately, then its artist links and final time cell. Preserve repeated recordings as separate rows. Verify a separate layout before applying this rule to phones.
 
 The first Compose reader shows up to 50 currently mounted tracks after leaving a visible album. It omits duration when the final cell contains something other than a timestamp. It cannot establish completeness for a virtualized album. An absent grid supplies no list. No automatic navigation or media request occurs.
+
+## Android phone observations
+
+On the default mobile layout, Home had an Open App link and a menu in the top right. Menu then Log in opened the Spotify account page. The page offered email, phone, Google, Facebook and Apple. Continue with Google led to the Google Accounts origin and returned to the player. A redirect alone does not establish account proof.
+
+The first phone build showed Playback disabled after the return. The notice lists protected content, incompatible browsers and private browsing as possible explanations. It does not identify which cause applies. Keep the site accessible and report the notice. Do not present a successful sign-in or a playing item based on navigation alone.
+
+To check the new opt-in, open the player, verify the permission prompt names the player origin, and check what happens after the decision. Test a cold start as well as a return from sign-in. If the site starts before the native screen reveals it, the browser should wait until the site is visible before asking. A platform grant does not confirm service entitlement or audio output.
