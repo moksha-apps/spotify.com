@@ -17,8 +17,8 @@ import computer.nirvana.moksha.sdk.FeedState
 import computer.nirvana.moksha.sdk.Session
 import org.json.JSONObject
 
-internal data class Track(val number: Int, val name: String, val artists: String, val duration: String)
-internal data class Album(val id: String, val title: String, val artist: String, val tracks: List<Track>)
+internal data class Track(val number: String, val name: String, val artists: String, val duration: String)
+internal data class Album(val title: String, val artist: String, val tracks: List<Track>)
 
 private fun decodeAlbum(json: String): Album? {
     val raw = Bindings.Row_catalogue(json).field_album
@@ -27,15 +27,16 @@ private fun decodeAlbum(json: String): Album? {
     val rows = album.getJSONArray("tracks")
     val tracks = List(rows.length()) { i ->
         val row = rows.getJSONObject(i)
-        Track(row.getInt("index"), row.getString("name"), row.getString("artists"), row.getString("duration"))
+        Track(row.getString("number"), row.getString("name"), row.getString("artists"), row.getString("duration"))
     }
-    return Album(album.getString("id"), album.getString("title"), album.getString("byline"), tracks)
+    return Album(album.getString("title"), album.getString("byline"), tracks)
 }
 
 internal suspend fun Session.observeAlbum(update: (Album?) -> Unit) {
     val query = Query("main", "catalogue", emptyMap(), "memory", listOf("album"), "memory")
     observe(query, Bounds(0, 1), ::decodeAlbum).use { subscription ->
         subscription.states.collect { state ->
+            if (state is FeedState.Failed) error("Album unavailable")
             update((state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value)
         }
     }
@@ -49,7 +50,7 @@ internal suspend fun Session.observeAlbum(update: (Album?) -> Unit) {
         BasicText("Tracks loaded by Spotify", Modifier.padding(vertical = 16.dp), TextStyle(quiet, 14.sp))
         for (track in album.tracks) {
             Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
-                BasicText(track.number.toString(), Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
+                BasicText(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
                 Column(Modifier.weight(1f)) {
                     BasicText(track.name, style = TextStyle(Color.White, 16.sp, FontWeight.Medium))
                     if (track.artists.isNotBlank()) BasicText(track.artists, style = TextStyle(quiet, 14.sp))

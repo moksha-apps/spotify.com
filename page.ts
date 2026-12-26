@@ -8,9 +8,9 @@ function text(node: Element | null): string {
 // player, recommendations and any sign-in form remain inside the website.
 function album(body: Element) {
   const location = body.ownerDocument.location;
-  const id = location.origin === 'https://open.spotify.com'
-    && /^\/(?:intl-[a-z-]+\/)?album\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname)?.[1];
-  if (!id) return { album: '' };
+  const albumRoute = location.origin === 'https://open.spotify.com'
+    && /^\/(?:intl-[a-z-]+\/)?album\/([A-Za-z0-9]{22})\/?$/.test(location.pathname);
+  if (!albumRoute) return { album: '' };
   const page = body.querySelector('main [data-testid="album-page"]');
   const header = page?.querySelector('[data-testid="entity-header"]');
   const title = text(header?.querySelector('h1') ?? null);
@@ -20,17 +20,19 @@ function album(body: Element) {
   for (const row of grid.querySelectorAll('[role="row"][aria-rowindex]')) {
     const link = row.querySelector('a[data-testid="internal-track-link"]');
     const name = text(link);
-    const index = Number(row.getAttribute('aria-rowindex')) - 1;
-    if (!name || !Number.isInteger(index) || index < 1) continue;
-    const artists = Array.from(row.querySelectorAll('a[href^="/artist/"]'))
+    const number = text(row.querySelector('[aria-colindex="1"]'));
+    if (!name) continue;
+    const artists = Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href]'))
+      .filter(a => a.origin === location.origin && /^\/(?:intl-[a-z-]+\/)?artist\//.test(a.pathname))
       .slice(0, 8).map(text).filter(Boolean).join(', ').slice(0, 240);
     const time = text(row.querySelector('[role="gridcell"]:last-child'));
-    tracks.push({ index, name, artists, duration: /^(?:\d+:)?\d+:\d{2}$/.test(time) ? time : '' });
+    tracks.push({ number: /^\d{1,4}$/.test(number) ? number : '', name, artists,
+      duration: /^(?:\d+:)?\d+:\d{2}$/.test(time) ? time : '' });
     if (tracks.length >= 50) break;
   }
   if (!tracks.length) return { album: '' };
   const byline = text(header?.querySelector('[data-testid="creator-link"]') ?? null);
-  return { album: JSON.stringify({ id, title, byline, tracks }) };
+  return { album: JSON.stringify({ title, byline, tracks }) };
 }
 
 startAgent(definePageModule({

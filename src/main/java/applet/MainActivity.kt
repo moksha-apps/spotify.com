@@ -42,6 +42,8 @@ class MainActivity : ComponentActivity() {
     private var count by mutableIntStateOf(1)
     private var busy by mutableStateOf(true)
     private var error by mutableStateOf<String?>(null)
+    private var albumFailed by mutableStateOf(false)
+    private var albumJob: Job? = null
     private var album by mutableStateOf<Album?>(null)
     private var ready by mutableStateOf(false)
 
@@ -65,15 +67,7 @@ class MainActivity : ComponentActivity() {
                 client.mount("main", root, foreground(), canvas.toArgb()) { }
                 ready = true
                 busy = false
-                scope.launch {
-                    try {
-                        client.observeAlbum { if (session === client) album = it }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        if (session === client) album = null
-                    }
-                }
+                watchAlbum(client)
                 client.onSignal { signal ->
                     if (signal is SessionSignal.Website && !signal.visible && session === client) {
                         scope.launch {
@@ -102,6 +96,23 @@ class MainActivity : ComponentActivity() {
                 error = "Couldn't open this isolated profile. Update Android System WebView and retry."
                 root.removeAllViews()
                 root.addView(foreground())
+            }
+        }
+    }
+
+    private fun watchAlbum(client: Session) {
+        albumJob?.cancel()
+        albumFailed = false
+        albumJob = scope.launch {
+            try {
+                client.observeAlbum { if (session === client) album = it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (session === client) {
+                    album = null
+                    albumFailed = true
+                }
             }
         }
     }
@@ -193,6 +204,9 @@ class MainActivity : ComponentActivity() {
                 if (index != active) Button("Switch to profile ${index + 1}") { switchTo(index) }
             }
             Button("Add profile") { switchTo(count) }
+            if (ready && albumFailed) {
+                Button("Retry album details") { session?.let(::watchAlbum) }
+            }
             album?.let { AlbumDetails(it) }
         }
     }

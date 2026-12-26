@@ -39,6 +39,6 @@ Browse then Audiobooks led to a genre hub with releases, editorial playlists, au
 
 ## Album field check
 
-A second album confirmed the desktop album page marker and entity header. Use the header's h1 and creator link. The track list included a grid header at row index one. Subtract that header only on this layout. One track listed four artist links. Read its internal track link separately, then its artist links and final time cell. A row's position distinguishes repeated recordings. Verify a separate layout before applying this rule to phones.
+A second album confirmed the desktop album page marker and entity header. Use the header's h1 and creator link. The track list included a grid header at row index one. Read the visible number cell when numeric. A grid position can include disc separators. One track listed four artist links. Read its internal track link separately, then its artist links and final time cell. Preserve repeated recordings as separate rows. Verify a separate layout before applying this rule to phones.
 
 The first Compose reader shows up to 50 currently mounted tracks after leaving a visible album. It omits duration when the final cell contains something other than a timestamp. It cannot establish completeness for a virtualized album. An absent grid supplies no list. No automatic navigation or media request occurs.
