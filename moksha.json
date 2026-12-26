@@ -1,0 +1,28 @@
+{
+  "appletId": "spotify.com",
+  "revision": "1",
+  "target": "kotlin",
+  "entry": "MainActivity",
+  "origins": [
+    "https://open.spotify.com",
+    "https://accounts.spotify.com"
+  ],
+  "contexts": [
+    {
+      "id": "main",
+      "startUrl": "https://open.spotify.com/",
+      "lazy": false
+    }
+  ],
+  "routes": [
+    "home"
+  ],
+  "pageModule": "reader.js",
+  "capabilities": [
+    "diagnostics"
+  ],
+  "feeds": {},
+  "commands": {},
+  "services": [],
+  "classification": "memory"
+}

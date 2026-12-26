@@ -1,0 +1,201 @@
+package applet
+
+import android.os.Bundle
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import computer.nirvana.moksha.client.SessionSignal
+import computer.nirvana.moksha.runtime.DebugControls
+import computer.nirvana.moksha.runtime.WebsiteSheet
+import computer.nirvana.moksha.sdk.Session
+import kotlinx.coroutines.*
+import java.security.SecureRandom
+
+private val canvas = Color(0xff101312)
+private val mint = Color(0xff50e79a)
+private val secondary = Color(0xffb7c1bb)
+
+class MainActivity : ComponentActivity() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val prefs by lazy { getSharedPreferences("profiles", MODE_PRIVATE) }
+    private var session: Session? = null
+    private var active by mutableIntStateOf(0)
+    private var count by mutableIntStateOf(1)
+    private var busy by mutableStateOf(true)
+    private var error by mutableStateOf<String?>(null)
+    private var ready by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        DebugControls.install(this)
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val root = FrameLayout(this)
+        setContentView(root)
+        fun foreground() = ComposeView(this).apply { setContent { Accounts() } }
+        root.addView(foreground())
+        active = prefs.getInt("active", 0)
+        count = prefs.getInt("count", 1)
+        scope.launch {
+            try {
+                val profile = withContext(Dispatchers.IO) { profileFor(active) }
+                val client = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = profile)
+                session = client
+                root.removeAllViews()
+                client.mount("main", root, foreground(), canvas.toArgb()) { }
+                ready = true
+                busy = false
+                client.onSignal { signal ->
+                    if (signal is SessionSignal.Website && !signal.visible && session === client) {
+                        scope.launch {
+                            try {
+                                if (!client.flushProfile() && session === client) {
+                                    error = "Spotify may need you to sign in again after restart."
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                if (session === client) error = "Couldn't save the browser session."
+                            }
+                        }
+                    }
+                }.use {
+                    client.failure.collect { if (it != null && session === client) error("Session closed") }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                session?.close()
+                session = null
+                ready = false
+                busy = false
+                error = "Couldn't open this isolated profile. Update Android System WebView and retry."
+                root.removeAllViews()
+                root.addView(foreground())
+            }
+        }
+    }
+
+    private fun profileFor(index: Int): String {
+        val key = "slot-$index"
+        prefs.getString(key, null)?.let { return it }
+        val handle = ByteArray(16).also { SecureRandom().nextBytes(it) }
+            .joinToString("") { "%02x".format(it) }
+        if (!prefs.edit().putString(key, handle).commit()) {
+            // commit updates the in-memory map even when the disk write fails.
+            prefs.edit().remove(key).commit()
+            error("Profile storage unavailable")
+        }
+        return handle
+    }
+
+    private fun switchTo(index: Int) {
+        if (busy || index == active) return
+        busy = true
+        scope.launch {
+            val previous = session
+            if (previous != null) {
+                try {
+                    withTimeoutOrNull(2_000) { previous.flushProfile() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A disconnected profile must not prevent switching to a different one.
+                }
+            }
+            val oldIndex = active
+            val oldCount = count
+            val saved = withContext(Dispatchers.IO) {
+                val ok = prefs.edit().putInt("active", index)
+                    .putInt("count", maxOf(oldCount, index + 1)).commit()
+                if (!ok) prefs.edit().putInt("active", oldIndex).putInt("count", oldCount).commit()
+                ok
+            }
+            if (!saved) {
+                error = "Couldn't save the profile selection."
+                busy = false
+                return@launch
+            }
+            session = null
+            previous?.close()
+            recreate()
+        }
+    }
+
+    private fun visit() {
+        val client = session ?: return
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                client.showWebsite("main", WebsiteSheet("Profile " + (active + 1)))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = "Spotify isn't ready. Try opening the player again."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    @Composable private fun Accounts() {
+        Column(Modifier.fillMaxSize().background(canvas).safeDrawingPadding()
+            .verticalScroll(rememberScrollState()).padding(24.dp)) {
+            Spacer(Modifier.height(32.dp))
+            BasicText("Spotify", Modifier.semantics { heading() },
+                style = TextStyle(Color.White, 38.sp, FontWeight.Bold))
+            Spacer(Modifier.height(12.dp))
+            BasicText("Sign in on Spotify. Each profile keeps its own browser and sign-in.",
+                style = TextStyle(secondary, 16.sp, lineHeight = 23.sp))
+            Spacer(Modifier.height(32.dp))
+            BasicText("Profile ${active + 1}", style = TextStyle(mint, 18.sp, FontWeight.Bold))
+            Spacer(Modifier.height(14.dp))
+            if (ready) Button("Open Spotify player", true, ::visit)
+            else if (busy) BasicText("Opening profile…", style = TextStyle(secondary, 16.sp))
+            else Button("Reconnect", true) { recreate() }
+            error?.let { BasicText(it, Modifier.padding(vertical = 16.dp), TextStyle(Color(0xffffb7a7), 16.sp)) }
+            Spacer(Modifier.height(32.dp))
+            BasicText("Switching profiles closes the current player.", style = TextStyle(secondary, 14.sp))
+            repeat(count) { index ->
+                if (index != active) Button("Switch to profile ${index + 1}") { switchTo(index) }
+            }
+            Button("Add profile") { switchTo(count) }
+        }
+    }
+
+    @Composable private fun Button(title: String, primary: Boolean = false, action: () -> Unit) {
+        Box(Modifier.fillMaxWidth().padding(top = 10.dp)
+            .background(if (primary) mint else Color(0xff252c29), RoundedCornerShape(28.dp))
+            .clickable(enabled = !busy, role = Role.Button, onClick = action)
+            .heightIn(min = 54.dp).padding(14.dp), contentAlignment = Alignment.Center) {
+            BasicText(title, style = TextStyle(if (primary) canvas else Color.White, 16.sp, FontWeight.Bold))
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        session?.close()
+        super.onDestroy()
+    }
+}

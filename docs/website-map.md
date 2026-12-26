@@ -24,3 +24,15 @@ These are observations from a signed-in desktop web player. Repeat them on Andro
 The player exposed shuffle, previous, pause, next, repeat, queue, Connect, mute and full screen. A pause label appeared even with a zero-length timeline and an empty queue offering Find something to play. Require item identity and playback progress before claiming success. The volume range ran from zero to one. Another range resized the library. Never select by range index. Connect reported no other devices. Keep local and remote state distinct.
 
 Still to trace with suitable access: signed-out and restricted playback, ads, timed lyrics, queue edits and history, device transfer, chapter seeking, audiobook previews and locked chapters, saved albums, library filters, notification detail, account switching, and owned playlist creation, editing, folders and collaborator permissions. Use synthetic playlists only. Stop before sending invitations or making purchases. No background, hardware or playback behavior follows from these desktop observations.
+
+## Library and history follow-up
+
+Opening the Liked Songs collection directly worked. Its grid had Title, Album, Date added and a column selector, plus Shuffle, Download and List. The account menu's Recents destination initially showed only a heading. Once loaded, it grouped listening events by context and song count. Expanding a group added three rows in one example and changed Expand to Collapse. Preserve group identity and expansion state. Treat this as separate from Quick Access and the pending queue.
+
+## Owned playlists and books
+
+Create then Playlist immediately created an empty list with an automatic name. The empty page exposed Choose photo, Name & details, Add and a song or episode search limited to 80 characters. Editing exposed a name field, optional description, photo actions and a privacy toggle. Choosing private changed the toggle to Make public. Save opened a second confirmation with Cancel and Make private. Only after that confirmation did the header and menu reflect the new name and private state. Re-read both before reporting success. Do not replay Create on timeout.
+
+The private owner's menu included Edit details, Delete, Make public, Invite collaborators, taste exclusion, Move to folder, Share and desktop handoff. Move to folder opened a second menu with Create folder. No invitation sent, no folders created and no deletion attempted. Playlist track edits remain unverified.
+
+Browse then Audiobooks led to a genre hub with releases, editorial playlists, author links and recommendations. A book used the same show route as a podcast. Check cover and chapter controls before choosing the layout. The detail offered Save, Download, description expansion, a trailer button, ratings and recommendations. Main and chapter controls reported unavailable independently of the trailer. Load more chapters increased the number of play controls from seven to thirteen. A chapter is not playable merely because it has a button. An author page showed Follow, Audiobooks, About and per-book save, download and link controls.
