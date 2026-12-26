@@ -72,11 +72,15 @@ internal class AlbumViewState {
             if (album.artist.isNotEmpty()) {
                 BasicText(album.artist, Modifier.padding(top = 4.dp), TextStyle(quiet, 16.sp))
             }
+            BasicText("Showing ${album.tracks.size} loaded tracks", Modifier.padding(top = 6.dp),
+                TextStyle(quiet, 14.sp))
+        }
+        item("filter") {
             BasicTextField(
                 value = query,
                 onValueChange = {
                     state.query = it.take(120)
-                    state.scroll.requestScrollToItem(0)
+                    state.scroll.requestScrollToItem(1)
                 },
                 singleLine = true,
                 textStyle = TextStyle(Color.White, 16.sp),

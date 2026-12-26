@@ -47,6 +47,8 @@ class MainActivity : ComponentActivity() {
     private var albumFailed by mutableStateOf(false)
     private var albumJob: Job? = null
     private var album by mutableStateOf<Album?>(null)
+    private var albumKey: Pair<String, String>? = null
+    private var albumView = AlbumViewState()
     private var profilesOpen by mutableStateOf(false)
     private val dismissProfiles = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() { profilesOpen = false }
@@ -112,7 +114,18 @@ class MainActivity : ComponentActivity() {
         albumFailed = false
         albumJob = scope.launch {
             try {
-                client.observeAlbum { if (session === client) album = it }
+                client.observeAlbum { next ->
+                    if (session === client) {
+                        if (next != null) {
+                            val key = next.title to next.artist
+                            if (albumKey != key) {
+                                albumKey = key
+                                albumView = AlbumViewState()
+                            }
+                        }
+                        album = next
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -178,7 +191,7 @@ class MainActivity : ComponentActivity() {
         error = null
         scope.launch {
             try {
-                client.showWebsite("main", WebsiteSheet("Profile " + (active + 1)))
+                if (client.showWebsite("main", WebsiteSheet("Profile " + (active + 1)))) profilesOpen = false
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -191,21 +204,21 @@ class MainActivity : ComponentActivity() {
 
     @Composable private fun Accounts() {
         val current = album
-        val viewState = remember(current?.title, current?.artist, active) { AlbumViewState() }
         SideEffect { dismissProfiles.isEnabled = profilesOpen && current != null }
         if (current != null && !profilesOpen) {
+            val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
             Column(Modifier.fillMaxSize().background(canvas).safeDrawingPadding().imePadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!typing) Row(verticalAlignment = Alignment.CenterVertically) {
                     BasicText("Spotify", Modifier.weight(1f), TextStyle(mint, 22.sp, FontWeight.Bold))
                     Box(Modifier.weight(1f)) {
                         Button("Profile ${active + 1}") { profilesOpen = true }
                     }
                 }
-                Spacer(Modifier.height(20.dp))
-                AlbumDetails(current, viewState, Modifier.weight(1f))
+                if (!typing) Spacer(Modifier.height(20.dp))
+                AlbumDetails(current, albumView, Modifier.weight(1f))
                 error?.let { BasicText(it, style = TextStyle(secondary, 15.sp)) }
-                Button("Return to player", true, ::visit)
+                if (!typing) Button("Return to player", true, ::visit)
             }
             return
         }
