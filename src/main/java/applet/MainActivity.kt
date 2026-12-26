@@ -205,14 +205,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun visit() {
+    private fun visit(albumId: String? = null) {
         val client = session ?: return
         if (busy) return
         busy = true
         error = null
         scope.launch {
             try {
-                if (client.showWebsite("main", WebsiteSheet("Profile " + (active + 1)))) profilesOpen = false
+                if (albumId != null) {
+                    require(albumId.matches(Regex("[A-Za-z0-9]{22}")))
+                    check(client.loadPath("main", "/album/$albumId"))
+                }
+                check(client.showWebsite("main", WebsiteSheet("Profile " + (active + 1))))
+                profilesOpen = false
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -256,7 +261,7 @@ class MainActivity : ComponentActivity() {
         val current = album
         SideEffect { dismissProfiles.isEnabled = searching || (profilesOpen && current != null) }
         if (searching && ready) {
-            browse?.Screen(::leaveSearch, ::visit)
+            browse?.Screen(::leaveSearch, error, ::visit)
             return
         }
         if (current != null && !profilesOpen) {
@@ -295,7 +300,7 @@ class MainActivity : ComponentActivity() {
             BasicText("Profile ${active + 1}", style = TextStyle(mint, 18.sp, FontWeight.Bold))
             Spacer(Modifier.height(14.dp))
             PlayerControls()
-            if (ready) Button("Open Spotify player", true, ::visit)
+            if (ready) Button("Open Spotify player", true) { visit() }
             else if (busy) BasicText("Opening profile…", style = TextStyle(secondary, 16.sp))
             else Button("Reconnect", true) { recreate() }
             if (ready) Button("Search albums") { searching = true }

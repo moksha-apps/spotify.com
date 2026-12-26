@@ -26,7 +26,7 @@ import computer.nirvana.moksha.contracts.Query
 import computer.nirvana.moksha.sdk.FeedState
 import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import org.json.JSONObject
 
 private data class Hit(val id: String, val title: String, val byline: String)
@@ -34,6 +34,30 @@ private data class Hit(val id: String, val title: String, val byline: String)
 internal class Browse(private val session: Session, private val host: FrameLayout, private val scope: CoroutineScope) {
     private var mounted = false
     private var request: Job? = null
+    private var retirement: Job? = null
+    private var confirmOpen by mutableStateOf(false)
+
+    private fun retire() {
+        if (retirement?.isActive == true || !mounted) return
+        retirement = scope.launch {
+            try {
+                if (session.unmount("browse")) mounted = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A failed detach leaves the old context as the only mount candidate.
+            }
+        }
+    }
+
+    private suspend fun mount() {
+        retirement?.join()
+        if (mounted) return
+        session.mount("browse", host, View(host.context).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+        }, android.graphics.Color.BLACK) { }
+        mounted = true
+    }
     private var query by mutableStateOf("")
     private var submitted by mutableStateOf("")
     private var detail by mutableStateOf<Hit?>(null)
@@ -45,9 +69,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var filter = AlbumViewState()
 
     fun back(): Boolean {
+        if (confirmOpen) {
+            confirmOpen = false
+            return true
+        }
         request?.cancel()
         loading = false
         failed = false
+        retire()
         if (detail == null) return false
         detail = null
         album = null
@@ -69,40 +98,45 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         } else filter = AlbumViewState()
         request = scope.launch {
             try {
-                if (!mounted) {
-                    session.mount("browse", host, View(host.context).apply {
-                        setBackgroundColor(android.graphics.Color.BLACK)
-                    }, android.graphics.Color.BLACK) { }
-                    mounted = true
-                }
-                ensureActive()
+                mount()
                 val path = if (hit == null) "/search/album/" + Uri.encode(term) else "/album/" + hit.id
-                check(session.loadPath("browse", path))
+                if (!session.loadPath("browse", path)) {
+                    retire()
+                    mount()
+                    check(session.loadPath("browse", path))
+                }
                 val spec = Query("browse", "results", emptyMap(), "memory", listOf("payload"), "memory")
-                val data = withTimeoutOrNull(25_000) {
+                coroutineScope {
+                    val deadline = launch {
+                        delay(25_000)
+                        error("No verified result")
+                    }
                     session.observe(spec, Bounds(0, 1), { json ->
                         Bindings.Row_results(json).field_payload.takeIf { it.isNotEmpty() }?.let(::JSONObject)
                     }).use { sub ->
-                        val result = sub.states.first { state ->
+                        sub.states.collect { state ->
+                            ensureActive()
                             if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
-                            val row = (state as? FeedState.Rows)?.takeUnless { it.cached }
-                                ?.items?.firstOrNull()?.value ?: return@first false
-                            if (hit == null) row.optString("term") == term
-                            else row.optString("id") == hit.id && row.optString("title") == hit.title
+                            val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
+                                ?.items?.firstOrNull()?.value ?: return@collect
+                            if (hit == null) {
+                                if (data.optString("term") != term) return@collect
+                                val rows = data.getJSONArray("hits")
+                                hits = List(rows.length()) { index ->
+                                    val item = rows.getJSONObject(index)
+                                    val id = item.getString("id")
+                                    require(id.matches(Regex("[A-Za-z0-9]{22}")))
+                                    Hit(id, item.getString("title"), item.getString("byline"))
+                                }
+                            } else {
+                                if (data.optString("id") != hit.id || data.optString("title") != hit.title) return@collect
+                                album = parseAlbum(data)
+                            }
+                            deadline.cancel()
+                            loading = false
                         }
-                        (result as FeedState.Rows).items.first().value
                     }
-                } ?: error("No verified result")
-                ensureActive()
-                if (hit == null) {
-                    val rows = data.getJSONArray("hits")
-                    hits = List(rows.length()) { index ->
-                        val item = rows.getJSONObject(index)
-                        val id = item.getString("id")
-                        require(id.matches(Regex("[A-Za-z0-9]{22}")))
-                        Hit(id, item.getString("title"), item.getString("byline"))
-                    }
-                } else album = parseAlbum(data)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -113,7 +147,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
     }
 
-    @Composable fun Screen(exit: () -> Unit, player: () -> Unit) {
+    @Composable fun Screen(exit: () -> Unit, message: String?, player: (String?) -> Unit) {
         val focus = LocalFocusManager.current
         val green = Color(0xff50e79a)
         val quiet = Color(0xffb7c1bb)
@@ -127,7 +161,23 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Action(if (current != null) "Results" else "Back", exit)
                 Spacer(Modifier.weight(1f))
-                Action("Player") { focus.clearFocus(force = true); player() }
+                Action("Player") { focus.clearFocus(force = true); player(null) }
+            }
+            message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
+            if (current != null && album != null && !failed) {
+                if (confirmOpen) {
+                    BasicText("Opening this album reloads Spotify and can stop playback.", style = TextStyle(quiet, 15.sp))
+                    Row {
+                        Action("Cancel") { confirmOpen = false }
+                        Action("Open album") {
+                            confirmOpen = false
+                            player(current.id)
+                        }
+                    }
+                } else Action("Open album in player") {
+                    focus.clearFocus(force = true)
+                    confirmOpen = true
+                }
             }
             if (current == null) {
                 BasicText("Search albums", Modifier.semantics { heading() }.padding(vertical = 14.dp),
