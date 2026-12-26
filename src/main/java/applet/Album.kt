@@ -2,7 +2,16 @@ package applet
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
@@ -42,18 +51,60 @@ internal suspend fun Session.observeAlbum(update: (Album?) -> Unit) {
     }
 }
 
-@Composable internal fun AlbumDetails(album: Album) {
+// Keep the filter in this composition only. Never save it in the Activity bundle.
+internal class AlbumViewState {
+    var query by mutableStateOf("")
+    val scroll = LazyListState()
+}
+
+@Composable internal fun AlbumDetails(album: Album, state: AlbumViewState, modifier: Modifier = Modifier) {
     val quiet = Color(0xffb7c1bb)
-    Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
-        BasicText(album.title, Modifier.semantics { heading() }, TextStyle(Color.White, 26.sp, FontWeight.Bold))
-        BasicText(album.artist, style = TextStyle(quiet, 16.sp))
-        BasicText("Tracks loaded by Spotify", Modifier.padding(vertical = 16.dp), TextStyle(quiet, 14.sp))
-        for (track in album.tracks) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
+    val query = state.query
+    val matches = remember(album.tracks, query) {
+        val term = query.trim()
+        album.tracks.withIndex().filter { (_, track) ->
+            track.name.contains(term, ignoreCase = true) || track.artists.contains(term, ignoreCase = true)
+        }
+    }
+    LazyColumn(modifier.fillMaxWidth(), state = state.scroll) {
+        item("album") {
+            BasicText(album.title, Modifier.semantics { heading() }, TextStyle(Color.White, 28.sp, FontWeight.Bold))
+            if (album.artist.isNotEmpty()) {
+                BasicText(album.artist, Modifier.padding(top = 4.dp), TextStyle(quiet, 16.sp))
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = {
+                    state.query = it.take(120)
+                    state.scroll.requestScrollToItem(0)
+                },
+                singleLine = true,
+                textStyle = TextStyle(Color.White, 16.sp),
+                cursorBrush = SolidColor(Color(0xff50e79a)),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)
+                    .background(Color(0xff252c29), RoundedCornerShape(14.dp))
+                    .semantics { contentDescription = "Filter loaded tracks by song or artist" }
+                    .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                decorationBox = { field ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) BasicText("Find a song or artist", style = TextStyle(quiet, 16.sp))
+                        field()
+                    }
+                },
+            )
+        }
+        if (matches.isEmpty()) {
+            item("empty") { BasicText("No matches in the loaded tracks", style = TextStyle(quiet, 15.sp)) }
+        }
+        items(matches, key = { (index, track) -> "$index-${track.name}" }) { (_, track) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp).semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically) {
                 BasicText(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
                 Column(Modifier.weight(1f)) {
                     BasicText(track.name, style = TextStyle(Color.White, 16.sp, FontWeight.Medium))
-                    if (track.artists.isNotBlank()) BasicText(track.artists, style = TextStyle(quiet, 14.sp))
+                    if (track.artists.isNotBlank()) {
+                        BasicText(track.artists, style = TextStyle(quiet, 14.sp))
+                    }
                 }
                 BasicText(track.duration, Modifier.padding(start = 12.dp), TextStyle(quiet, 14.sp))
             }

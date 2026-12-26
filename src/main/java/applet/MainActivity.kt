@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
@@ -46,11 +47,16 @@ class MainActivity : ComponentActivity() {
     private var albumFailed by mutableStateOf(false)
     private var albumJob: Job? = null
     private var album by mutableStateOf<Album?>(null)
+    private var profilesOpen by mutableStateOf(false)
+    private val dismissProfiles = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() { profilesOpen = false }
+    }
     private var ready by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DebugControls.install(this)
+        onBackPressedDispatcher.addCallback(this, dismissProfiles)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val root = FrameLayout(this)
@@ -184,6 +190,25 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun Accounts() {
+        val current = album
+        val viewState = remember(current?.title, current?.artist, active) { AlbumViewState() }
+        SideEffect { dismissProfiles.isEnabled = profilesOpen && current != null }
+        if (current != null && !profilesOpen) {
+            Column(Modifier.fillMaxSize().background(canvas).safeDrawingPadding().imePadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BasicText("Spotify", Modifier.weight(1f), TextStyle(mint, 22.sp, FontWeight.Bold))
+                    Box(Modifier.weight(1f)) {
+                        Button("Profile ${active + 1}") { profilesOpen = true }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                AlbumDetails(current, viewState, Modifier.weight(1f))
+                error?.let { BasicText(it, style = TextStyle(secondary, 15.sp)) }
+                Button("Return to player", true, ::visit)
+            }
+            return
+        }
         Column(Modifier.fillMaxSize().background(canvas).safeDrawingPadding()
             .verticalScroll(rememberScrollState()).padding(24.dp)) {
             Spacer(Modifier.height(32.dp))
@@ -208,7 +233,7 @@ class MainActivity : ComponentActivity() {
             if (ready && albumFailed) {
                 Button("Retry album details") { session?.let(::watchAlbum) }
             }
-            album?.let { AlbumDetails(it) }
+            if (current != null) Button("Back to album") { profilesOpen = false }
         }
     }
 
