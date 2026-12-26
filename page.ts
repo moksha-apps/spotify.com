@@ -1,11 +1,13 @@
+import { playback } from './playback';
 import { definePageModule, list, startAgent } from '@moksha/page';
 
 function text(node: Element | null): string {
   return node?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 240) ?? '';
 }
 
-// Only the album's public catalogue fields cross into Compose. The account,
-// player, recommendations and any sign-in form remain inside the website.
+// The route can change before Spotify replaces its track list.
+let lastAlbum: { id: string; signature: string } | undefined;
+
 function album(body: Element) {
   const location = body.ownerDocument.location;
   const albumRoute = location.origin === 'https://open.spotify.com'
@@ -38,10 +40,14 @@ function album(body: Element) {
   }
   if (!tracks.length) return { album: '' };
   const byline = text(header?.querySelector(mobileList ? 'a[href*="/artist/"]' : '[data-testid="creator-link"]') ?? null);
+  const signature = JSON.stringify([title, byline, tracks.map(track => track.id)]);
+  if (lastAlbum && lastAlbum.id !== id && lastAlbum.signature === signature) return { album: '' };
+  lastAlbum = { id, signature };
   return { album: JSON.stringify({ id, title, byline, tracks }) };
 }
 
 startAgent(definePageModule({
+  controls: { playback },
   readers: {
     catalogue: list({
       root: 'html', items: 'body', key: () => 'visible-album', read: album,

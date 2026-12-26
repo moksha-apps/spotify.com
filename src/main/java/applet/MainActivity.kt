@@ -53,6 +53,9 @@ class MainActivity : ComponentActivity() {
     private val dismissProfiles = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() { profilesOpen = false }
     }
+    private var resumed by mutableStateOf(false)
+    private var visited by mutableStateOf(false)
+    private var websiteVisible by mutableStateOf(false)
     private var ready by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +81,10 @@ class MainActivity : ComponentActivity() {
                 busy = false
                 watchAlbum(client)
                 client.onSignal { signal ->
+                    if (signal is SessionSignal.Website && session === client) {
+                        websiteVisible = signal.visible
+                        visited = true
+                    }
                     if (signal is SessionSignal.Website && !signal.visible && session === client) {
                         scope.launch {
                             try {
@@ -202,6 +209,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
+    override fun onStop() {
+        session?.let { client ->
+            scope.launch {
+                try {
+                    client.pauseLocalMedia()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A replaced document must never receive a retry.
+                }
+            }
+        }
+        super.onStop()
+    }
+
+    @Composable private fun PlayerControls() {
+        if (ready && resumed && visited && !websiteVisible && !busy) session?.let { Transport(it, lifecycle) }
+    }
+
     @Composable private fun Accounts() {
         val current = album
         SideEffect { dismissProfiles.isEnabled = profilesOpen && current != null }
@@ -218,6 +254,7 @@ class MainActivity : ComponentActivity() {
                 if (!typing) Spacer(Modifier.height(20.dp))
                 AlbumDetails(current, albumView, Modifier.weight(1f))
                 error?.let { BasicText(it, style = TextStyle(secondary, 15.sp)) }
+                if (!typing) PlayerControls()
                 if (!typing) Button("Return to player", true, ::visit)
             }
             return
@@ -233,6 +270,7 @@ class MainActivity : ComponentActivity() {
             Spacer(Modifier.height(32.dp))
             BasicText("Profile ${active + 1}", style = TextStyle(mint, 18.sp, FontWeight.Bold))
             Spacer(Modifier.height(14.dp))
+            PlayerControls()
             if (ready) Button("Open Spotify player", true, ::visit)
             else if (busy) BasicText("Opening profile…", style = TextStyle(secondary, 16.sp))
             else Button("Reconnect", true) { recreate() }

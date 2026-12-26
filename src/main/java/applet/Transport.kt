@@ -1,0 +1,118 @@
+package applet
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import computer.nirvana.moksha.client.Codec
+import computer.nirvana.moksha.sdk.Session
+import kotlinx.coroutines.*
+import kotlinx.coroutines.selects.onTimeout
+import org.json.JSONObject
+
+private object ControlJson : Codec<JSONObject> {
+    override fun encode(value: JSONObject) = value.toString()
+    override fun decode(json: String) = JSONObject(json)
+}
+
+private suspend fun Session.transport(input: JSONObject): JSONObject =
+    control("main", "playback", input, ControlJson, ControlJson)
+
+internal suspend fun Session.pauseLocalMedia() {
+    transport(JSONObject().put("action", "stopLocal"))
+}
+
+private data class TransportState(
+    val generation: String, val label: String, val elapsed: String, val duration: String,
+    val next: Boolean, val back: Boolean,
+)
+
+private suspend fun Session.readTransport(): TransportState? {
+    val result = transport(JSONObject())
+    if (!result.has("generation")) return null
+    return TransportState(
+        result.getString("generation"), result.getString("label"),
+        result.getString("elapsed"), result.getString("duration"),
+        result.getBoolean("next"), result.getBoolean("back"))
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@Composable internal fun Transport(client: Session, lifecycle: Lifecycle) {
+    var state by remember(client) { mutableStateOf<TransportState?>(null) }
+    var uncertain by remember(client) { mutableStateOf(false) }
+    var pending by remember(client) { mutableStateOf(false) }
+    var sendCommand by remember(client) { mutableStateOf<((String, TransportState) -> Unit)?>(null) }
+    LaunchedEffect(client, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val requests = kotlinx.coroutines.channels.Channel<Pair<String, TransportState>>(1)
+            sendCommand = { action, expected ->
+                if (expected == state && !pending && requests.trySend(action to expected).isSuccess) pending = true
+            }
+            try {
+                while (isActive) {
+                    val request = kotlinx.coroutines.selects.select<Pair<String, TransportState>?> {
+                        requests.onReceive { it }
+                        onTimeout(if (state == null) 1500L else 1000L) { null }
+                    }
+                    try {
+                        if (request != null) {
+                            val (action, expected) = request
+                            val input = JSONObject().put("action", action).put("generation", expected.generation)
+                            val sent = client.transport(input).optBoolean("dispatched")
+                            if (sent) delay(650)
+                            val result = client.readTransport()
+                            uncertain = !sent || result == null || when (action) {
+                                "Play", "Pause" -> result.generation != expected.generation || result.label == action
+                                else -> result.generation == expected.generation
+                            }
+                            state = result
+                            pending = false
+                        } else {
+                            state = client.readTransport()
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (request != null) {
+                            uncertain = true
+                            pending = false
+                        }
+                        state = null
+                    }
+                }
+            } finally {
+                sendCommand = null
+                state = null
+                pending = false
+                requests.close()
+            }
+        }
+    }
+    if (uncertain) BasicText("Check playback in Spotify.", style = TextStyle(Color.White, 14.sp))
+    val current = state ?: return
+    Column(Modifier.fillMaxWidth().background(Color(0xff20322a), RoundedCornerShape(18.dp))
+        .padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        BasicText("${current.elapsed} / ${current.duration}", style = TextStyle(Color.White, 14.sp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            for ((action, available) in listOf("Previous" to current.back, current.label to true, "Next" to current.next)) {
+                Box(Modifier.weight(1f).clickable(enabled = available && !pending, role = Role.Button) { sendCommand?.invoke(action, current) }
+                    .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                    BasicText(action, style = TextStyle(if (available && !pending) Color(0xff50e79a)
+                        else Color(0xffa1aaa5), 15.sp, FontWeight.Bold))
+                }
+            }
+        }
+    }
+}
