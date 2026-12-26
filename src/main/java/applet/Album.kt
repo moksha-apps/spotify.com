@@ -1,6 +1,12 @@
 package applet
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,6 +66,26 @@ internal class AlbumViewState {
     val scroll = LazyListState()
 }
 
+@Composable private fun ShareLink(kind: String, id: String, title: String) {
+    if (!id.matches(Regex("[A-Za-z0-9]{22}")) || kind !in setOf("album", "track")) return
+    val context = LocalContext.current
+    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+        .semantics { contentDescription = "Share $kind: $title" }
+        .clickable(role = Role.Button) {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, "https://open.spotify.com/$kind/$id")
+            }
+            try {
+                context.startActivity(Intent.createChooser(send, null))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, "Sharing is unavailable", Toast.LENGTH_SHORT).show()
+            }
+        }, contentAlignment = Alignment.Center) {
+        BasicText("Share", style = TextStyle(Color(0xff50e79a), 14.sp, FontWeight.Medium))
+    }
+}
+
 @Composable internal fun AlbumDetails(album: Album, state: AlbumViewState, modifier: Modifier = Modifier) {
     val quiet = Color(0xffb7c1bb)
     val query = state.query
@@ -75,8 +101,11 @@ internal class AlbumViewState {
             if (album.artist.isNotEmpty()) {
                 BasicText(album.artist, Modifier.padding(top = 4.dp), TextStyle(quiet, 16.sp))
             }
-            BasicText("Showing ${album.tracks.size} loaded tracks", Modifier.padding(top = 6.dp),
-                TextStyle(quiet, 14.sp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText("Showing ${album.tracks.size} loaded tracks", Modifier.weight(1f),
+                    TextStyle(quiet, 14.sp))
+                ShareLink("album", album.id, album.title)
+            }
         }
         item("filter") {
             BasicTextField(
@@ -104,16 +133,20 @@ internal class AlbumViewState {
             item("empty") { BasicText("No matches in the loaded tracks", style = TextStyle(quiet, 15.sp)) }
         }
         items(matches, key = { (index, track) -> "$index-${track.id}" }) { (_, track) ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp).semantics(mergeDescendants = true) {},
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (track.number.isNotBlank()) BasicText(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                     BasicText(track.name, style = TextStyle(Color.White, 16.sp, FontWeight.Medium))
                     if (track.artists.isNotBlank()) {
                         BasicText(track.artists, style = TextStyle(quiet, 14.sp))
                     }
                 }
-                BasicText(track.duration, Modifier.padding(start = 12.dp), TextStyle(quiet, 14.sp))
+                if (track.duration.isNotBlank()) {
+                    BasicText(track.duration, Modifier.padding(start = 8.dp), TextStyle(quiet, 14.sp))
+                }
+                Spacer(Modifier.width(8.dp))
+                ShareLink("track", track.id, track.name)
             }
         }
     }
