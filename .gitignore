@@ -1,0 +1,16 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+local.properties
+*.jks
+*.keystore
+*.pem
+
+# Generated output
+.gradle/
+.kotlin/
+build/
+node_modules/
+.moksha/sdk/
+.DS_Store
