@@ -1,3 +1,4 @@
 # Follow-up work
 
-- [ ] Agree on the first Spotify journey, target toolkit and allowed origins. Record the decision and a repeatable check before scaffolding.
+- [x] Confirm Compose, spotify.com at repository root and the first journey in [the plan](docs/plan.md).
+- [ ] Verify visible sign-in and protected playback on the emulator before native transport work.
