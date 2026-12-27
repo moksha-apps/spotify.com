@@ -43,11 +43,11 @@ function album(body: Element) {
     const artistLinks = Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href]'))
       .filter(a => a.origin === location.origin && /^\/(?:intl-[a-z-]+\/)?artist\/[A-Za-z0-9]{22}\/?$/.test(a.pathname))
       .slice(0, 8);
-    const artists = artistLinks.map(text).filter(Boolean).join(', ').slice(0, 240);
-    const artist = artistLinks[0];
-    const artistId = artist?.pathname.split('/').filter(Boolean).pop() ?? '';
+    const credits = artistLinks.map(link => ({
+      id: link.pathname.split('/').filter(Boolean).pop()!, name: text(link),
+    })).filter((credit, index, all) => credit.name && all.findIndex(other => other.id === credit.id) === index);
     const time = text(row.querySelector('[role="gridcell"]:last-child'));
-    const track = { artistId, artistName: text(artist ?? null), id: link.pathname.split('/').filter(Boolean).pop(), number: /^\d{1,4}$/.test(number) ? number : '', name, artists,
+    const track = { credits, id: link.pathname.split('/').filter(Boolean).pop(), number: /^\d{1,4}$/.test(number) ? number : '', name,
       duration: /^(?:\d+:)?\d+:\d{2}$/.test(time) ? time : '' };
     remaining -= encoder.encode(JSON.stringify(JSON.stringify(track))).length + 1;
     if (remaining < 0) { clipped = true; break; }

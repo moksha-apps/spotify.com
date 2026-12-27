@@ -36,7 +36,10 @@ import computer.nirvana.moksha.sdk.FeedState
 import computer.nirvana.moksha.sdk.Session
 import org.json.JSONObject
 
-internal data class Track(val id: String, val number: String, val name: String, val artists: String, val duration: String, val artistId: String, val artistName: String)
+internal data class Credit(val id: String, val name: String)
+internal data class Track(val id: String, val number: String, val name: String, val duration: String, val credits: List<Credit>) {
+    val artists = credits.joinToString(", ") { it.name }
+}
 internal data class Album(val id: String, val title: String, val artist: String, val tracks: List<Track>, val art: String, val clipped: Boolean)
 
 private fun decodeAlbum(json: String): Album? {
@@ -51,8 +54,14 @@ internal fun parseAlbum(album: JSONObject): Album {
         val row = rows.getJSONObject(i)
         val id = row.getString("id")
         require(id.matches(Regex("[A-Za-z0-9]{22}")))
-        Track(id, row.getString("number"), row.getString("name"), row.getString("artists"), row.getString("duration"),
-            row.optString("artistId"), row.optString("artistName"))
+        val credits = row.getJSONArray("credits")
+        Track(id, row.getString("number"), row.getString("name"), row.getString("duration"),
+            List(credits.length()) { index ->
+                val credit = credits.getJSONObject(index)
+                val artistId = credit.getString("id")
+                require(artistId.matches(Regex("[A-Za-z0-9]{22}")))
+                Credit(artistId, credit.getString("name"))
+            })
     }
     return Album(album.getString("id"), album.getString("title"), album.getString("byline"), tracks, album.optString("art"), album.optBoolean("clipped"))
 }
@@ -93,7 +102,7 @@ internal class AlbumViewState {
     }
 }
 
-@Composable private fun TrackPrompt(track: Track, visited: Boolean, dismiss: () -> Unit, artist: () -> Unit, open: () -> Unit) {
+@Composable private fun TrackPrompt(track: Track, visited: Boolean, dismiss: () -> Unit, artist: (String) -> Unit, open: () -> Unit) {
     Dialog(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().background(Color(0xff19211d), RoundedCornerShape(20.dp))
             .verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -110,10 +119,10 @@ internal class AlbumViewState {
                 BasicText(if (visited) "Open track" else "Open Spotify player",
                     style = TextStyle(Color(0xff101312), 16.sp, FontWeight.Bold))
             }
-            if (visited && track.artistId.matches(Regex("[A-Za-z0-9]{22}")) && track.artistName.isNotBlank()) {
-                Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = artist)
+            if (visited) for (credit in track.credits) {
+                Box(Modifier.fillMaxWidth().clickable(role = Role.Button) { artist(credit.id) }
                     .heightIn(min = 50.dp), contentAlignment = Alignment.Center) {
-                    BasicText("View ${track.artistName} in Spotify", style = TextStyle(Color(0xff50e79a), 16.sp))
+                    BasicText("View ${credit.name} in Spotify", style = TextStyle(Color(0xff50e79a), 16.sp))
                 }
             }
             Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = dismiss).heightIn(min = 50.dp),
@@ -133,7 +142,7 @@ internal class AlbumViewState {
     selection?.takeIf { it in album.tracks }?.let { track ->
         TrackPrompt(track, visited, { selection = null }, {
             selection = null
-            player(PlayerPage.Artist(track.artistId))
+            player(PlayerPage.Artist(it))
         }) {
             selection = null
             player(if (visited) PlayerPage.Song(track.id) else null)
