@@ -121,3 +121,13 @@ Opening the player before the first native search reproduced the timeout without
 ## Early handoff on 6d83956
 
 Search in Spotify appeared alongside Loading the search page. Cancel stayed on the same query. The timeout had elapsed by the next observation. On Retry, confirming during loading reached the protected media prompt before the deadline. In Spotify, extending the term while keeping Albums selected changed the results. After closing the keyboard and website, the native field retained its original term. Retry remained available and no mismatched rows appeared after six seconds.
+
+## Search after a player visit
+
+On f903f7e, the first query returned album rows. After opening the player and allowing the protected media request, an edited query showed the Playback disabled notice in the separate search browser. The route had changed, but the expected search field was missing. This explains the timeout in that run. The notice alone cannot identify which browser or account condition caused it.
+
+On 0aea2e7, Search without reloading opened the current player without a new permission prompt. Selecting Search, entering the same term and choosing Albums in Spotify produced a native list on Back. This path requires entering the term again. Reload player with search remains a separate confirmed action that can interrupt playback.
+
+On 32c68d1, the applet used a lowercase query and the website used title case. The notice persisted through the four-second grace period. Search without reloading opened the current document. Selecting Songs, then Albums and immediately pressing Android Back restored the album list. The first result opened the expected five tracks and cover. No network throttling or sound check was used.
+
+The return reader checks the route, input, row IDs and English release labels. It rejects an unchanged list signature under a different route and waits for stable rows. This can omit localized labels or two searches that legitimately have the same results. An unconfirmed list should offer Retry. Check an interrupted return read separately.

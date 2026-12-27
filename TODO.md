@@ -5,7 +5,7 @@
 - [ ] Verify sound and distinguish a local player from a Connect mirror. Exercise native controls only with a confirmed local clock. Check interruption, background, headset and lock screen behavior separately.
 - [ ] Repeat the five-track mobile album check with a long album and duplicate tracks. Filter focus stayed dismissed after a player visit on 869fb98.
 - [ ] Repeat profile switching after sign-in, process death, rotation and switching during an interrupted page load. Prove owner identity before exposing personal library data.
-- [ ] A repeated query passed on f7ba22d. Diagnose changed queries timing out both during playback and while paused. Verify scroll restoration, rapid edits, an interrupted load and renderer recovery. The first query, opening an album and returning to results passed.
+- [ ] The [second search browser](docs/website-map.md#search-after-a-player-visit) showed Playback disabled. Check whether a player visit with no audio and one during playback both allow the no-reload route. Verify scroll restoration, rapid edits, an interrupted load and renderer recovery. The first query, opening an album and returning to results passed.
 - [ ] Repeat both paths out of search with the player already running. Player should leave the item and document intact. Open album should warn before replacing the player. Cancel must leave the original playback untouched.
 - [ ] Both chooser checks reached Cancel. Inspect the public URL preview for each without sending.
 - [ ] Identify a reliable empty search marker. A synthetic query produced approximate matches. Do not translate a timeout into an empty result.
