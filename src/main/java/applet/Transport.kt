@@ -154,7 +154,7 @@ private suspend fun Session.readTransport(): TransportState? {
     }
     if (uncertain) BasicText("Check playback in Spotify.", style = TextStyle(Color.White, 14.sp))
     val current = state ?: return
-    if (quiet && current.label != "Pause") return
+    if (current.label != "Pause") return
     Column(Modifier.fillMaxWidth().background(Color(0xff20322a), RoundedCornerShape(18.dp))
         .padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         BasicText("${current.elapsed} / ${current.duration}", style = TextStyle(Color.White, 14.sp))

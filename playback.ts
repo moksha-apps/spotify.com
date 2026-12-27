@@ -52,6 +52,9 @@ export function playback(request: Request, document: Document) {
     Math.abs(element.duration - seconds(times[1])) < 2 &&
     Math.abs(element.currentTime - seconds(times[0])) < 2);
   if (local.length !== 1) return {};
+  // A paused element can remain at the handoff point after a Connect transfer.
+  // Keep it available for pause confirmation, never for controlling another device.
+  if (label === 'Play' && request.action) return {};
   // Episode buttons often use the same identifiers as track navigation.
   // Only advertise a time jump when the website explicitly states the interval.
   function jump(button: HTMLButtonElement | null, direction: 'back' | 'forward') {

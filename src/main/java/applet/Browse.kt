@@ -186,7 +186,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     val previous = playerPage(false) ?: return@launch
                     // Spotify can keep the first input and rows across two Albums routes.
                     // Leave that view before asking its router to bind another term.
-                    if (previous.has("term") && (!previous.has("hits") ||
+                    if (previous.optBoolean("reset") || previous.has("term") && (!previous.has("hits") ||
                         normalized(previous.optString("term")) != normalized(term))) {
                         session.openPath("main", "/search")
                         if (playerPage(true) == null) return@launch
@@ -380,7 +380,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 scroll.requestScrollToItem(0)
                 return
             }
-            load()
+            if (visited && query.trim() !in setOf("", ".", "..")) searchPlayer() else load()
         }
         val recovery = if (failed || loading) Modifier.verticalScroll(rememberScrollState()) else Modifier
         Column(Modifier.fillMaxSize().safeDrawingPadding()
@@ -440,14 +440,13 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             Spacer(Modifier.height(14.dp))
-            if (visited && current == null && !loading && hits.isEmpty() && !checkingReturn && !confirmOpen &&
+            if (visited && current == null && !checkingReturn && !loading && hits.isEmpty() && !failed)
+                BasicText("Search uses the current Spotify player without reloading it.", style = TextStyle(quiet, 15.sp))
+            if (visited && current == null && failed && !checkingReturn && !confirmOpen &&
                 query.trim() !in setOf("", ".", "..")) {
-                BasicText("Try the Albums page inside the current player without reloading it.",
+                BasicText("Enter the same words in Spotify, select Albums, then come back.",
                     style = TextStyle(quiet, 15.sp))
-                Action("Try player search") { focus.clearFocus(force = true); searchPlayer() }
-                if (failed) BasicText("Or enter the same words in Spotify, select Albums, then come back.",
-                    style = TextStyle(quiet, 15.sp))
-                if (failed) Action("Search without reloading") {
+                Action("Search manually in Spotify") {
                     focus.clearFocus(force = true)
                     retire()
                     player(PlayerPage.Search(query.trim(), keepPlayer = true))
@@ -488,7 +487,11 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         else -> "Spotify didn't confirm this search."
                     }
                     BasicText(reason, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
-                    Action("Retry") { focus.clearFocus(force = true); load(current) }
+                    Action("Retry") {
+                        focus.clearFocus(force = true)
+                        if (current == null && visited && query.trim() !in setOf("", ".", "..")) searchPlayer()
+                        else load(current)
+                    }
 
                 }
                 current != null -> album?.let { AlbumDetails(it, filter, visited, player, Modifier.weight(1f)) }

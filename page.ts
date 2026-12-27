@@ -80,20 +80,40 @@ function searchNotice(body: Element): string | undefined {
 
 const normalizedTerm = (term: string) => term.trim().replace(/\s+/g, ' ').toLowerCase();
 
-let lastList: { path: string; container: Element; rows: Set<Element> } | undefined;
+// Keep the original route of each occurrence, including rows in a replaced container.
+// A route change alone cannot make retained rows fresh.
+const seenOn = new WeakMap<Element, string>();
 
-// The router may update the URL and field before replacing the old results.
-// Compare DOM occurrences instead of IDs. Two different terms can match the same albums.
+function searchList(body: Element) {
+  const page = body.querySelector('[data-testid="search-page"]');
+  const region = page ?? body.querySelector('main,[role="main"]');
+  const lists = region?.querySelectorAll('[data-testid="infinite-scroll-list"]');
+  return lists?.length === 1 ? lists[0] : null;
+}
+
 function freshList(doc: Document, container: Element): boolean {
   const path = doc.location.pathname;
-  const rows = Array.from(container.querySelectorAll(':scope > [role="group"]'))
-    .filter(row => row.querySelector('p[id^="listrow-title-"]')).slice(0, 30);
-  if (!rows.length) return false;
-  const previous = lastList;
-  if (previous && previous.path !== path && previous.container === container &&
-      rows.some(row => previous.rows.has(row))) return false;
-  lastList = { path, container, rows: new Set(rows) };
-  return true;
+  let count = 0, stale = false;
+  for (const row of container.querySelectorAll(':scope > [role="group"]')) {
+    if (!row.querySelector('p[id^="listrow-title-"]')) continue;
+    const original = seenOn.get(row);
+    if (original && original !== path) stale = true;
+    else seenOn.set(row, path);
+    if (++count === 30) break;
+  }
+  return count > 0 && !stale;
+}
+
+function playerSearch(body: Element) {
+  const doc = body.ownerDocument;
+  if (doc.location.origin !== 'https://open.spotify.com') return { payload: '' };
+  const path = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/');
+  const list = searchList(body);
+  if (list) freshList(doc, list);
+  if (path.startsWith('/search/album/')) return results(body, true);
+  const root = /^\/search\/?$/.test(path);
+  return { payload: JSON.stringify({ player: true, searchRoot: root && !list,
+    reset: /^\/search(?:\/|$)/.test(path) && (!root || !!list) }) };
 }
 
 function results(body: Element, returning = false) {
@@ -124,10 +144,7 @@ function results(body: Element, returning = false) {
     return { payload: JSON.stringify({ term, pending }) };
   }
   if (normalizedTerm(input.value) !== normalizedTerm(term)) return { payload: JSON.stringify({ term, pending: 'input' }) };
-  // Some layouts keep the input above the list. Only accept a single list in its main region.
-  const region = page ?? input.closest('main,[role="main"]');
-  const lists = region?.querySelectorAll('[data-testid="infinite-scroll-list"]');
-  const container = lists?.length === 1 ? lists[0] : null;
+  const container = searchList(body);
   const waiting = { payload: JSON.stringify({ term, pending: 'rows' }) };
   if (!container || !freshList(body.ownerDocument, container)) return waiting;
   const hits = new Map<string, { id: string; title: string; byline: string; art: string }>();
@@ -152,12 +169,6 @@ startAgent(definePageModule({
     const silenceHidden = () => { if (doc.hidden) pauseLocal(doc); };
     doc.addEventListener('visibilitychange', silenceHidden);
     doc.addEventListener('play', silenceHidden, true);
-    page.onDocument(doc => {
-      if (doc.location.origin !== 'https://open.spotify.com' ||
-          !/^\/(?:intl-[a-z-]+\/)?search\//.test(doc.location.pathname)) return;
-      const list = doc.querySelector('[data-testid="search-page"] [data-testid="infinite-scroll-list"]');
-      if (list) freshList(doc, list);
-    });
   },
   controls: { playback },
   readers: {
@@ -194,10 +205,7 @@ startAgent(definePageModule({
     }),
     returnedAlbums: list({
       root: 'html', items: 'body', key: () => 'returned-albums',
-      read: body => /^\/(?:intl-[a-z-]+\/)?search\/album\//.test(body.ownerDocument.location.pathname)
-        ? results(body, true) : { payload: body.ownerDocument.location.origin === 'https://open.spotify.com'
-          ? JSON.stringify({ player: true, searchRoot: /^\/(?:intl-[a-z-]+\/)?search\/?$/.test(body.ownerDocument.location.pathname)
-              && !body.querySelector('[data-testid="search-page"] [data-testid="infinite-scroll-list"]') }) : '' },
+      read: playerSearch,
     }),
     results: list({ root: 'html', items: 'body', key: () => 'browse', read: body => results(body) }),
     catalogue: list({
