@@ -117,3 +117,7 @@ On the same build, switching to Profile 2 opened an empty native search field an
 ## Search return on 89a446a
 
 Opening the player before the first native search reproduced the timeout without starting playback. After confirming Search in Spotify, the visible Albums category showed matches. Back restored the native list with the same search term. In a second handoff with an edited query, selecting Songs in the website before Back left Retry available. The old album list stayed hidden after the four-second return window. This checks a changed category. Separately check a different term in the same category.
+
+## Early handoff on 6d83956
+
+Search in Spotify appeared alongside Loading the search page. Cancel stayed on the same query. The timeout had elapsed by the next observation. On Retry, confirming during loading reached the protected media prompt before the deadline. In Spotify, extending the term while keeping Albums selected changed the results. After closing the keyboard and website, the native field retained its original term. Retry remained available and no mismatched rows appeared after six seconds.
