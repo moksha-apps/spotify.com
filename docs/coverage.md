@@ -21,3 +21,7 @@ See [the website inventory](website-map.md), [plan](plan.md) and [follow-ups](..
 ## Samsung on 3ad25a9
 
 The visible player showed Playback disabled after a missed consent request. Reload and explicit consent on the approved origin restored Home, Search and Library. Native search after that visit detected Playback disabled in the second context. Search without reloading preserved the player. Repeating the piano query on the website and choosing Albums returned ten visible native result buttons. The first opened the track filter and a full-album link. This remains a manual handoff. Returning album labels and transport controls currently require English. A detached player or an iframe does not supply a trusted local clock, so a local browser mute is requested independently of pause after a player visit. Only Restore browser sound requests unmute. Silence on this provider, continued streaming and physical headset behavior need verification.
+
+## Samsung on 2619814
+
+Reloading after a missed protected-media prompt and granting the request restored the signed-in player. After a visit to another app, Back showed Browser muted and an unconfirmed pause. Restore browser sound cleared the muted state. This confirms the browser report only. No acoustic check or Connect transfer. The next revision remembers mute intent across recreation, slows idle polling and supports enabled, labelled Shuffle and Repeat controls only with a matching local player. Verify item changes and reject stale labels before claiming these controls work.

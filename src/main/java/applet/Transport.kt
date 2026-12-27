@@ -43,11 +43,13 @@ internal suspend fun Session.pauseLocalMedia(): LocalPause {
 
 private data class TransportState(
     val generation: String, val label: String, val elapsed: String, val duration: String,
-    val next: Boolean, val back: Boolean,
+    val next: Boolean, val back: Boolean, val shuffle: String, val repeat: String,
 )
 
 private fun TransportState.confirms(action: String, before: TransportState): Boolean {
     if (action == "Play" || action == "Pause") return generation == before.generation && label != action
+    if (action == "Shuffle") return generation == before.generation && shuffle.isNotBlank() && shuffle != before.shuffle
+    if (action == "Repeat") return generation == before.generation && repeat.isNotBlank() && repeat != before.repeat
     if (generation != before.generation) return true
     // Previous can restart the current item instead of selecting another one.
     return action == "Previous" && elapsed in setOf("0:00", "0:01", "0:02") &&
@@ -60,7 +62,8 @@ private suspend fun Session.readTransport(): TransportState? {
     return TransportState(
         result.getString("generation"), result.getString("label"),
         result.getString("elapsed"), result.getString("duration"),
-        result.getBoolean("next"), result.getBoolean("back"))
+        result.getBoolean("next"), result.getBoolean("back"),
+        result.optString("shuffleLabel"), result.optString("repeatLabel"))
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -72,6 +75,7 @@ private suspend fun Session.readTransport(): TransportState? {
     LaunchedEffect(client, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var awaiting: Pair<String, TransportState>? = null
+            var emptyReads = 0
             val requests = kotlinx.coroutines.channels.Channel<Pair<String, TransportState>>(1)
             sendCommand = { action, expected ->
                 if (expected == state && !pending && requests.trySend(action to expected).isSuccess) pending = true
@@ -80,21 +84,27 @@ private suspend fun Session.readTransport(): TransportState? {
                 while (isActive) {
                     val request = kotlinx.coroutines.selects.select<Pair<String, TransportState>?> {
                         requests.onReceive { it }
-                        onTimeout(if (state == null) 1500L else 1000L) { null }
+                        onTimeout(if (state != null) 1000L else if (emptyReads < 3) 1500L else 6000L) { null }
                     }
                     try {
                         if (request != null) {
                             val (action, expected) = request
                             val input = JSONObject().put("action", action).put("generation", expected.generation)
+                            if (action == "Shuffle") input.put("expected", expected.shuffle)
+                            if (action == "Repeat") input.put("expected", expected.repeat)
                             awaiting = request
                             val sent = client.transport(input).optBoolean("dispatched")
-                            if (sent) delay(650)
+                            if (sent) delay(650) else {
+                                awaiting = null
+                                uncertain = true
+                            }
                         }
                         val result = client.readTransport()
                         awaiting?.let { (action, expected) ->
                             uncertain = result?.confirms(action, expected) != true
                             if (!uncertain) awaiting = null
                         }
+                        emptyReads = if (result == null) emptyReads + 1 else 0
                         state = result
                         if (request != null) pending = false
                     } catch (cancelled: CancellationException) {
@@ -104,6 +114,7 @@ private suspend fun Session.readTransport(): TransportState? {
                             uncertain = true
                             pending = false
                         }
+                        emptyReads++
                         state = null
                     }
                 }
@@ -126,6 +137,18 @@ private suspend fun Session.readTransport(): TransportState? {
                     .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                     BasicText(action, style = TextStyle(if (available && !pending) Color(0xff50e79a)
                         else Color(0xffa1aaa5), 15.sp, FontWeight.Bold))
+                }
+            }
+        }
+        if (current.shuffle.isNotBlank() || current.repeat.isNotBlank()) {
+            Row(Modifier.fillMaxWidth()) {
+                for ((action, label) in listOf("Shuffle" to current.shuffle, "Repeat" to current.repeat)) {
+                    if (label.isBlank()) continue
+                    Box(Modifier.weight(1f)
+                        .clickable(enabled = !pending, role = Role.Button) { sendCommand?.invoke(action, current) }
+                        .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                        BasicText(label, style = TextStyle(Color.White, 14.sp))
+                    }
                 }
             }
         }

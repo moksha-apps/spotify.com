@@ -100,6 +100,10 @@ class MainActivity : ComponentActivity() {
                 root.addView(playerHost)
                 browse = Browse(client, catalogueHost, scope)
                 client.mount("main", playerHost, surface, canvas.toArgb(), SiteOptions(protectedMedia = true)) { }
+                if (prefs.getBoolean("quiet-$active", false)) {
+                    needsSoundCheck = true
+                    muted = client.setAudioMuted("main", true)
+                }
                 window.setBackgroundDrawable(null)
                 ready = true
                 busy = false
@@ -281,7 +285,8 @@ class MainActivity : ComponentActivity() {
                 catch (_: Exception) { false }
             if (session !== client || epoch != soundEpoch) return@launch
             muted = false
-            needsSoundCheck = false
+            needsSoundCheck = !restored
+            if (restored) prefs.edit().remove("quiet-$active").apply()
             if (!restored) error = "Couldn’t confirm browser sound. Check the Spotify player."
             else if (error == pauseWarning) error = null
         }
@@ -298,6 +303,7 @@ class MainActivity : ComponentActivity() {
         if (!visited) return
         quietJob?.cancel()
         val epoch = ++soundEpoch
+        prefs.edit().putBoolean("quiet-$active", true).apply()
         needsSoundCheck = true
         quietJob = scope.launch {
             val silenced = try { client.setAudioMuted("main", true) }
@@ -335,7 +341,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun PlayerControls() {
-        if (ready && resumed && visited && !websiteVisible && !busy) session?.let { client ->
+        if (ready && resumed && (visited || needsSoundCheck) && !websiteVisible && !busy) session?.let { client ->
             if (needsSoundCheck) {
                 BasicText(if (muted) "Browser muted · playback may continue" else "Check sound in Spotify",
                     style = TextStyle(secondary, 15.sp))

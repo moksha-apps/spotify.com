@@ -5,7 +5,7 @@ export function pauseLocal(doc: Document) {
   return { paused: local.every(item => item.paused), observed: local.length };
 }
 
-type Request = { action?: string; generation?: string };
+type Request = { action?: string; generation?: string; expected?: string };
 
 // The opaque handle lives only while this document owns the same player item.
 let previous = '';
@@ -52,13 +52,24 @@ export function playback(request: Request, document: Document) {
     Math.abs(element.duration - seconds(times[1])) < 2 &&
     Math.abs(element.currentTime - seconds(times[0])) < 2);
   if (local.length !== 1) return {};
+  const shuffle = enabled('shuffle');
+  const repeat = enabled('repeat');
+  // Use only reversible, state-labelled site controls. Never replay an uncertain click.
+  function mode(button: HTMLButtonElement | null, name: string) {
+    const label = button?.getAttribute('aria-label')?.trim() ?? '';
+    return label.toLowerCase().includes(name) && label.length <= 64 ? label : '';
+  }
+  const shuffleLabel = mode(shuffle, 'shuffle');
+  const repeatLabel = mode(repeat, 'repeat');
   if (request.action) {
     if (request.generation !== generation) return {};
-    const target = request.action === label ? toggle :
+    const target = request.action === 'Shuffle' && shuffleLabel && request.expected === shuffleLabel ? shuffle :
+      request.action === 'Repeat' && repeatLabel && request.expected === repeatLabel ? repeat :
+      request.action === label ? toggle :
       request.action === 'Next' ? next : request.action === 'Previous' ? back : null;
     if (!target) return {};
     target.click();
     return { dispatched: true };
   }
-  return { generation, label, elapsed: times[0], duration: times[1], next: !!next, back: !!back };
+  return { generation, label, shuffleLabel, repeatLabel, elapsed: times[0], duration: times[1], next: !!next, back: !!back };
 }
