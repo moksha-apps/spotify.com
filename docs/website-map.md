@@ -86,3 +86,9 @@ The next upgrade to 869fb98 opened the expected release on first search. Album S
 What's New navigated to content-feed. The Music and Podcast & Shows filters were checkboxes, both initially unchecked. The feed exposed play, save and overflow controls. Listening activity opened a separate panel while the content feed remained in place. The toolbar button reported expanded state. This account saw an explanation of friends' listening activity and settings. No sharing preference changed.
 
 Expanding Your Library replaced the compact grid with a treegrid. The observed choices were Playlists, Artists and Podcasts. Derive filter availability from the current account. The expanded menu offered Recents, Recently Added, Alphabetical and Creator. Its four layouts were Compact list, Default list, Compact grid and Default grid. The accessible name combined the current sort and layout. Escape closed the menu. Minimize returned the panel to its original width.
+
+## Filter return and frame baseline
+
+On the 869fb98 default Dev build, the album and track Share buttons each opened Android's chooser. Both checks stopped at Cancel. After the keyboard was dismissed, a filtered album retained one matching row through a player visit and Back. The keyboard stayed closed. Repeat search also timed out with playback paused.
+
+On Android 11 the same filtered album, paused player and Back journey recorded 12 of 49, 10 of 51 and 27 of 52 janky frames. Each run used the change in Android's cumulative frame counters, with three seconds on each screen. The larger run mixed search, Android chooser, keyboard and website interactions and had 572 janky frames in 1,503. This was a debuggable build with no controlled compilation profile. These counters do not measure time to first live content or audio continuity. Repeat the isolated journey after the foreground drawing change before drawing a conclusion.
