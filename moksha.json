@@ -1,0 +1,57 @@
+{
+  "appletId": "spotify.com",
+  "revision": "1",
+  "target": "kotlin",
+  "entry": "MainActivity",
+  "origins": [
+    "https://open.spotify.com",
+    "https://accounts.spotify.com"
+  ],
+  "contexts": [
+    {
+      "id": "main",
+      "startUrl": "https://open.spotify.com/",
+      "lazy": false
+    },
+    {
+      "id": "browse",
+      "startUrl": "https://open.spotify.com/search",
+      "lazy": true
+    }
+  ],
+  "routes": [
+    "home"
+  ],
+  "pageModule": "reader.js",
+  "capabilities": [
+    "diagnostics"
+  ],
+  "feeds": {
+    "collection": {
+      "context": "main",
+      "cache": "private",
+      "accountReader": "currentOwner"
+    },
+    "catalogue": {
+      "context": "main",
+      "fields": {
+        "album": "string"
+      }
+    },
+    "returnedAlbums": {
+      "context": "main",
+      "fields": {
+        "payload": "string"
+      }
+    },
+    "results": {
+      "context": "browse",
+      "fields": {
+        "payload": "string"
+      }
+    }
+  },
+  "commands": {},
+  "services": [],
+  "classification": "memory"
+}

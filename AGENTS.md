@@ -14,7 +14,7 @@ Run Git commands from this repository's root. Verify the remote, branch, commit 
 
 This repository contains guidance only. Do not assign a version or tag to the placeholder. Use the first contribution steps in the README. Once the toolkit is chosen, document the manifest path, pinned SDK and CLI, prerequisites and tested check and build commands here. Verify them from a fresh clone outside any platform tree. Use explicit paths for external tools and dependencies.
 
-Use the default Dev APK on an assigned emulator. Select the serial explicitly and pass `--application computer.nirvana.moksha.dev` to applet device commands. Never rely on the default device or run scripts that use untargeted adb commands. Require an explicit request for production operations and separate approval for each phone install, upgrade or removal. Stop on a signer mismatch. Never uninstall or clear data to fix an upgrade without informed approval.
+Use the default Dev APK on an assigned emulator. Select the serial explicitly and pass `--application computer.nirvana.moksha.dev` to applet device commands. Never rely on the default device or run scripts that use untargeted adb commands. Require an explicit request for production operations. Follow MStack safety rules for phone use. Explicit task approval covers subsequent in-place Dev upgrades and reinstalls on the same phone with the same application ID and signer while data and sessions are preserved. Verify these conditions before each update and report the installed build. Ask separately for a new target, fresh install, downgrade, removal or risk to data or sessions. Stop on a signer mismatch. Never uninstall or clear data to fix an upgrade without informed approval.
 
 ## First release and upgrades
 
