@@ -229,7 +229,8 @@ class MainActivity : ComponentActivity() {
         error = null
         scope.launch {
             try {
-                if (page != null) check(client.loadPath("main", page.path))
+                val keepPlayer = page is PlayerPage.Search && page.keepPlayer
+                if (page != null && !keepPlayer) check(client.loadPath("main", page.path))
                 check(client.showWebsite("main", WebsiteSheet("Profile " + (active + 1))))
                 if (searching) browse?.playerOpened(page)
                 profilesOpen = false

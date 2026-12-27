@@ -32,7 +32,7 @@ import org.json.JSONObject
 internal sealed class PlayerPage(val path: String) {
     class Song(id: String) : PlayerPage("/track/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Release(id: String) : PlayerPage("/album/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
-    class Search(val term: String) : PlayerPage("/search/album/" + Uri.encode(term.also {
+    class Search(val term: String, val keepPlayer: Boolean = false) : PlayerPage("/search/album/" + Uri.encode(term.also {
         require(it.isNotBlank() && it != "." && it != ".." && it.length <= 90)
     }))
 }
@@ -386,7 +386,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             player(PlayerPage.Search(query.trim()))
                         }
                     }
-                } else Action("Search in Spotify") {
+                } else Action(if (progress == Stage.Disabled) "Reload player with search" else "Search in Spotify") {
                     focus.clearFocus(force = true)
                     confirmOpen = true
                 }
@@ -403,6 +403,16 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     }
                     BasicText(reason, style = TextStyle(quiet, 16.sp))
                     Action("Retry") { focus.clearFocus(force = true); load(current) }
+                    if (visited && current == null && progress == Stage.Disabled && !confirmOpen &&
+                        query.trim() !in setOf("", ".", "..")) {
+                        BasicText("To keep your player open, search for the same words in Spotify, select Albums, then come back.",
+                            style = TextStyle(quiet, 15.sp))
+                        Action("Search without reloading") {
+                            focus.clearFocus(force = true)
+                            retire()
+                            player(PlayerPage.Search(query.trim(), keepPlayer = true))
+                        }
+                    }
                 }
                 current != null -> album?.let { AlbumDetails(it, filter, visited, player, Modifier.weight(1f)) }
                 else -> LazyColumn(state = scroll, modifier = Modifier.weight(1f)) {
