@@ -122,8 +122,8 @@ internal class AlbumViewState {
     modifier: Modifier = Modifier,
 ) {
     val focus = LocalFocusManager.current
-    var selection by remember(album.id, album.tracks) { mutableStateOf<Track?>(null) }
-    selection?.let { track ->
+    var selection by remember(album.id) { mutableStateOf<Track?>(null) }
+    selection?.takeIf { it in album.tracks }?.let { track ->
         TrackPrompt(track, visited, { selection = null }) {
             selection = null
             player(if (visited) PlayerPage.Song(track.id) else null)
@@ -152,7 +152,7 @@ internal class AlbumViewState {
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicText("Showing ${album.tracks.size} loaded tracks", Modifier.weight(1f),
+                BasicText("${album.tracks.size} tracks loaded · Full list in Spotify", Modifier.weight(1f),
                     TextStyle(quiet, 14.sp))
                 ShareLink("album", album.id, album.title)
             }

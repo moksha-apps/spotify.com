@@ -68,15 +68,19 @@ function searchNotice(body: Element): string | undefined {
 
 const normalizedTerm = (term: string) => term.trim().replace(/\s+/g, ' ').toLowerCase();
 
-let lastList: { path: string; signature: string } | undefined;
+let lastList: { path: string; container: Element; rows: Set<Element> } | undefined;
 
-// Spotify may change the category or query before replacing the list.
+// The router may update the URL and field before replacing the old results.
+// Compare DOM occurrences instead of IDs. Two different terms can match the same albums.
 function freshList(doc: Document, container: Element): boolean {
   const path = doc.location.pathname;
-  const signature = Array.from(container.querySelectorAll(':scope > [role="group"] p[id^="listrow-title-"]'))
-    .slice(0, 30).map(node => node.id).join(',');
-  if (!signature || (lastList && lastList.path !== path && lastList.signature === signature)) return false;
-  lastList = { path, signature };
+  const rows = Array.from(container.querySelectorAll(':scope > [role="group"]'))
+    .filter(row => row.querySelector('p[id^="listrow-title-"]')).slice(0, 30);
+  if (!rows.length) return false;
+  const previous = lastList;
+  if (previous && previous.path !== path && previous.container === container &&
+      rows.some(row => previous.rows.has(row))) return false;
+  lastList = { path, container, rows: new Set(rows) };
   return true;
 }
 

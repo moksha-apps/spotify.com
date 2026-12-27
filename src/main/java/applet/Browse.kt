@@ -327,7 +327,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
     }
 
-    @Composable fun Screen(exit: () -> Unit, message: String?, visited: Boolean, player: (PlayerPage?) -> Unit) {
+    @Composable fun Screen(exit: () -> Unit, message: String?, visited: Boolean, player: (PlayerPage?) -> Unit, controls: @Composable () -> Unit) {
         val focus = LocalFocusManager.current
         val green = Color(0xff50e79a)
         val quiet = Color(0xffb7c1bb)
@@ -348,6 +348,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 Spacer(Modifier.weight(1f))
                 Action("Player") { focus.clearFocus(force = true); player(null) }
             }
+            if (WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) controls()
             message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
             if (current != null && (album != null || failed)) {
                 if (!visited) {
@@ -363,7 +364,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             player(PlayerPage.Release(current.id))
                         }
                     }
-                } else Action("Open album in player") {
+                } else Action("Open full album in Spotify") {
                     focus.clearFocus(force = true)
                     confirmOpen = true
                 }
@@ -397,6 +398,16 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             Spacer(Modifier.height(14.dp))
+            if (visited && current == null && failed && !checkingReturn && !confirmOpen &&
+                query.trim() !in setOf("", ".", "..")) {
+                BasicText("To keep your player open, search for the same words in Spotify, select Albums, then come back.",
+                    style = TextStyle(quiet, 15.sp))
+                Action("Search without reloading") {
+                    focus.clearFocus(force = true)
+                    retire()
+                    player(PlayerPage.Search(query.trim(), keepPlayer = true))
+                }
+            }
             if (!checkingReturn && visited && current == null && (failed || (loading && progress != Stage.Opening)) && query.trim() !in setOf("", ".", "..")) {
                 if (confirmOpen) {
                     BasicText("Opening search in Spotify reloads the player and can stop playback.",
@@ -433,16 +444,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     }
                     BasicText(reason, style = TextStyle(quiet, 16.sp))
                     Action("Retry") { focus.clearFocus(force = true); load(current) }
-                    if (visited && current == null && progress == Stage.Disabled && !confirmOpen &&
-                        query.trim() !in setOf("", ".", "..")) {
-                        BasicText("To keep your player open, search for the same words in Spotify, select Albums, then come back.",
-                            style = TextStyle(quiet, 15.sp))
-                        Action("Search without reloading") {
-                            focus.clearFocus(force = true)
-                            retire()
-                            player(PlayerPage.Search(query.trim(), keepPlayer = true))
-                        }
-                    }
+
                 }
                 current != null -> album?.let { AlbumDetails(it, filter, visited, player, Modifier.weight(1f)) }
                 else -> LazyColumn(state = scroll, modifier = Modifier.weight(1f)) {

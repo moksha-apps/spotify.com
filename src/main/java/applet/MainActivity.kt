@@ -260,21 +260,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private var quietJob: Job? = null
+    private var unplugJob: Job? = null
+    private val pauseWarning = "Couldn’t confirm local pause. Check playback in Spotify."
     private val unplugged = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
-            if (intent.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) pauseOutput()
+            if (intent.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) pauseOutput(unplug = true)
         }
     }
 
-    private fun pauseOutput() {
+    private fun pauseOutput(unplug: Boolean = false) {
         val client = session ?: return
         quietJob?.cancel()
-        quietJob = scope.launch {
-            val confirmed = withTimeoutOrNull(1800) {
+        if (unplug) unplugJob?.cancel() else if (unplugJob?.isActive == true) return
+        val job = scope.launch {
+            val result = withTimeoutOrNull(1800) {
                 repeat(3) {
-                    if (session !== client) return@withTimeoutOrNull false
+                    if (session !== client) return@withTimeoutOrNull LocalPause.Unobserved
                     try {
-                        if (client.pauseLocalMedia()) return@withTimeoutOrNull true
+                        val outcome = client.pauseLocalMedia()
+                        if (outcome != LocalPause.Failed) return@withTimeoutOrNull outcome
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -282,12 +286,17 @@ class MainActivity : ComponentActivity() {
                     }
                     delay(180)
                 }
-                false
+                LocalPause.Failed
             }
-            if (confirmed != true && session === client && visited) {
-                error = "Couldn’t confirm local pause. Check playback in Spotify."
+            if (session === client && visited) {
+                when (result) {
+                    LocalPause.Paused -> if (error == pauseWarning) error = null
+                    LocalPause.Unobserved -> Unit
+                    else -> if (error == null) error = pauseWarning
+                }
             }
         }
+        if (unplug) unplugJob = job else quietJob = job
     }
 
     override fun onStop() {
@@ -304,7 +313,7 @@ class MainActivity : ComponentActivity() {
         val current = album
         SideEffect { dismissProfiles.isEnabled = searching || (profilesOpen && current != null) }
         if (searching && ready) {
-            browse?.Screen(::leaveSearch, error, visited, ::visit)
+            browse?.Screen(::leaveSearch, error, visited, ::visit) { PlayerControls() }
             return
         }
         if (current != null && !profilesOpen) {
