@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (signal is SessionSignal.Website && signal.context == "main" && session === client) {
                         websiteVisible = signal.visible
+                        if (signal.visible && resumed && needsSoundCheck) explainMute()
                         visited = true
                     }
                     if (signal is SessionSignal.Website && signal.context == "main" && !signal.visible && session === client) {
@@ -249,8 +250,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        quietJob?.cancel()
         resumed = true
+        if (websiteVisible && needsSoundCheck) explainMute()
         if (searching) browse?.resume()
     }
 
@@ -260,19 +261,51 @@ class MainActivity : ComponentActivity() {
     }
 
     private var quietJob: Job? = null
-    private var unplugJob: Job? = null
+    private var needsSoundCheck by mutableStateOf(false)
+    private var muted by mutableStateOf(false)
+    private var soundEpoch = 0
+
+    private fun explainMute() {
+        val message = if (muted) "Browser muted. Go back to restore sound. Playback may continue."
+                      else "Check playback in Spotify. Local sound is unconfirmed."
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun restoreSound(client: Session) {
+        if (!resumed || websiteVisible || session !== client || !needsSoundCheck) return
+        quietJob?.cancel()
+        val epoch = ++soundEpoch
+        scope.launch {
+            val restored = try { client.setAudioMuted("main", false) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { false }
+            if (session !== client || epoch != soundEpoch) return@launch
+            muted = false
+            needsSoundCheck = false
+            if (!restored) error = "Couldn’t confirm browser sound. Check the Spotify player."
+            else if (error == pauseWarning) error = null
+        }
+    }
     private val pauseWarning = "Couldn’t confirm local pause. Check playback in Spotify."
     private val unplugged = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
-            if (intent.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) pauseOutput(unplug = true)
+            if (intent.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) pauseOutput()
         }
     }
 
-    private fun pauseOutput(unplug: Boolean = false) {
+    private fun pauseOutput() {
         val client = session ?: return
+        if (!visited) return
         quietJob?.cancel()
-        if (unplug) unplugJob?.cancel() else if (unplugJob?.isActive == true) return
-        val job = scope.launch {
+        val epoch = ++soundEpoch
+        needsSoundCheck = true
+        quietJob = scope.launch {
+            val silenced = try { client.setAudioMuted("main", true) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { false }
+            if (session !== client || epoch != soundEpoch) return@launch
+            muted = silenced
+            if (resumed && websiteVisible) explainMute()
             val result = withTimeoutOrNull(1800) {
                 repeat(3) {
                     if (session !== client) return@withTimeoutOrNull LocalPause.Unobserved
@@ -288,15 +321,11 @@ class MainActivity : ComponentActivity() {
                 }
                 LocalPause.Failed
             }
-            if (session === client && visited) {
-                when (result) {
-                    LocalPause.Paused -> if (error == pauseWarning) error = null
-                    LocalPause.Unobserved -> Unit
-                    else -> if (error == null) error = pauseWarning
-                }
+            if (session === client && soundEpoch == epoch) {
+                if (result != LocalPause.Paused && error == null) error = pauseWarning
+                if (result == LocalPause.Paused && error == pauseWarning) error = null
             }
         }
-        if (unplug) unplugJob = job else quietJob = job
     }
 
     override fun onStop() {
@@ -306,7 +335,13 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun PlayerControls() {
-        if (ready && resumed && visited && !websiteVisible && !busy) session?.let { Transport(it, lifecycle) }
+        if (ready && resumed && visited && !websiteVisible && !busy) session?.let { client ->
+            if (needsSoundCheck) {
+                BasicText(if (muted) "Browser muted · playback may continue" else "Check sound in Spotify",
+                    style = TextStyle(secondary, 15.sp))
+                Button("Restore browser sound") { restoreSound(client) }
+            } else Transport(client, lifecycle)
+        }
     }
 
     @Composable private fun Accounts() {
