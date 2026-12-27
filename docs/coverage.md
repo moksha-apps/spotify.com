@@ -55,3 +55,11 @@ The separate browser still reported Playback disabled on 8e3c192. That build's f
 On 387760a, after a visible player visit and consent, Search returned ten visible piano album buttons and ten for a changed jazz query. No separate recovery button or retyping in the website. A jazz result opened the native track list and filter. This uses the player route after a visit. A retained row from a different route cannot establish freshness. While paused, the website owns playback commands because an old local element can remain at a Connect handoff position.
 
 On 0a9c7d3, Home showed the player entry, current profile and bottom navigation. The existing mute reminder remained visible. Search for piano, Library and Search restored the query and visible album rows. Library exposed Retry and no private data without proof. Opening an album, selecting Home and returning to Search restored the album and its filter. The Home screen provides native destinations. Recommendations, native library content on the mobile account layout and local speaker output remain unverified.
+
+## Samsung public artist lookup
+
+On cf146b7 search for Kind of Blue returned native albums. A track on the first result offered Releases by Miles Davis. The artist screen could not confirm the page. Back restored the original album and track filter.
+
+On 1ee1f1c the same journey reached Visible releases with seven linked albums. Opening the first displayed a native track list and filter. Back restored the seven artist links and Refresh releases. No playback or external share. The address check accepts a matching canonical link or, when absent, a matching initial navigation address. The current route and a unique heading matching the selected credit are required. This run did not identify which condition prevented the earlier lookup.
+
+The list waits for 800 ms of stability, accepts at most 24 links from recognized English release sections and can miss later additions. Refresh starts a fresh lookup. Verify another locale, a long discography and changes to the signed-in player before claiming broader coverage.
