@@ -134,7 +134,6 @@ private suspend fun Session.readTransport(): TransportState? {
                         }
                         emptyReads = if (result == null) emptyReads + 1 else 0
                         state = result
-                        if (result != null) unknown = false
                         if (request != null) pending = false
                     } catch (cancelled: CancellationException) {
                         throw cancelled

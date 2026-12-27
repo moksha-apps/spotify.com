@@ -166,32 +166,43 @@ function artistPage(body: Element, id: string) {
 // Match the public episode list only. Exclude recommendations, saved state and progress.
 function showPage(body: Element, id: string) {
   const doc = body.ownerDocument;
+  const pending = (stage: string) => ({payload: JSON.stringify({showId: id, pending: stage})});
   const address = doc.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href ||
     performance.getEntriesByType('navigation')[0]?.name;
-  if (!address || searchNotice(body)) return {payload: ''};
+  if (searchNotice(body)) return pending('notice');
+  if (!address) return pending('address');
   let url: URL;
-  try { url = new URL(address); } catch { return {payload: ''}; }
+  try { url = new URL(address); } catch { return pending('address'); }
   if (url.origin !== doc.location.origin || url.username || url.password ||
-      url.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== '/show/' + id) return {payload: ''};
+      url.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== '/show/' + id) return pending('address');
   const main = body.querySelector('main,[role="main"]') ?? body;
   const visible = (node: Element) => node.getClientRects().length &&
     !node.closest('aside,nav,footer,[role="dialog"],[hidden],[inert],[aria-hidden=true]');
-  const headings = Array.from(main.querySelectorAll('h1')).filter(visible);
-  if (headings.length !== 1 || !text(headings[0])) return {payload: ''};
+  const headings = Array.from(main.querySelectorAll('h1,[role="heading"][aria-level="1"]')).filter(visible);
+  if (headings.length !== 1 || !text(headings[0])) return pending('heading');
   const lists = Array.from(main.querySelectorAll('[data-testid="show-all-episode-list"]')).filter(visible);
   const heading = Array.from(main.querySelectorAll('h2,[role="heading"]'))
     .filter(node => visible(node) && /^(All episodes|Episodes)$/i.test(text(node)));
   const section = lists.length === 1 ? lists[0] : heading.length === 1 ? heading[0].closest('section') : null;
-  if (!section || section.querySelectorAll('h2').length > 1) return {payload: ''};
+  if (!section || section.querySelectorAll('h2').length > 1) {
+    if (main.querySelector('a[href*="/episode/"]')) return pending('unscoped');
+    return pending(heading.length ? 'section' : 'layout');
+  }
   const entries = new Map<string, string>();
   for (const link of section.querySelectorAll<HTMLAnchorElement>('a[href]')) {
     if (!visible(link) || link.origin !== doc.location.origin || link.username || link.password) continue;
     const key = /^\/(?:intl-[a-z-]+\/)?episode\/([A-Za-z0-9]{22})\/?$/.exec(link.pathname)?.[1];
-    const title = text(link).slice(0, 160);
+    // The desktop title link is inside h3. A whole-card link can also
+    // contain the listener's progress, so never use its combined text.
+    const headings = link.querySelectorAll('h3,[data-testid="episode-title"]');
+    const node = link.parentElement?.matches('h3,[data-testid="episode-title"]') ? link :
+      headings.length === 1 ? headings[0] : null;
+    if (!node || node.childElementCount || !visible(node)) continue;
+    const title = text(node).slice(0, 160);
     if (key && title && !entries.has(key)) entries.set(key, title);
     if (entries.size === 30) break;
   }
-  if (!entries.size) return {payload: ''};
+  if (!entries.size) return pending('links');
   return {payload: JSON.stringify({showId: id, title: text(headings[0]),
     episodes: Array.from(entries, ([id, title]) => ({ id, title }))})};
 }

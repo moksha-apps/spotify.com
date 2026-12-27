@@ -123,6 +123,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     private data class Episode(val id: String, val title: String)
     private data class Show(val name: String, val episodes: List<Episode>)
+    private var showStatus by mutableStateOf("")
     private var showLink by mutableStateOf(false)
     private var showId by mutableStateOf<String?>(null)
     private var show by mutableStateOf<Show?>(null)
@@ -132,6 +133,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         request?.cancel()
         clearReturn()
         showLink = false
+        showStatus = ""
         showId = id
         show = null
         failed = false
@@ -148,6 +150,17 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
                                 ?.items?.firstOrNull()?.value ?: return@map null
                             if (data.optString("showId") != id) return@map null
+                            showStatus = when (data.optString("pending")) {
+                                "notice" -> "Spotify reported a problem opening this show."
+                                "address" -> "Spotify didn’t confirm the show address."
+                                "heading" -> "No unique show title appeared."
+                                "unscoped" -> "Episode links appeared outside a verified list."
+                                "section" -> "The episode heading had no separate list."
+                                "layout" -> "This page didn’t show an episode section."
+                                "links" -> "The list contained no linked episodes."
+                                else -> ""
+                            }
+                            if (showStatus.isNotEmpty()) return@map null
                             val rows = data.getJSONArray("episodes")
                             require(rows.length() in 1..30)
                             Show(data.getString("title"), List(rows.length()) { i ->
@@ -212,18 +225,19 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             if (loading) BasicText("Looking for episodes…", style = TextStyle(quiet, 16.sp))
             else if (result == null) {
-                BasicText("Spotify didn’t show a verified episode list.", style = TextStyle(quiet, 16.sp))
+                BasicText(showStatus.ifEmpty { "Spotify didn’t show a verified episode list." }, style = TextStyle(quiet, 16.sp))
                 Action("Retry") { openShow(id) }
             }
             val pick = selected
             if (pick != null) {
                 BasicText(pick.title, style = TextStyle(Color.White, 17.sp), maxLines = 2)
-                BasicText("Opening an episode can stop playback.", style = TextStyle(quiet, 15.sp))
+                BasicText(if (visited) "Opening an episode can stop playback."
+                    else "Open the player first, then return here and select the episode again.", style = TextStyle(quiet, 15.sp))
                 Row {
                     Action("Cancel") { selected = null }
-                    Action("Open episode") {
+                    Action(if (visited) "Open episode" else "Open player") {
                         selected = null
-                        player(PlayerPage.Entry("/episode/" + pick.id))
+                        player(if (visited) PlayerPage.Entry("/episode/" + pick.id) else null)
                     }
                 }
             } else if (!loading) {
@@ -242,7 +256,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f).clickable(role = Role.Button) {
                                 focus.clearFocus(force = true)
-                                if (visited) selected = episode else player(null)
+                                selected = episode
                             }.heightIn(min = 60.dp).padding(vertical = 10.dp, horizontal = 6.dp)) {
                                 BasicText(episode.title, style = TextStyle(Color.White, 17.sp))
                             }
