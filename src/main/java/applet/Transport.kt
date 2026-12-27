@@ -82,14 +82,15 @@ private suspend fun Session.readTransport(): TransportState? {
     var uncertain by remember(client) { mutableStateOf(false) }
     var pending by remember(client) { mutableStateOf(false) }
     var sendCommand by remember(client) { mutableStateOf<((String, TransportState) -> Unit)?>(null) }
-    LaunchedEffect(client, lifecycle, quiet) {
+    val muted by rememberUpdatedState(quiet)
+    var awaiting by remember(client) { mutableStateOf<Pair<String, TransportState>?>(null) }
+    var rejected by remember(client) { mutableStateOf(false) }
+    LaunchedEffect(client, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var awaiting: Pair<String, TransportState>? = null
-            var rejected = false
             var emptyReads = 0
             val requests = kotlinx.coroutines.channels.Channel<Pair<String, TransportState>>(1)
             sendCommand = { action, expected ->
-                if ((!quiet || action == "Pause") && expected == state && !pending && requests.trySend(action to expected).isSuccess) pending = true
+                if ((!muted || action == "Pause") && expected == state && !pending && requests.trySend(action to expected).isSuccess) pending = true
             }
             try {
                 while (isActive) {
@@ -100,6 +101,10 @@ private suspend fun Session.readTransport(): TransportState? {
                     try {
                         if (request != null) {
                             val (action, expected) = request
+                            if (muted && action != "Pause") {
+                                pending = false
+                                continue
+                            }
                             val input = JSONObject().put("action", action).put("generation", expected.generation)
                             if (action == "Shuffle") input.put("expected", expected.shuffle)
                             if (action == "Repeat") input.put("expected", expected.repeat)
@@ -120,7 +125,9 @@ private suspend fun Session.readTransport(): TransportState? {
                             rejected = false
                         }
                         awaiting?.let { (action, expected) ->
-                            uncertain = result?.confirms(action, expected) != true
+                            // A replacement item retires the command without confirming or replaying it.
+                            uncertain = result == null || (result.generation == expected.generation &&
+                                !result.confirms(action, expected))
                             if (!uncertain) awaiting = null
                         }
                         emptyReads = if (result == null) emptyReads + 1 else 0
