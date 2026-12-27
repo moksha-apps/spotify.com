@@ -26,13 +26,14 @@ import computer.nirvana.moksha.contracts.Query
 import computer.nirvana.moksha.sdk.FeedState
 import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 
 private data class Hit(val id: String, val title: String, val byline: String)
 
 internal class Browse(private val session: Session, private val host: FrameLayout, private val scope: CoroutineScope) {
     private var mounted = false
+    private var started = false
     private var request: Job? = null
     private var retirement: Job? = null
     private var confirmOpen by mutableStateOf(false)
@@ -41,7 +42,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         if (retirement?.isActive == true || !mounted) return
         retirement = scope.launch {
             try {
-                if (session.unmount("browse")) mounted = false
+                if (session.unmount("browse")) {
+                    mounted = false
+                    started = false
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -50,21 +54,41 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
     }
 
+    private val spec = Query("browse", "results", emptyMap(), "memory", listOf("payload"), "memory")
+
+    private suspend fun observe() = session.observe(spec, Bounds(0, 1), { json ->
+        Bindings.Row_results(json).field_payload.takeIf { it.isNotEmpty() }?.let(::JSONObject)
+    })
+
     private suspend fun mount() {
         retirement?.join()
-        if (mounted) return
-        session.mount("browse", host, View(host.context).apply {
-            setBackgroundColor(android.graphics.Color.BLACK)
-        }, android.graphics.Color.BLACK) { }
-        mounted = true
+        if (started) return
+        if (!mounted) {
+            session.mount("browse", host, View(host.context).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+            }, android.graphics.Color.BLACK) { }
+            mounted = true
+        }
+        // mount starts its own navigation. Wait for that document before replacing it.
+        val ready = withTimeoutOrNull(12_000) {
+            observe().use { sub ->
+                sub.states.first { state ->
+                    if (state is FeedState.Failed || state is FeedState.Closed) error("Browse unavailable")
+                    (state as? FeedState.Rows)?.takeUnless { it.cached }
+                        ?.items?.firstOrNull()?.value?.optBoolean("ready") == true
+                }
+            }
+        }
+        check(ready != null)
+        started = true
     }
     private var query by mutableStateOf("")
-    private var submitted by mutableStateOf("")
     private var detail by mutableStateOf<Hit?>(null)
     private var album by mutableStateOf<Album?>(null)
     private var hits by mutableStateOf(emptyList<Hit>())
     private var loading by mutableStateOf(false)
     private var failed by mutableStateOf(false)
+    private var progress by mutableStateOf("")
     private var scroll = LazyListState()
     private var filter = AlbumViewState()
 
@@ -76,8 +100,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         request?.cancel()
         loading = false
         failed = false
-        retire()
-        if (detail == null) return false
+        if (detail == null) {
+            retire()
+            return false
+        }
         detail = null
         album = null
         return true
@@ -87,33 +113,32 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val term = query.trim()
         if (hit == null && (term.isEmpty() || term == "." || term == "..")) return
         request?.cancel()
+        if (failed) retire()
         failed = false
+        progress = "Opening search…"
         loading = true
         detail = hit
         album = null
         if (hit == null) {
-            submitted = term
             hits = emptyList()
             scroll = LazyListState()
         } else filter = AlbumViewState()
         request = scope.launch {
             try {
                 mount()
+                progress = "Waiting for Spotify…"
                 val path = if (hit == null) "/search/album/" + Uri.encode(term) else "/album/" + hit.id
                 if (!session.loadPath("browse", path)) {
                     retire()
                     mount()
                     check(session.loadPath("browse", path))
                 }
-                val spec = Query("browse", "results", emptyMap(), "memory", listOf("payload"), "memory")
                 coroutineScope {
                     val deadline = launch {
                         delay(25_000)
                         error("No verified result")
                     }
-                    session.observe(spec, Bounds(0, 1), { json ->
-                        Bindings.Row_results(json).field_payload.takeIf { it.isNotEmpty() }?.let(::JSONObject)
-                    }).use { sub ->
+                    observe().use { sub ->
                         sub.states.collect { state ->
                             ensureActive()
                             if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
@@ -121,6 +146,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 ?.items?.firstOrNull()?.value ?: return@collect
                             if (hit == null) {
                                 if (data.optString("term") != term) return@collect
+                                if (data.optBoolean("waiting")) {
+                                    progress = "Waiting for album results…"
+                                    return@collect
+                                }
                                 val rows = data.getJSONArray("hits")
                                 hits = List(rows.length()) { index ->
                                     val item = rows.getJSONObject(index)
@@ -147,7 +176,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
     }
 
-    @Composable fun Screen(exit: () -> Unit, message: String?, player: (String?) -> Unit) {
+    @Composable fun Screen(exit: () -> Unit, message: String?, visited: Boolean, player: (String?) -> Unit) {
         val focus = LocalFocusManager.current
         val green = Color(0xff50e79a)
         val quiet = Color(0xffb7c1bb)
@@ -165,7 +194,11 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
             if (current != null && album != null && !failed) {
-                if (confirmOpen) {
+                if (!visited) {
+                    BasicText("Open Spotify first to check playback, then return here to load the album.",
+                        style = TextStyle(quiet, 15.sp))
+                    Action("Open Spotify player") { focus.clearFocus(force = true); player(null) }
+                } else if (confirmOpen) {
                     BasicText("Opening this album reloads Spotify and can stop playback.", style = TextStyle(quiet, 15.sp))
                     Row {
                         Action("Cancel") { confirmOpen = false }
@@ -190,7 +223,6 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             loading = false
                             failed = false
                             hits = emptyList()
-                            submitted = ""
                             query = next.take(90)
                         }
                     }, Modifier.weight(1f).semantics { contentDescription = "Album or artist" }
@@ -208,7 +240,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             Spacer(Modifier.height(14.dp))
             when {
-                loading -> BasicText("Looking up ${current?.title ?: submitted}…", style = TextStyle(quiet, 16.sp))
+                loading -> BasicText(progress, style = TextStyle(quiet, 16.sp))
                 failed -> {
                     BasicText("No confirmed results. Try another search or open the player.", style = TextStyle(quiet, 16.sp))
                     Action("Retry") { load(current) }

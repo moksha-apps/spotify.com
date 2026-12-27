@@ -50,13 +50,18 @@ function results(body: Element) {
   const location = body.ownerDocument.location;
   if (location.origin !== 'https://open.spotify.com') return { payload: '' };
   const route = /^\/(?:intl-[a-z-]+\/)?search\/album\/([^/]+)\/?$/.exec(location.pathname);
+  if (/^\/(?:intl-[a-z-]+\/)?search\/?$/.test(location.pathname)) {
+    return { payload: JSON.stringify({ ready: true }) };
+  }
   if (!route) return { payload: album(body).album };
   let term: string;
   try { term = decodeURIComponent(route[1]); } catch { return { payload: '' }; }
   const page = body.querySelector('[data-testid="search-page"]');
   const input = page?.querySelector<HTMLInputElement>('input[data-testid="search-input"]');
   const container = page?.querySelector('[data-testid="infinite-scroll-list"]');
-  if (!container || !input || input.value !== term) return { payload: '' };
+  if (!input || input.value !== term) return { payload: '' };
+  const waiting = { payload: JSON.stringify({ term, waiting: true }) };
+  if (!container) return waiting;
   const hits = new Map<string, { id: string; title: string; byline: string }>();
   for (const row of container.querySelectorAll(':scope > [role="group"]')) {
     const titleNode = row.querySelector('p[id^="listrow-title-"]');
@@ -67,7 +72,7 @@ function results(body: Element) {
     hits.set(id, { id, title, byline });
     if (hits.size >= 30) break;
   }
-  return { payload: hits.size ? JSON.stringify({ term, hits: [...hits.values()] }) : '' };
+  return hits.size ? { payload: JSON.stringify({ term, hits: [...hits.values()] }) } : waiting;
 }
 
 startAgent(definePageModule({

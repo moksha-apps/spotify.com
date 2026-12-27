@@ -261,7 +261,7 @@ class MainActivity : ComponentActivity() {
         val current = album
         SideEffect { dismissProfiles.isEnabled = searching || (profilesOpen && current != null) }
         if (searching && ready) {
-            browse?.Screen(::leaveSearch, error, ::visit)
+            browse?.Screen(::leaveSearch, error, visited, ::visit)
             return
         }
         if (current != null && !profilesOpen) {
