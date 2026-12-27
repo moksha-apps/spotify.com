@@ -102,7 +102,7 @@ internal class AlbumViewState {
     }
 }
 
-@Composable private fun TrackPrompt(track: Track, visited: Boolean, dismiss: () -> Unit, nativeArtist: Boolean, artist: (Credit) -> Unit, open: () -> Unit) {
+@Composable internal fun TrackPrompt(track: Track, visited: Boolean, dismiss: () -> Unit, nativeArtist: Boolean, artist: (Credit) -> Unit, open: () -> Unit) {
     Dialog(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().background(Color(0xff19211d), RoundedCornerShape(20.dp))
             .verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -111,6 +111,7 @@ internal class AlbumViewState {
             if (track.artists.isNotBlank()) BasicText(track.artists,
                 Modifier.padding(top = 4.dp), TextStyle(Color(0xffb7c1bb), 16.sp))
             val notice = if (visited && nativeArtist) "Opening the track can stop playback. Artist releases open separately."
+                else if (visited && track.credits.isEmpty()) "Opening the track can stop playback. Choose Play in Spotify."
                 else if (visited) "Opening a track or artist reloads Spotify and can stop playback. Choose Play in Spotify."
                 else "Open the player first to check playback. Return here to open the track."
             BasicText(notice, Modifier.padding(vertical = 18.dp), TextStyle(Color.White, 16.sp))

@@ -123,8 +123,12 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     private var artistStatus by mutableStateOf("")
     private var artist by mutableStateOf<Credit?>(null)
-    private var releases by mutableStateOf<List<Hit>?>(null)
-    private data class Origin(val hit: Hit, val album: Album, val view: AlbumViewState, val credit: Credit, val releases: List<Hit>)
+    private data class Discography(val albums: List<Hit>, val popular: List<Track>) {
+        val empty get() = albums.isEmpty() && popular.isEmpty()
+    }
+    private var releases by mutableStateOf<Discography?>(null)
+    private var artistScroll = LazyListState()
+    private data class Origin(val hit: Hit, val album: Album, val view: AlbumViewState, val credit: Credit, val releases: Discography, val scroll: LazyListState)
     private val origins = ArrayDeque<Origin>()
 
     @OptIn(FlowPreview::class)
@@ -132,6 +136,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         request?.cancel()
         clearReturn()
         confirmOpen = false
+        artistScroll = LazyListState()
         artist = credit
         artistStatus = ""
         releases = null
@@ -162,16 +167,24 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             }
                             val entries = data.getJSONArray("releases")
                             require(entries.length() <= 24)
-                            List(entries.length()) { index ->
+                            val albums = List(entries.length()) { index ->
                                 val item = entries.getJSONObject(index)
                                 val id = item.getString("id")
                                 require(id.matches(Regex("[A-Za-z0-9]{22}")))
                                 Hit(id, item.getString("title"), credit.name, item.optString("art"))
                             }.distinctBy { it.id }
-                        }.distinctUntilChanged().debounce(800).filterNotNull().first { rows ->
-                            releases = rows
-                            rows.isNotEmpty()
-                        }
+                            val tracks = data.getJSONArray("popular")
+                            require(tracks.length() <= 10)
+                            Discography(albums, List(tracks.length()) { index ->
+                                val item = tracks.getJSONObject(index)
+                                val id = item.getString("id")
+                                require(id.matches(Regex("[A-Za-z0-9]{22}")))
+                                Track(id, "", item.getString("title"), "", emptyList())
+                            }.distinctBy { it.id })
+                        }.distinctUntilChanged().debounce { result ->
+                            // Give an empty but verified heading longer to populate.
+                            if (result != null && result.albums.isEmpty()) 3000L else 800L
+                        }.filterNotNull().first().let { releases = it }
                     }
                 }
                 if (releases == null) failed = true
@@ -188,7 +201,15 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     @Composable private fun ArtistDetails(credit: Credit, message: String?, exit: () -> Unit, visited: Boolean, player: (PlayerPage?) -> Unit) {
         val quiet = Color(0xffb7c1bb)
-        LazyColumn(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
+        val catalogue = releases
+        var selection by remember(credit, catalogue) { mutableStateOf<Track?>(null) }
+        selection?.let { track ->
+            TrackPrompt(track, visited, { selection = null }, false, {}) {
+                selection = null
+                player(if (visited) PlayerPage.Song(track.id) else null)
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp), state = artistScroll) {
             item {
                 Action("Back to album", exit)
                 message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
@@ -196,24 +217,43 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 val label = when {
                     loading -> "Checking public releases…"
                     failed -> artistStatus.ifEmpty { "Spotify couldn’t confirm this artist." }
-                    releases.isNullOrEmpty() -> "No linked releases visible here."
-                    else -> "Visible releases · This list may be incomplete"
+                    catalogue == null || catalogue.empty -> "No linked music visible here."
+                    else -> "Only music visible on this page is listed."
                 }
                 BasicText(label, Modifier.padding(vertical = 14.dp), TextStyle(quiet, 16.sp))
-                if (!loading) Action(if (releases.isNullOrEmpty()) "Retry" else "Refresh releases") { openArtist(credit) }
+                if (!loading) Action(if (catalogue == null || catalogue.empty) "Retry" else "Refresh artist") { openArtist(credit) }
                 ShareLink("artist", credit.id, credit.name)
             }
-            items(releases.orEmpty(), key = { it.id }) { hit ->
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
-                    val current = detail ?: return@clickable
-                    val source = album ?: return@clickable
-                    if (origins.size == 6) origins.removeFirst()
-                    origins.addLast(Origin(current, source, filter, credit, releases.orEmpty()))
-                    artist = null
-                    load(hit)
-                }.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(hit.art, 48.dp)
-                    BasicText(hit.title, Modifier.padding(start = 12.dp), TextStyle(Color.White, 17.sp))
+            if (catalogue != null) {
+                if (catalogue.popular.isNotEmpty()) item {
+                    BasicText("Popular", Modifier.semantics { heading() }.padding(vertical = 12.dp),
+                        TextStyle(Color.White, 20.sp, FontWeight.Bold))
+                }
+                items(catalogue.popular, key = { "track-" + it.id }) { song ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f).clickable(role = Role.Button) { selection = song }
+                            .heightIn(min = 56.dp), contentAlignment = Alignment.CenterStart) {
+                            BasicText(song.name, Modifier.padding(end = 10.dp), TextStyle(Color.White, 17.sp))
+                        }
+                        ShareLink("track", song.id, song.name)
+                    }
+                }
+                if (catalogue.albums.isNotEmpty()) item {
+                    BasicText("Releases", Modifier.semantics { heading() }.padding(vertical = 12.dp),
+                        TextStyle(Color.White, 20.sp, FontWeight.Bold))
+                }
+                items(catalogue.albums, key = { it.id }) { hit ->
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
+                        val current = detail ?: return@clickable
+                        val source = album ?: return@clickable
+                        if (origins.size == 6) origins.removeFirst()
+                        origins.addLast(Origin(current, source, filter, credit, catalogue, artistScroll))
+                        artist = null
+                        load(hit)
+                    }.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cover(hit.art, 48.dp)
+                        BasicText(hit.title, Modifier.padding(start = 12.dp), TextStyle(Color.White, 17.sp))
+                    }
                 }
             }
             if (visited) item {
@@ -396,6 +436,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             album = origin.album
             filter = origin.view
             artist = origin.credit
+            artistScroll = origin.scroll
             releases = origin.releases
             return true
         }

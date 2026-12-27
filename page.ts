@@ -116,7 +116,7 @@ function playerSearch(body: Element) {
     reset: /^\/search(?:\/|$)/.test(path) && (!root || !!list) }) };
 }
 
-// Read public discography links only. An artist page may also show private recommendations.
+// Read public discography and Popular track links only. An artist page may also show private recommendations.
 function artistPage(body: Element, id: string) {
   const doc = body.ownerDocument;
   const pending = (stage: string) => ({payload: JSON.stringify({artistId: id, pending: stage})});
@@ -137,20 +137,30 @@ function artistPage(body: Element, id: string) {
   if (titles.length !== 1 || !text(titles[0])) return pending('heading');
   const name = text(titles[0]);
   const albums = new Map<string, {id: string; title: string; art: string}>();
+  const songs = new Map<string, {id: string; title: string}>();
   for (const heading of main.querySelectorAll('h2,h3,[role="heading"]')) {
-    if (!/^(Discography|Popular releases|Albums|Singles and EPs|Singles & EPs|Latest release)$/i.test(text(heading))) continue;
+    const popular = /^Popular$/i.test(text(heading));
+    if (!popular && !/^(Discography|Popular releases|Albums|Singles and EPs|Singles & EPs|Latest release)$/i.test(text(heading))) continue;
     const section = heading.closest('section') ?? heading.parentElement?.parentElement;
     if (!section || section === main || section.querySelectorAll('h2').length > 1) continue;
+    if (popular && (section.querySelectorAll('h2,h3,[role="heading"]').length !== 1 ||
+        !heading.getClientRects().length || heading.closest('[hidden],[aria-hidden=true],[inert]'))) continue;
     for (const link of section.querySelectorAll<HTMLAnchorElement>('a[href]')) {
       if (!link.getClientRects().length || link.closest('nav,[hidden],[aria-hidden=true],[inert]') ||
           link.origin !== doc.location.origin || link.username || link.password) continue;
+      if (popular) {
+        const track = /^\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]{22})\/?$/.exec(link.pathname)?.[1];
+        const title = text(link);
+        if (track && title && songs.size < 10 && !songs.has(track)) songs.set(track, {id: track, title});
+        continue;
+      }
       const key = /^\/(?:intl-[a-z-]+\/)?album\/([A-Za-z0-9]{22})\/?$/.exec(link.pathname)?.[1];
       const title = text(link) || link.getAttribute('aria-label')?.trim().slice(0, 160);
       if (!key || !title || albums.size >= 24 || albums.has(key)) continue;
       albums.set(key, { id: key, title, art: cover(link.querySelector('img')) });
     }
   }
-  return { payload: JSON.stringify({ artistId: id, name, releases: [...albums.values()] }) };
+  return { payload: JSON.stringify({ artistId: id, name, releases: [...albums.values()], popular: [...songs.values()] }) };
 }
 
 function results(body: Element, returning = false) {
