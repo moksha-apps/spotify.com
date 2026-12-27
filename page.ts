@@ -66,14 +66,36 @@ function searchNotice(body: Element): string | undefined {
   }
 }
 
-function results(body: Element) {
+const normalizedTerm = (term: string) => term.trim().replace(/\s+/g, ' ').toLowerCase();
+
+let lastList: { path: string; signature: string } | undefined;
+
+// Spotify may change the category or query before replacing the list.
+function freshList(doc: Document, container: Element): boolean {
+  const path = doc.location.pathname;
+  const signature = Array.from(container.querySelectorAll(':scope > [role="group"] p[id^="listrow-title-"]'))
+    .slice(0, 30).map(node => node.id).join(',');
+  if (!signature || (lastList && lastList.path !== path && lastList.signature === signature)) return false;
+  lastList = { path, signature };
+  return true;
+}
+
+function results(body: Element, returning = false) {
   const location = body.ownerDocument.location;
   if (location.origin !== 'https://open.spotify.com') return { payload: '' };
   const route = /^\/(?:intl-[a-z-]+\/)?search\/album\/([^/]+)\/?$/.exec(location.pathname);
   if (/^\/(?:intl-[a-z-]+\/)?search\/?$/.test(location.pathname)) {
     return { payload: JSON.stringify({ ready: true }) };
   }
-  if (!route) return { payload: album(body).album };
+  if (!route) {
+    const response = album(body);
+    if (!response.album) {
+      const release = /^\/(?:intl-[a-z-]+\/)?album\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
+      const notice = release && searchNotice(body);
+      if (release && notice) return { payload: JSON.stringify({ id: release[1], notice }) };
+    }
+    return { payload: response.album };
+  }
   let term: string;
   try { term = decodeURIComponent(route[1]); } catch { return { payload: '' }; }
   const page = body.querySelector('[data-testid="search-page"]');
@@ -85,13 +107,13 @@ function results(body: Element) {
     const pending = page ? 'field' : body.querySelector('main,nav,[role="main"]') ? 'layout' : 'page';
     return { payload: JSON.stringify({ term, pending }) };
   }
-  if (input.value !== term) return { payload: JSON.stringify({ term, pending: 'input' }) };
+  if (normalizedTerm(input.value) !== normalizedTerm(term)) return { payload: JSON.stringify({ term, pending: 'input' }) };
   // Some layouts keep the input above the list. Only accept a single list in its main region.
   const region = page ?? input.closest('main,[role="main"]');
   const lists = region?.querySelectorAll('[data-testid="infinite-scroll-list"]');
   const container = lists?.length === 1 ? lists[0] : null;
   const waiting = { payload: JSON.stringify({ term, pending: 'rows' }) };
-  if (!container) return waiting;
+  if (!container || !freshList(body.ownerDocument, container)) return waiting;
   const hits = new Map<string, { id: string; title: string; byline: string; art: string }>();
   for (const row of container.querySelectorAll(':scope > [role="group"]')) {
     const titleNode = row.querySelector('p[id^="listrow-title-"]');
@@ -99,6 +121,8 @@ function results(body: Element) {
     const title = text(titleNode);
     if (!id || !title) continue;
     const byline = text(titleNode?.parentElement?.nextElementSibling ?? null);
+    // A song row can use the same title ID format. Require a release label on handoff.
+    if (returning && !/^(Album|Single|EP)\b/i.test(byline)) continue;
     hits.set(id, { id, title, byline, art: cover(row.querySelector('img')) });
     if (hits.size >= 30) break;
   }
@@ -106,14 +130,22 @@ function results(body: Element) {
 }
 
 startAgent(definePageModule({
+  start(page) {
+    page.onDocument(doc => {
+      if (doc.location.origin !== 'https://open.spotify.com' ||
+          !/^\/(?:intl-[a-z-]+\/)?search\//.test(doc.location.pathname)) return;
+      const list = doc.querySelector('[data-testid="search-page"] [data-testid="infinite-scroll-list"]');
+      if (list) freshList(doc, list);
+    });
+  },
   controls: { playback },
   readers: {
     returnedAlbums: list({
       root: 'html', items: 'body', key: () => 'returned-albums',
       read: body => /^\/(?:intl-[a-z-]+\/)?search\/album\//.test(body.ownerDocument.location.pathname)
-        ? results(body) : { payload: '' },
+        ? results(body, true) : { payload: '' },
     }),
-    results: list({ root: 'html', items: 'body', key: () => 'browse', read: results }),
+    results: list({ root: 'html', items: 'body', key: () => 'browse', read: body => results(body) }),
     catalogue: list({
       root: 'html', items: 'body', key: () => 'visible-album', read: album,
     }),

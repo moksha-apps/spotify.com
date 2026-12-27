@@ -26,7 +26,7 @@ import computer.nirvana.moksha.contracts.Query
 import computer.nirvana.moksha.sdk.FeedState
 import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.*
 import org.json.JSONObject
 
 internal sealed class PlayerPage(val path: String) {
@@ -128,38 +128,50 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     private var fallbackTerm: String? = null
+    private var checkingReturn by mutableStateOf(false)
+    private var returnMissed by mutableStateOf(false)
+
+    private fun normalized(term: String) = term.trim().replace(Regex("\\s+"), " ").lowercase()
+
+    private fun clearReturn() {
+        fallbackTerm = null
+        checkingReturn = false
+        returnMissed = false
+    }
 
     fun playerOpened(page: PlayerPage?) {
         if (failed) request?.cancel()
+        clearReturn()
         fallbackTerm = (page as? PlayerPage.Search)?.term
     }
 
     // Only the explicit search handoff can read back the player's visible results.
+    @OptIn(FlowPreview::class)
     fun playerClosed() {
         val term = fallbackTerm ?: return
-        fallbackTerm = null
-        if (!failed || detail != null || query.trim() != term) return
+        if (!failed || detail != null || query.trim() != term) return clearReturn()
         request?.cancel()
+        checkingReturn = true
         request = scope.launch {
             try {
                 val returned = Query("main", "returnedAlbums", emptyMap(), "memory", listOf("payload"), "memory")
-                val snapshot = withTimeoutOrNull(4_000) {
+                val rows = withTimeoutOrNull(5_000) {
                     session.observe(returned, Bounds(0, 1), { json ->
                         val raw = Bindings.Row_returnedAlbums(json).field_payload
                         if (raw.isBlank()) null else JSONObject(raw)
                     }).use { feed ->
-                        feed.states.first { state ->
+                        feed.states.map { state ->
                             if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
                             val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
                                 ?.items?.firstOrNull()?.value
-                            data != null && data.optString("term") == term && data.has("hits")
-                        }
+                            if (data != null && normalized(data.optString("term")) == normalized(term) &&
+                                data.has("hits")) parseHits(data) else null
+                        }.distinctUntilChanged().debounce(800).filterNotNull().first()
                     }
                 } ?: return@launch
                 ensureActive()
-                val data = (snapshot as? FeedState.Rows)?.items?.firstOrNull()?.value ?: return@launch
                 if (failed && detail == null && query.trim() == term) {
-                    hits = parseHits(data)
+                    hits = rows
                     scroll = LazyListState()
                     failed = false
                     confirmOpen = false
@@ -167,7 +179,12 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Leave Retry available when Spotify has already navigated away.
+                // Keep Retry available for a failed or interrupted read.
+            } finally {
+                if (isActive) {
+                    clearReturn()
+                    returnMissed = failed
+                }
             }
         }
     }
@@ -181,13 +198,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun resume() {
+        if (checkingReturn) return playerClosed()
         if (!interrupted) return
         interrupted = false
         load(detail)
     }
 
     fun requireSignIn() {
-        fallbackTerm = null
+        clearReturn()
         request?.cancel()
         interrupted = false
         failed = true
@@ -206,7 +224,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun back(): Boolean {
-        fallbackTerm = null
+        clearReturn()
         interrupted = false
         if (confirmOpen) {
             confirmOpen = false
@@ -228,7 +246,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val term = query.trim()
         if (hit == null && (term.isEmpty() || term == "." || term == "..")) return
         request?.cancel()
-        fallbackTerm = null
+        clearReturn()
         if (remount) retire()
         failed = false
         confirmOpen = false
@@ -251,6 +269,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     check(session.loadPath("browse", path))
                 }
                 coroutineScope {
+                    var noticeDeadline: Job? = null
                     val deadline = launch {
                         delay(25_000)
                         error("No verified result")
@@ -261,12 +280,21 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
                             val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
                                 ?.items?.firstOrNull()?.value ?: return@collect
-                            if (hit == null) {
-                                if (data.optString("term") != term) return@collect
-                                if (data.has("notice")) {
+                            if (hit == null && data.optString("term") != term) return@collect
+                            if (hit != null && data.optString("id") != hit.id) return@collect
+                            if (data.has("notice")) {
+                                if (loading && noticeDeadline == null) {
                                     progress = if (data.optString("notice") == "disabled") Stage.Disabled else Stage.Unavailable
-                                    error("Search notice")
+                                    noticeDeadline = launch {
+                                        delay(4_000)
+                                        error("Persistent Spotify notice")
+                                    }
                                 }
+                                return@collect
+                            }
+                            noticeDeadline?.cancel()
+                            noticeDeadline = null
+                            if (hit == null) {
                                 if (data.has("pending")) {
                                     progress = when (data.getString("pending")) {
                                         "page" -> Stage.Page
@@ -280,7 +308,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 hits = parseHits(data)
                                 confirmOpen = false
                             } else {
-                                if (data.optString("id") != hit.id || data.optString("title") != hit.title) return@collect
+                                if (data.optString("title") != hit.title) return@collect
                                 album = parseAlbum(data)
                             }
                             deadline.cancel()
@@ -321,7 +349,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 Action("Player") { focus.clearFocus(force = true); player(null) }
             }
             message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
-            if (current != null && album != null && !failed) {
+            if (current != null && (album != null || failed)) {
                 if (!visited) {
                     BasicText("Open Spotify first to check playback, then return here to load the album.",
                         style = TextStyle(quiet, 15.sp))
@@ -352,7 +380,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             failed = false
                             hits = emptyList()
                             confirmOpen = false
-                            fallbackTerm = null
+                            clearReturn()
                             query = next.take(90)
                         }
                     }, Modifier.weight(1f).semantics { contentDescription = "Album or artist" }
@@ -369,7 +397,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             Spacer(Modifier.height(14.dp))
-            if (visited && current == null && (failed || (loading && progress != Stage.Opening)) && query.trim() !in setOf("", ".", "..")) {
+            if (!checkingReturn && visited && current == null && (failed || (loading && progress != Stage.Opening)) && query.trim() !in setOf("", ".", "..")) {
                 if (confirmOpen) {
                     BasicText("Opening search in Spotify reloads the player and can stop playback.",
                         style = TextStyle(quiet, 15.sp))
@@ -392,9 +420,11 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             when {
+                checkingReturn -> BasicText("Checking Spotify’s album results…", style = TextStyle(quiet, 16.sp))
                 loading -> BasicText(progress.label, style = TextStyle(quiet, 16.sp))
                 failed -> {
                     val reason = when {
+                        returnMissed -> "Couldn’t verify matching albums. Check the search words and select Albums in Spotify."
                         current != null -> "Spotify didn't confirm this album."
                         progress == Stage.Disabled || progress == Stage.Unavailable -> progress.label
                         hits.isNotEmpty() -> "Spotify stopped updating these results."
