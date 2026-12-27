@@ -66,3 +66,17 @@ An episode advanced past one minute. While paused, the two skip buttons moved th
 The Albums chip led to /search/album/{query} on this phone. Search-page contained an input with the current term and an infinite-scroll-list with 20 direct groups in the sample. The groups had no anchor to the album. The title paragraph ID used listrow-title- followed by the 22-character album ID. The first ID matched the album opened from the result. Read the subtitle next to the title wrapper. Do not use the first album link anywhere on the page. Language links elsewhere contained the same path segment.
 
 An intentionally unusual term still produced albums. Spotify can return approximate matches. Treat missing rows as unconfirmed until an explicit empty state is observed. The native reader checks the term against the input and the route. It limits a snapshot to 30 results. Search and detail reads use a separate browser context. Returning to the current player keeps its document. Opening a selected album in that player asks before replacing the document. Check each behavior on a phone before relying on it.
+
+## Editing duplicate playlist entries on desktop
+
+In an empty private test playlist, entering a track and artist in Search for songs or episodes produced a separate grid of suggestions. Add inserted the track immediately. The second Add on the same result inserted another copy without a duplicate confirmation. Both entries linked to the same track. The playlist count went from zero to one to two. The menu on the second entry offered Remove from this playlist. Removing it left one entry. Removing the remaining test entry restored the initial empty list.
+
+Scope actions to the intended grid before resolving an occurrence. The playlist used playlist-tracklist, the inline search used playlist-inline-curation-loaded-results and the recommendations used track-list. Row numbers and Add buttons repeated between grids. An identifier for the recording cannot distinguish two entries in the playlist. Read the current list before the action and reconcile count and order afterwards. Do not retry an uncertain Add.
+
+## First Android search run
+
+On db45911 a native album query returned multiple editions. The first result opened the expected five tracks. Cancel preserved the detail screen and Back restored the query and results. A second visit timed out and Retry restored the album. Confirming Open album reached the correct Spotify page. Play stayed idle when that navigation replaced the first player visit before consent.
+
+On a cold start with the player opened first, the permission prompt appeared. After consent the existing item resumed. Search timed out during playback. The timer advanced from 2:41 to 4:31 during native browsing. The expanded player changed tracks automatically after 5:08 and the next timer advanced from 0:01 to 0:13 before pause. Sound, remote takeover and uninterrupted background output remain unconfirmed.
+
+The next upgrade to 869fb98 opened the expected release on first search. Album Share opened the system chooser and Back dismissed it without sending. The first visit exposed the protected-media prompt. After consent the paused position returned. The album reopened while the music timer advanced. Repeating the same search still timed out before the result list appeared. Returning to the player showed the timer at 1:22, up from 0:13. It paused at 1:33. A subsequent change keeps confirmed results when the query has not changed. Test a different query as well.
