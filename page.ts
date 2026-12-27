@@ -196,7 +196,8 @@ startAgent(definePageModule({
       root: 'html', items: 'body', key: () => 'returned-albums',
       read: body => /^\/(?:intl-[a-z-]+\/)?search\/album\//.test(body.ownerDocument.location.pathname)
         ? results(body, true) : { payload: body.ownerDocument.location.origin === 'https://open.spotify.com'
-          ? JSON.stringify({ player: true }) : '' },
+          ? JSON.stringify({ player: true, searchRoot: /^\/(?:intl-[a-z-]+\/)?search\/?$/.test(body.ownerDocument.location.pathname)
+              && !body.querySelector('[data-testid="search-page"] [data-testid="infinite-scroll-list"]') }) : '' },
     }),
     results: list({ root: 'html', items: 'body', key: () => 'browse', read: body => results(body) }),
     catalogue: list({

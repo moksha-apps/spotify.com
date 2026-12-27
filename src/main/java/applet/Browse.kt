@@ -155,6 +155,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     private fun searchPlayer() {
         retire()
+        failed = true
+        returnMissed = false
         fallbackTerm = query.trim()
         readPlayerResults(true)
     }
@@ -169,19 +171,26 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             try {
                 val returned = Query("main", "returnedAlbums", emptyMap(), "memory", listOf("payload"), "memory")
                 if (navigate) {
-                    val onPlayer = withTimeoutOrNull(2500) {
+                    suspend fun playerPage(root: Boolean): JSONObject? = withTimeoutOrNull(4000) {
                         session.observe(returned, Bounds(0, 1), { json ->
                             val raw = Bindings.Row_returnedAlbums(json).field_payload
-                            raw.isNotBlank()
+                            if (raw.isBlank()) null else JSONObject(raw)
                         }).use { feed ->
-                            feed.states.first { state ->
+                            feed.states.map { state ->
                                 if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
                                 (state as? FeedState.Rows)?.takeUnless { it.cached }
-                                    ?.items?.firstOrNull()?.value == true
-                            }
+                                    ?.items?.firstOrNull()?.value
+                            }.filterNotNull().first { !root || it.optBoolean("searchRoot") }
                         }
                     }
-                    if (onPlayer == null) return@launch
+                    val previous = playerPage(false) ?: return@launch
+                    // Spotify can keep the first input and rows across two Albums routes.
+                    // Leave that view before asking its router to bind another term.
+                    if (previous.has("term") && (!previous.has("hits") ||
+                        normalized(previous.optString("term")) != normalized(term))) {
+                        session.openPath("main", "/search")
+                        if (playerPage(true) == null) return@launch
+                    }
                     // A move may outlive owner verification. Never infer a signed-in
                     // account or fall back to a full reload from this return value.
                     session.openPath("main", PlayerPage.Search(term).path)
@@ -366,7 +375,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val current = detail
         fun search() {
             focus.clearFocus(force = true)
-            if (loading) return
+            if (loading || checkingReturn) return
             if (hits.isNotEmpty() && !failed) {
                 scroll.requestScrollToItem(0)
                 return
@@ -431,14 +440,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             Spacer(Modifier.height(14.dp))
-            if (visited && current == null && failed && !checkingReturn && !confirmOpen &&
+            if (visited && current == null && !loading && hits.isEmpty() && !checkingReturn && !confirmOpen &&
                 query.trim() !in setOf("", ".", "..")) {
                 BasicText("Try the Albums page inside the current player without reloading it.",
                     style = TextStyle(quiet, 15.sp))
                 Action("Try player search") { focus.clearFocus(force = true); searchPlayer() }
-                BasicText("Or enter the same words in Spotify, select Albums, then come back.",
+                if (failed) BasicText("Or enter the same words in Spotify, select Albums, then come back.",
                     style = TextStyle(quiet, 15.sp))
-                Action("Search without reloading") {
+                if (failed) Action("Search without reloading") {
                     focus.clearFocus(force = true)
                     retire()
                     player(PlayerPage.Search(query.trim(), keepPlayer = true))
