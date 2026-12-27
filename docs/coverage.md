@@ -63,3 +63,19 @@ On cf146b7 search for Kind of Blue returned native albums. A track on the first 
 On 1ee1f1c the same journey reached Visible releases with seven linked albums. Opening the first displayed a native track list and filter. Back restored the seven artist links and Refresh releases. No playback or external share. The address check accepts a matching canonical link or, when absent, a matching initial navigation address. The current route and a unique heading matching the selected credit are required. This run did not identify which condition prevented the earlier lookup.
 
 The list waits for 800 ms of stability, accepts at most 24 links from recognized English release sections and can miss later additions. Refresh starts a fresh lookup. Verify another locale, a long discography and changes to the signed-in player before claiming broader coverage.
+
+## Samsung on ce9008f and d71d30d
+
+Kind of Blue returned five tracks. So What → Releases by Miles Davis showed eight release buttons. Opening a Kind of Blue release restored its track filter. Back returned to the eight releases. No Popular heading appeared in the native artist list. Artist scroll restoration with enough rows, an empty artist and interrupted rendering remain open.
+
+The adapter now records current search rows before manual taps, edits and Enter on a search page. Each returned result must have been observed on this exact route. A programmatic route change before the first observation can still require a reset. Three consecutive missing transport reads retire an unanswered command with a dismissible warning. No device command timeout was induced.
+
+The desktop Science Vs show page separated All Episodes from About. The first six visible episode links lived below the show-all-episode-list marker in an infinite scroll list. The native Podcast link field accepts a Spotify show URL, strips the query when choosing the route and waits for a verified show with visible episode links. On d71d30d the same public link reached Retry on the phone. No live episode list or playback claim.
+
+## Samsung on 0b9ac61 and be33fc2
+
+The same public Science Vs link returned 11 native episodes on mobile without the desktop fallback. The filter “the” reduced the list to three entries. Each offered Share episode. Back to search preserved the song query. No share was sent. Paid chapters, long shows, partially played items and resuming playback still need checks.
+
+The query So What Miles Davis reached the matching input on Songs but timed out. On be33fc2 the app confirmed it could not identify a single results list. That condition is distinct from no matches.
+
+1118ce3 adds another track markup check. The installed build for these observations remains be33fc2. Do not mark Songs or local playback verified.

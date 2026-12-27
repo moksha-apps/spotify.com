@@ -131,3 +131,15 @@ On 0aea2e7, Search without reloading opened the current player without a new per
 On 32c68d1, the applet used a lowercase query and the website used title case. The notice persisted through the four-second grace period. Search without reloading opened the current document. Selecting Songs, then Albums and immediately pressing Android Back restored the album list. The first result opened the expected five tracks and cover. No network throttling or sound check was used.
 
 The return reader checks the route, input, row IDs and English release labels. It waits for stable rows and rejects DOM rows retained under a different route. Localized labels and recycled rows can still prevent confirmation. An unconfirmed list should offer Retry. Check an interrupted return read separately.
+
+## Show and episode identity
+
+In the signed-in desktop web player, a public show search linked to a /show/ address. The show heading was followed by About and All Episodes. Six episode title links were visible under [data-testid="show-all-episode-list"]. The structure was a tree grid, an infinite scroll list, a row, an episode wrapper, a group and an h3 with a title anchor. The canonical link was absent. A direct load supplied the address. The show route is shared with books, so don't assume all shows have episodes.
+
+On Samsung b42941e the show address and heading matched but the adapter reported links outside the verified list. Never use arbitrary episode links from elsewhere on a show page. Only accept individual title elements. Whole cards can include private listening progress. No website progress labels belong in the public result.
+
+In the subsequent signed-in desktop Home check, user-widget-link was a visible button with an expansion state and label. It neither contained nor sat inside a profile anchor. Its label is not a stable owner identifier. The private collection must remain unavailable unless the page supplies independent account proof.
+
+The direct mobile show on 2bf972f then reached a bounded list but could not confirm an episode title in the permitted markup. Use a desktop layout for reading titles only when the show address and heading were confirmed and the mobile list structure failed. Do not change the player, protected media options, owner proof or service entitlements to try a layout.
+
+On 1159564 a direct track query reached the matching search input but no validated rows. Switching to Albums kept the words and populated releases, including Kind of Blue. Matching by style alone would confuse songs and albums. An in-page return needs a song label, track-specific marker or matching direct track link in addition to the route, query and fresh row checks.
