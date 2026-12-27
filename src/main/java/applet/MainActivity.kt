@@ -221,17 +221,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun visit(albumId: String? = null) {
+    private fun visit(page: PlayerPage? = null) {
         val client = session ?: return
         if (busy) return
         busy = true
         error = null
         scope.launch {
             try {
-                if (albumId != null) {
-                    require(albumId.matches(Regex("[A-Za-z0-9]{22}")))
-                    check(client.loadPath("main", "/album/$albumId"))
-                }
+                if (page != null) check(client.loadPath("main", page.path))
                 check(client.showWebsite("main", WebsiteSheet("Profile " + (active + 1))))
                 profilesOpen = false
             } catch (cancelled: CancellationException) {

@@ -67,8 +67,10 @@ function results(body: Element) {
   const page = body.querySelector('[data-testid="search-page"]');
   const input = page?.querySelector<HTMLInputElement>('input[data-testid="search-input"]');
   const container = page?.querySelector('[data-testid="infinite-scroll-list"]');
-  if (!input || input.value !== term) return { payload: '' };
-  const waiting = { payload: JSON.stringify({ term, waiting: true }) };
+  if (!input || input.value !== term) {
+    return { payload: JSON.stringify({ term, pending: input ? 'input' : 'page' }) };
+  }
+  const waiting = { payload: JSON.stringify({ term, pending: 'rows' }) };
   if (!container) return waiting;
   const hits = new Map<string, { id: string; title: string; byline: string; art: string }>();
   for (const row of container.querySelectorAll(':scope > [role="group"]')) {

@@ -29,6 +29,21 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 
+internal sealed class PlayerPage(val path: String) {
+    class Release(id: String) : PlayerPage("/album/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
+    class Search(term: String) : PlayerPage("/search/album/" + Uri.encode(term.also {
+        require(it.isNotBlank() && it != "." && it != ".." && it.length <= 90)
+    }))
+}
+
+private enum class Stage(val label: String) {
+    Opening("Opening search…"),
+    Connecting("Waiting for Spotify…"),
+    Page("Loading the search page…"),
+    Input("Checking the search term…"),
+    Rows("Waiting for album results…"),
+}
+
 private data class Hit(val id: String, val title: String, val byline: String, val art: String)
 
 internal class Browse(private val session: Session, private val host: FrameLayout, private val scope: CoroutineScope) {
@@ -92,7 +107,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var hits by mutableStateOf(emptyList<Hit>())
     private var loading by mutableStateOf(false)
     private var failed by mutableStateOf(false)
-    private var progress by mutableStateOf("")
+    private var progress by mutableStateOf(Stage.Opening)
     private var scroll = LazyListState()
     private var filter = AlbumViewState()
 
@@ -151,7 +166,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         request?.cancel()
         if (remount) retire()
         failed = false
-        progress = "Opening search…"
+        confirmOpen = false
+        progress = Stage.Opening
         loading = true
         detail = hit
         album = null
@@ -162,8 +178,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         request = scope.launch {
             try {
                 mount()
-                progress = "Waiting for Spotify…"
-                val path = if (hit == null) "/search/album/" + Uri.encode(term) else "/album/" + hit.id
+                progress = Stage.Connecting
+                val path = if (hit == null) PlayerPage.Search(term).path else PlayerPage.Release(hit.id).path
                 if (!session.loadPath("browse", path)) {
                     retire()
                     mount()
@@ -182,8 +198,12 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 ?.items?.firstOrNull()?.value ?: return@collect
                             if (hit == null) {
                                 if (data.optString("term") != term) return@collect
-                                if (data.optBoolean("waiting")) {
-                                    progress = "Waiting for album results…"
+                                if (data.has("pending")) {
+                                    progress = when (data.getString("pending")) {
+                                        "page" -> Stage.Page
+                                        "input" -> Stage.Input
+                                        else -> Stage.Rows
+                                    }
                                     return@collect
                                 }
                                 val rows = data.getJSONArray("hits")
@@ -213,7 +233,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
     }
 
-    @Composable fun Screen(exit: () -> Unit, message: String?, visited: Boolean, player: (String?) -> Unit) {
+    @Composable fun Screen(exit: () -> Unit, message: String?, visited: Boolean, player: (PlayerPage?) -> Unit) {
         val focus = LocalFocusManager.current
         val green = Color(0xff50e79a)
         val quiet = Color(0xffb7c1bb)
@@ -246,7 +266,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         Action("Cancel") { confirmOpen = false }
                         Action("Open album") {
                             confirmOpen = false
-                            player(current.id)
+                            player(PlayerPage.Release(current.id))
                         }
                     }
                 } else Action("Open album in player") {
@@ -265,6 +285,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             loading = false
                             failed = false
                             hits = emptyList()
+                            confirmOpen = false
                             query = next.take(90)
                         }
                     }, Modifier.weight(1f).semantics { contentDescription = "Album or artist" }
@@ -282,10 +303,31 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             Spacer(Modifier.height(14.dp))
             when {
-                loading -> BasicText(progress, style = TextStyle(quiet, 16.sp))
+                loading -> BasicText(progress.label, style = TextStyle(quiet, 16.sp))
                 failed -> {
-                    BasicText("No confirmed results. Try another search or open the player.", style = TextStyle(quiet, 16.sp))
-                    Action("Retry") { load(current) }
+                    val reason = when {
+                        current != null -> "Spotify didn't confirm this album."
+                        progress == Stage.Rows -> "Spotify opened the search but didn't return album results."
+                        else -> "Spotify didn't confirm this search."
+                    }
+                    BasicText(reason, style = TextStyle(quiet, 16.sp))
+                    Action("Retry") { focus.clearFocus(force = true); load(current) }
+                    if (visited && current == null && query.trim() !in setOf("", ".", "..")) {
+                        if (confirmOpen) {
+                            BasicText("Opening search in Spotify reloads the player and can stop playback.",
+                                style = TextStyle(quiet, 15.sp))
+                            Row {
+                                Action("Cancel") { confirmOpen = false }
+                                Action("Open search") {
+                                    confirmOpen = false
+                                    player(PlayerPage.Search(query.trim()))
+                                }
+                            }
+                        } else Action("Search in Spotify") {
+                            focus.clearFocus(force = true)
+                            confirmOpen = true
+                        }
+                    }
                 }
                 current != null -> album?.let { AlbumDetails(it, filter, Modifier.weight(1f)) }
                 else -> LazyColumn(state = scroll, modifier = Modifier.weight(1f)) {
