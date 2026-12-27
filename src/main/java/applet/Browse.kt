@@ -41,7 +41,11 @@ private enum class Stage(val label: String) {
     Opening("Opening search…"),
     Connecting("Waiting for Spotify…"),
     Page("Loading the search page…"),
+    Layout("Waiting for Spotify search…"),
+    Field("Waiting for the search field…"),
     Input("Checking the search term…"),
+    Disabled("Spotify disabled playback in the search window."),
+    Unavailable("Spotify reported a problem loading search."),
     Rows("Waiting for album results…"),
 }
 
@@ -259,9 +263,15 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 ?.items?.firstOrNull()?.value ?: return@collect
                             if (hit == null) {
                                 if (data.optString("term") != term) return@collect
+                                if (data.has("notice")) {
+                                    progress = if (data.optString("notice") == "disabled") Stage.Disabled else Stage.Unavailable
+                                    error("Search notice")
+                                }
                                 if (data.has("pending")) {
                                     progress = when (data.getString("pending")) {
                                         "page" -> Stage.Page
+                                        "layout" -> Stage.Layout
+                                        "field" -> Stage.Field
                                         "input" -> Stage.Input
                                         else -> Stage.Rows
                                     }
@@ -386,6 +396,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 failed -> {
                     val reason = when {
                         current != null -> "Spotify didn't confirm this album."
+                        progress == Stage.Disabled || progress == Stage.Unavailable -> progress.label
                         hits.isNotEmpty() -> "Spotify stopped updating these results."
                         progress == Stage.Rows -> "Spotify opened the search but didn't return album results."
                         else -> "Spotify didn't confirm this search."

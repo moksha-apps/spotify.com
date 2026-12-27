@@ -54,6 +54,18 @@ function album(body: Element) {
   return { album: JSON.stringify({ id, title, byline, tracks, art }) };
 }
 
+// Surface only known Spotify notices, never the text of an arbitrary dialog.
+function searchNotice(body: Element): string | undefined {
+  const headings = body.querySelectorAll('h1,h2,[role="heading"],[role="alert"],[role="dialog"]');
+  for (let index = 0; index < Math.min(headings.length, 8); index++) {
+    const node = headings[index];
+    if (node.closest('[hidden],[aria-hidden="true"],[inert]')) continue;
+    const heading = text(node);
+    if (/^Playback disabled\b/i.test(heading)) return 'disabled';
+    if (/^Something went wrong\b/i.test(heading)) return 'unavailable';
+  }
+}
+
 function results(body: Element) {
   const location = body.ownerDocument.location;
   if (location.origin !== 'https://open.spotify.com') return { payload: '' };
@@ -65,11 +77,19 @@ function results(body: Element) {
   let term: string;
   try { term = decodeURIComponent(route[1]); } catch { return { payload: '' }; }
   const page = body.querySelector('[data-testid="search-page"]');
-  const input = page?.querySelector<HTMLInputElement>('input[data-testid="search-input"]');
-  const container = page?.querySelector('[data-testid="infinite-scroll-list"]');
-  if (!input || input.value !== term) {
-    return { payload: JSON.stringify({ term, pending: input ? 'input' : 'page' }) };
+  const inputs = (page ?? body).querySelectorAll<HTMLInputElement>('input[data-testid="search-input"]');
+  const input = inputs.length === 1 ? inputs[0] : null;
+  if (!input) {
+    const notice = searchNotice(body);
+    if (notice) return { payload: JSON.stringify({ term, notice }) };
+    const pending = page ? 'field' : body.querySelector('main,nav,[role="main"]') ? 'layout' : 'page';
+    return { payload: JSON.stringify({ term, pending }) };
   }
+  if (input.value !== term) return { payload: JSON.stringify({ term, pending: 'input' }) };
+  // Some layouts keep the input above the list. Only accept a single list in its main region.
+  const region = page ?? input.closest('main,[role="main"]');
+  const lists = region?.querySelectorAll('[data-testid="infinite-scroll-list"]');
+  const container = lists?.length === 1 ? lists[0] : null;
   const waiting = { payload: JSON.stringify({ term, pending: 'rows' }) };
   if (!container) return waiting;
   const hits = new Map<string, { id: string; title: string; byline: string; art: string }>();
