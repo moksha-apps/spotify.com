@@ -195,7 +195,8 @@ startAgent(definePageModule({
     returnedAlbums: list({
       root: 'html', items: 'body', key: () => 'returned-albums',
       read: body => /^\/(?:intl-[a-z-]+\/)?search\/album\//.test(body.ownerDocument.location.pathname)
-        ? results(body, true) : { payload: '' },
+        ? results(body, true) : { payload: body.ownerDocument.location.origin === 'https://open.spotify.com'
+          ? JSON.stringify({ player: true }) : '' },
     }),
     results: list({ root: 'html', items: 'body', key: () => 'browse', read: body => results(body) }),
     catalogue: list({

@@ -150,9 +150,17 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         fallbackTerm = (page as? PlayerPage.Search)?.term
     }
 
-    // Only the explicit search handoff can read back the player's visible results.
+    // Only a user-requested search can read the player's public album results.
+    fun playerClosed() = readPlayerResults(false)
+
+    private fun searchPlayer() {
+        retire()
+        fallbackTerm = query.trim()
+        readPlayerResults(true)
+    }
+
     @OptIn(FlowPreview::class)
-    fun playerClosed() {
+    private fun readPlayerResults(navigate: Boolean) {
         val term = fallbackTerm ?: return
         if (!failed || detail != null || query.trim() != term) return clearReturn()
         request?.cancel()
@@ -160,7 +168,25 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         request = scope.launch {
             try {
                 val returned = Query("main", "returnedAlbums", emptyMap(), "memory", listOf("payload"), "memory")
-                val rows = withTimeoutOrNull(5_000) {
+                if (navigate) {
+                    val onPlayer = withTimeoutOrNull(2500) {
+                        session.observe(returned, Bounds(0, 1), { json ->
+                            val raw = Bindings.Row_returnedAlbums(json).field_payload
+                            raw.isNotBlank()
+                        }).use { feed ->
+                            feed.states.first { state ->
+                                if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
+                                (state as? FeedState.Rows)?.takeUnless { it.cached }
+                                    ?.items?.firstOrNull()?.value == true
+                            }
+                        }
+                    }
+                    if (onPlayer == null) return@launch
+                    // A move may outlive owner verification. Never infer a signed-in
+                    // account or fall back to a full reload from this return value.
+                    session.openPath("main", PlayerPage.Search(term).path)
+                }
+                val rows = withTimeoutOrNull(if (navigate) 9000L else 5000L) {
                     session.observe(returned, Bounds(0, 1), { json ->
                         val raw = Bindings.Row_returnedAlbums(json).field_payload
                         if (raw.isBlank()) null else JSONObject(raw)
@@ -407,7 +433,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             Spacer(Modifier.height(14.dp))
             if (visited && current == null && failed && !checkingReturn && !confirmOpen &&
                 query.trim() !in setOf("", ".", "..")) {
-                BasicText("To keep your player open, search for the same words in Spotify, select Albums, then come back.",
+                BasicText("Try the Albums page inside the current player without reloading it.",
+                    style = TextStyle(quiet, 15.sp))
+                Action("Try player search") { focus.clearFocus(force = true); searchPlayer() }
+                BasicText("Or enter the same words in Spotify, select Albums, then come back.",
                     style = TextStyle(quiet, 15.sp))
                 Action("Search without reloading") {
                     focus.clearFocus(force = true)
