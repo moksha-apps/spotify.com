@@ -154,6 +154,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 "notice" -> "Spotify reported a problem opening this show."
                                 "address" -> "Spotify didn’t confirm the show address."
                                 "heading" -> "No unique show title appeared."
+                                "otherList" -> "Spotify showed a list outside the show header."
                                 "unscoped" -> "Episode links appeared outside a verified list."
                                 "section" -> "The episode heading had no separate list."
                                 "layout" -> "This page didn’t show an episode section."

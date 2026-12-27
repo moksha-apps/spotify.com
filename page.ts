@@ -183,10 +183,33 @@ function showPage(body: Element, id: string) {
   const lists = Array.from(main.querySelectorAll('[data-testid="show-all-episode-list"]')).filter(visible);
   const heading = Array.from(main.querySelectorAll('h2,[role="heading"]'))
     .filter(node => visible(node) && /^(All episodes|Episodes)$/i.test(text(node)));
-  const section = lists.length === 1 ? lists[0] : heading.length === 1 ? heading[0].closest('section') : null;
+  if (lists.length > 1) return pending('section');
+  let section: Element | null = lists[0] ?? null;
+  // Mobile labels can sit beside a list rather than inside a section.
+  if (!section && heading.length === 1) {
+    for (let parent = heading[0].parentElement; parent && parent !== main; parent = parent.parentElement) {
+      if (parent.querySelectorAll('h2,[role="heading"][aria-level="2"]').length > 1) break;
+      if (parent.querySelectorAll('section').length > 1 || parent.contains(headings[0])) break;
+      if (!parent.querySelector('a[href*="/episode/"]')) continue;
+      section = parent;
+      break;
+    }
+  }
+  if (!section) {
+    const header = main.querySelector('[data-testid="entity-bottom-section"]')?.parentElement;
+    const adjacent = header?.contains(headings[0]) ? header.nextElementSibling : null;
+    const list = adjacent?.matches('[data-testid="infinite-scroll-list"]') ? adjacent :
+      adjacent?.querySelector('[data-testid="infinite-scroll-list"]');
+    if (list && (adjacent === list || adjacent?.querySelectorAll('[data-testid="infinite-scroll-list"]').length === 1) && visible(list) && !adjacent?.querySelector('h2,[role="heading"][aria-level="2"]') &&
+        list.querySelector(':scope > [role="group"] a[href*="/episode/"]')) section = list;
+  }
   if (!section || section.querySelectorAll('h2').length > 1) {
-    if (main.querySelector('a[href*="/episode/"]')) return pending('unscoped');
-    return pending(heading.length ? 'section' : 'layout');
+    if (main.querySelector('a[href*="/episode/"]')) {
+      if (heading.length) return pending('section');
+      if (main.querySelector('[data-testid="infinite-scroll-list"] a[href*="/episode/"]')) return pending('otherList');
+      return pending('unscoped');
+    }
+    return pending('layout');
   }
   const entries = new Map<string, string>();
   for (const link of section.querySelectorAll<HTMLAnchorElement>('a[href]')) {
@@ -194,12 +217,13 @@ function showPage(body: Element, id: string) {
     const key = /^\/(?:intl-[a-z-]+\/)?episode\/([A-Za-z0-9]{22})\/?$/.exec(link.pathname)?.[1];
     // The desktop title link is inside h3. A whole-card link can also
     // contain the listener's progress, so never use its combined text.
-    const headings = link.querySelectorAll('h3,[data-testid="episode-title"]');
+    if (!key) continue;
+    const titles = link.querySelectorAll('h3,[data-testid="episode-title"],p[id="listrow-title-' + key + '"]');
     const node = link.parentElement?.matches('h3,[data-testid="episode-title"]') ? link :
-      headings.length === 1 ? headings[0] : null;
+      titles.length === 1 ? titles[0] : null;
     if (!node || node.childElementCount || !visible(node)) continue;
     const title = text(node).slice(0, 160);
-    if (key && title && !entries.has(key)) entries.set(key, title);
+    if (title && !entries.has(key)) entries.set(key, title);
     if (entries.size === 30) break;
   }
   if (!entries.size) return pending('links');
