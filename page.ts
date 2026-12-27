@@ -201,7 +201,7 @@ function results(body: Element, returning = false) {
     const titleNode = row.querySelector('p[id^="listrow-title-"]');
     const id = /^listrow-title-([A-Za-z0-9]{22})$/.exec(titleNode?.id ?? '')?.[1];
     const title = text(titleNode);
-    if (!id || !title) continue;
+    if (!id || !title || seenOn.get(row) !== location.pathname) continue;
     const byline = text(titleNode?.parentElement?.nextElementSibling ?? null);
     // A song row can use the same title ID format. Require a release label on handoff.
     if (returning && !/^(Album|Single|EP)\b/i.test(byline)) continue;
@@ -215,6 +215,18 @@ startAgent(definePageModule({
   start(page) {
     const doc = page.document;
     if (doc.location.origin !== 'https://open.spotify.com') return;
+    // A manual search can happen while there is no native feed subscription.
+    // Capture existing occurrences before the site handles a category tap or edit.
+    const rememberSearch = () => {
+      if (!doc.body || !/^\/(?:intl-[a-z-]+\/)?search(?:\/|$)/.test(doc.location.pathname)) return;
+      const previous = searchList(doc.body);
+      if (previous) freshList(doc, previous);
+    };
+    doc.addEventListener('pointerdown', rememberSearch, true);
+    doc.addEventListener('beforeinput', rememberSearch, true);
+    doc.addEventListener('keydown', event => {
+      if (event.key === 'Enter') rememberSearch();
+    }, true);
     const silenceHidden = () => { if (doc.hidden) pauseLocal(doc); };
     doc.addEventListener('visibilitychange', silenceHidden);
     doc.addEventListener('play', silenceHidden, true);

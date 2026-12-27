@@ -80,6 +80,7 @@ private suspend fun Session.readTransport(): TransportState? {
 @Composable internal fun Transport(client: Session, lifecycle: Lifecycle, quiet: Boolean) {
     var state by remember(client) { mutableStateOf<TransportState?>(null) }
     var uncertain by remember(client) { mutableStateOf(false) }
+    var unknown by remember(client) { mutableStateOf(false) }
     var pending by remember(client) { mutableStateOf(false) }
     var sendCommand by remember(client) { mutableStateOf<((String, TransportState) -> Unit)?>(null) }
     val muted by rememberUpdatedState(quiet)
@@ -111,6 +112,7 @@ private suspend fun Session.readTransport(): TransportState? {
                             if (action == "Next") input.put("expected", expected.forward.toString())
                             if (action == "Previous") input.put("expected", expected.rewind.toString())
                             rejected = false
+                            unknown = false
                             awaiting = request
                             val sent = client.transport(input).optBoolean("dispatched")
                             if (sent) delay(650) else {
@@ -132,6 +134,7 @@ private suspend fun Session.readTransport(): TransportState? {
                         }
                         emptyReads = if (result == null) emptyReads + 1 else 0
                         state = result
+                        if (result != null) unknown = false
                         if (request != null) pending = false
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -143,6 +146,13 @@ private suspend fun Session.readTransport(): TransportState? {
                         emptyReads++
                         state = null
                     }
+                    if (emptyReads >= 3 && (uncertain || awaiting != null)) {
+                        // Never treat a later player as confirmation of an earlier command.
+                        awaiting = null
+                        rejected = false
+                        uncertain = false
+                        unknown = true
+                    }
                 }
             } finally {
                 sendCommand = null
@@ -150,6 +160,14 @@ private suspend fun Session.readTransport(): TransportState? {
                 pending = false
                 requests.close()
             }
+        }
+    }
+    if (unknown) Row(verticalAlignment = Alignment.CenterVertically) {
+        BasicText("Playback change unconfirmed. Open the player to check.", Modifier.weight(1f),
+            style = TextStyle(Color.White, 14.sp))
+        Box(Modifier.clickable(role = Role.Button) { unknown = false }.heightIn(min = 48.dp)
+            .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+            BasicText("Dismiss", style = TextStyle(Color(0xff50e79a), 15.sp))
         }
     }
     if (uncertain) BasicText("Check playback in Spotify.", style = TextStyle(Color.White, 14.sp))
