@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
     private var websiteVisible by mutableStateOf(false)
     private var ready by mutableStateOf(false)
 
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DebugControls.install(this)
@@ -82,7 +83,15 @@ class MainActivity : ComponentActivity() {
         fun foreground() = ComposeView(this).apply {
             setBackgroundColor(canvas.toArgb())
             setContent {
-                CompositionLocalProvider(LocalArtwork provides remember { Artwork() }) { App() }
+                androidx.compose.ui.platform.InterceptPlatformTextInput(
+                    interceptor = { request, next ->
+                        next.startInputMethod { editor ->
+                            val connection = request.createInputConnection(editor)
+                            editor.imeOptions = editor.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                            connection
+                        }
+                    }
+                ) { CompositionLocalProvider(LocalArtwork provides remember { Artwork() }) { App() } }
             }
         }
         val surface = foreground()

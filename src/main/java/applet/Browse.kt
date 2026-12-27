@@ -121,15 +121,19 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var scroll = LazyListState()
     private var filter = AlbumViewState()
 
+    private var artistStatus by mutableStateOf("")
     private var artist by mutableStateOf<Credit?>(null)
     private var releases by mutableStateOf<List<Hit>?>(null)
     private data class Origin(val hit: Hit, val album: Album, val view: AlbumViewState, val credit: Credit, val releases: List<Hit>)
     private val origins = ArrayDeque<Origin>()
 
+    @OptIn(FlowPreview::class)
     private fun openArtist(credit: Credit) {
         request?.cancel()
         clearReturn()
+        confirmOpen = false
         artist = credit
+        artistStatus = ""
         releases = null
         failed = false
         loading = true
@@ -140,21 +144,33 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 check(session.loadPath("browse", PlayerPage.Artist(credit.id).path))
                 withTimeoutOrNull(18_000) {
                     observe().use { sub ->
-                        sub.states.first { state ->
+                        sub.states.map { state ->
                             if (state is FeedState.Failed || state is FeedState.Closed) error("Artist unavailable")
                             val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
-                                ?.items?.firstOrNull()?.value ?: return@first false
-                            if (data.optString("artistId") != credit.id ||
-                                normalized(data.optString("name")) != normalized(credit.name)) return@first false
+                                ?.items?.firstOrNull()?.value ?: return@map null
+                            if (data.optString("artistId") != credit.id) return@map null
+                            artistStatus = when (data.optString("pending")) {
+                                "address" -> "Spotify didn’t confirm the artist address."
+                                "heading" -> "Spotify didn’t show a unique artist heading."
+                                "notice" -> "Spotify reported a problem in the browse window."
+                                else -> if (normalized(data.optString("name")) != normalized(credit.name))
+                                    "The artist name didn’t match this credit." else ""
+                            }
+                            if (artistStatus.isNotEmpty()) {
+                                releases = null
+                                return@map null
+                            }
                             val entries = data.getJSONArray("releases")
                             require(entries.length() <= 24)
-                            releases = List(entries.length()) { index ->
+                            List(entries.length()) { index ->
                                 val item = entries.getJSONObject(index)
                                 val id = item.getString("id")
                                 require(id.matches(Regex("[A-Za-z0-9]{22}")))
                                 Hit(id, item.getString("title"), credit.name, item.optString("art"))
                             }.distinctBy { it.id }
-                            entries.length() > 0
+                        }.distinctUntilChanged().debounce(800).filterNotNull().first { rows ->
+                            releases = rows
+                            rows.isNotEmpty()
                         }
                     }
                 }
@@ -170,20 +186,21 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
     }
 
-    @Composable private fun ArtistDetails(credit: Credit, exit: () -> Unit, visited: Boolean, player: (PlayerPage?) -> Unit) {
+    @Composable private fun ArtistDetails(credit: Credit, message: String?, exit: () -> Unit, visited: Boolean, player: (PlayerPage?) -> Unit) {
         val quiet = Color(0xffb7c1bb)
         LazyColumn(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
             item {
                 Action("Back to album", exit)
+                message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
                 BasicText(credit.name, Modifier.semantics { heading() }, TextStyle(Color.White, 26.sp, FontWeight.Bold))
                 val label = when {
                     loading -> "Checking public releases…"
-                    failed -> "Spotify couldn’t confirm this artist."
+                    failed -> artistStatus.ifEmpty { "Spotify couldn’t confirm this artist." }
                     releases.isNullOrEmpty() -> "No linked releases visible here."
-                    else -> "Releases shown by Spotify"
+                    else -> "Visible releases · This list may be incomplete"
                 }
                 BasicText(label, Modifier.padding(vertical = 14.dp), TextStyle(quiet, 16.sp))
-                if (!loading && releases.isNullOrEmpty()) Action("Retry") { openArtist(credit) }
+                if (!loading) Action(if (releases.isNullOrEmpty()) "Retry" else "Refresh releases") { openArtist(credit) }
                 ShareLink("artist", credit.id, credit.name)
             }
             items(releases.orEmpty(), key = { it.id }) { hit ->
@@ -338,6 +355,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun requireSignIn() {
+        releases = null
+        artistStatus = "Check your sign-in and retry."
         clearReturn()
         request?.cancel()
         interrupted = false
@@ -477,7 +496,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     @Composable fun Screen(exit: () -> Unit, message: String?, visited: Boolean, player: (PlayerPage?) -> Unit) {
         artist?.let {
-            ArtistDetails(it, exit, visited, player)
+            ArtistDetails(it, message, exit, visited, player)
             return
         }
         val focus = LocalFocusManager.current

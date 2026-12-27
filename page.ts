@@ -119,13 +119,23 @@ function playerSearch(body: Element) {
 // Read public discography links only. An artist page may also show private recommendations.
 function artistPage(body: Element, id: string) {
   const doc = body.ownerDocument;
-  const canonical = doc.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-  if (!canonical?.href || new URL(canonical.href, doc.baseURI).origin !== 'https://open.spotify.com' ||
-      new URL(canonical.href, doc.baseURI).pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== '/artist/' + id)
-    return { payload: '' };
-  const main = body.querySelector('main,[role="main"],[data-testid="artist-page"]');
-  const name = text(main?.querySelector('h1') ?? null);
-  if (!main || !name) return { payload: '' };
+  const pending = (stage: string) => ({payload: JSON.stringify({artistId: id, pending: stage})});
+  if (searchNotice(body)) return pending('notice');
+  const canonical = doc.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href;
+  const initial = performance.getEntriesByType('navigation')[0]?.name;
+  // Mobile documents may omit the canonical link. Only a direct load can substitute.
+  const address = canonical || initial;
+  if (!address) return pending('address');
+  let url: URL;
+  try { url = new URL(address, doc.baseURI); } catch { return pending('address'); }
+  if (url.origin !== doc.location.origin || url.username || url.password ||
+      url.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== '/artist/' + id)
+    return pending('address');
+  const main = body.querySelector('[data-testid="artist-page"],main,[role="main"]') ?? body;
+  const titles = Array.from(main.querySelectorAll<HTMLElement>('h1,[role="heading"][aria-level="1"]'))
+    .filter(node => node.getClientRects().length && !node.closest('nav,aside,footer,[role="dialog"],[hidden],[aria-hidden=true]'));
+  if (titles.length !== 1 || !text(titles[0])) return pending('heading');
+  const name = text(titles[0]);
   const albums = new Map<string, {id: string; title: string; art: string}>();
   for (const heading of main.querySelectorAll('h2,h3,[role="heading"]')) {
     if (!/^(Discography|Popular releases|Albums|Singles and EPs|Singles & EPs|Latest release)$/i.test(text(heading))) continue;
