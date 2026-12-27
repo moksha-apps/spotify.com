@@ -29,3 +29,17 @@ Reloading after a missed protected-media prompt and granting the request restore
 ## Current-page collection
 
 After visiting Spotify, choose Home & Library from this page. Read at most 100 loaded links. Only a unique visible profile link inside Spotify’s account widget can establish ownership. Exclude company navigation, hidden items, overlays, unrelated hosts and unrecognized destinations. A playlist creator cannot identify the signed-in account. The current page can include recommendations. Do not infer that an item was saved or that the list is complete. Mobile widget availability, account loss, rapid return and filtered lists need phone evidence.
+
+## Samsung on b6784f3
+
+The player reopened under the existing profile and displayed signed-in Home, Search and Library after the visible protected-media permission. Back followed by Home & Library from this page and Retry did not yield a unique visible account widget. No private rows appeared. This blocks native library verification on that layout. Opening Spotify remains available. Never infer account identity from the playlist creator or a public profile.
+
+On a3ff351 the collection can filter loaded rows by type and sort titles without changing site order. Filters return only after matching owner proof. Opening a destination still needs a fresh confirmation. Album retry keeps its local filter. The episode transport recognizes English timed skips on the matching local player. A jump requires an unchanged item and agreement with the expected position. Check both directions, an unavailable control, a changed item and a Connect mirror on a supported device. No local sound claim.
+
+Revision 5591d81 distinguishes track identity from a redraw of the same player. Confirm a rejected command clears its warning after a valid read without replaying the tap. Test an actual time jump on local episode media. A muted player retains Pause if the current local status supplies it. Restore sound requires an explicit tap on the native screen or a choice in the player. The mobile library fallback explains missing proof. Sorting and filtering never make a site mutation.
+
+## Samsung on 5591d81
+
+An in-place upgrade retained the selected profile. Restore sound appeared over the visible muted player. Following a missed protected-media prompt, Reload and the exact-origin permission brought back Home, Search and Library. Searching for piano after the player visit preserved the term but the separate context again showed Playback disabled. Chose Reload player with search and confirmed Open search. Another disabled page required Reload. The website displayed the search categories. Back produced ten native result buttons without typing the term again. The first opened the native track filter and track rows.
+
+This recovery can replace the playing document. Keep confirmation in place. No proof of local audio, queue edits, native library access on mobile, hardware interruption handling or uninterrupted playback through this reload.
