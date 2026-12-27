@@ -1,6 +1,6 @@
 # Contributing to Spotify
 
-Confirm the first user journey and toolkit before scaffolding. Ask where the project should live in this existing repository. Keep access limited to the origins and capabilities the journey needs.
+Read the [project instructions](AGENTS.md) and [product specification](SPEC.md) before changing this Kotlin and Compose applet. Keep access limited to the origins and capabilities the journey needs.
 
 ## Start a change
 
@@ -16,7 +16,7 @@ Use a short lowercase name such as `feat/search`, `fix/restore-scroll` or `docs/
 
 ## Check your change
 
-While the repository contains only guidance, review [the first contribution](README.md#first-contribution) and [the open task](TODO.md). Once code exists, verify an ordinary result, a missing result and a signed-out visit. Use a controlled account for any Spotify action that changes data.
+For app changes follow the [Dev build guide](README.md#build-the-default-dev-apk). Verify an ordinary result, a missing result and a signed-out visit. Use a controlled account for any Spotify action that changes data.
 
 For a docs change, check the links and commands you touched. Review `git diff --check` and stage only your own paths. Keep private data, local paths, credentials and generated build outputs out of commits.
 

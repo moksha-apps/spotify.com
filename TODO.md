@@ -1,4 +1,157 @@
-# Follow-up work
+# Spotify tasks
+
+Use the matching sections of the [product specification](SPEC.md) for scope. An unmarked task can still need assessment.
+
+## 1. Entry and consent
+
+- [ ] Sign in for the first time.
+- [ ] Allow protected audio.
+- [ ] Look around without an account.
+- [ ] Sign in again after the session ends.
+- [ ] Start and end a private session.
+- [ ] Check or change the plan.
+- [ ] Log out.
+
+## 2. Home and recent activity
+
+- [ ] Narrow Home to one kind of listening.
+- [ ] Open and play a personal mix.
+- [ ] Look back at what you played.
+- [ ] See what's new.
+- [ ] See what friends play.
+- [ ] Find and follow people.
+
+## 3. Item menus and recommendations
+
+- [ ] Save a song to Liked Songs.
+- [ ] Remove a song from Liked Songs.
+- [ ] Add a song to a playlist.
+- [ ] Add to the queue.
+- [ ] Keep a song out of your taste profile.
+- [ ] Start a radio.
+- [ ] Go to a song's artist or album.
+- [ ] Read the credits.
+- [ ] Share something.
+- [ ] Deal with a song that isn't available.
+
+## 4. Browse, search and events
+
+- [ ] Browse a genre or mood.
+- [ ] Search all of Spotify.
+- [ ] Manage recent searches.
+- [ ] Find a concert and tickets.
+- [ ] Use another site's page.
+
+## 5. Personal library
+
+- [ ] Filter, sort and change the layout.
+- [ ] Search the library.
+- [ ] Pin and unpin an item.
+- [ ] Save or remove an album, playlist, show or book.
+- [ ] Make a folder.
+- [ ] Organize folders.
+- [ ] Make a playlist.
+- [ ] Start a Blend with a friend.
+- [ ] Play and filter Liked Songs.
+- [ ] Act on all Liked Songs.
+- [ ] Start a new library.
+- [ ] Keep a list readable offline.
+
+## 6. Playlist ownership
+
+- [ ] Play a playlist.
+- [ ] Add songs from inside a playlist.
+- [ ] Remove one song.
+- [ ] Reorder songs or remove several.
+- [ ] Sort or search inside a playlist.
+- [ ] Edit the name, description or cover.
+- [ ] Make a playlist public.
+- [ ] Invite others to edit.
+- [ ] Manage people in a shared playlist.
+- [ ] Delete a playlist.
+- [ ] Leave a playlist out of your taste profile.
+- [ ] Save, copy or report someone else's playlist.
+
+## 7. Artists and albums
+
+- [ ] Follow or unfollow an artist.
+- [ ] Explore an artist.
+- [ ] Browse a discography.
+- [ ] Stop hearing an artist.
+- [ ] Report an artist.
+- [ ] Play an album.
+- [ ] Save an album for release day.
+
+## 8. Spoken audio
+
+- [ ] Find a podcast.
+- [ ] Follow a show and get told about episodes.
+- [ ] Sort, filter or search a show's episodes.
+- [ ] Rate a show.
+- [ ] Learn about a show, hide it or report it.
+- [ ] Play or continue an episode.
+- [ ] Save an episode for later.
+- [ ] Mark an episode as played.
+- [ ] Find and listen to an audiobook.
+- [ ] Finish a book or look up its author.
+
+## 9. Player and devices
+
+- [ ] Play and control music.
+- [ ] Jump to another moment.
+- [ ] Shuffle or repeat.
+- [ ] Follow the lyrics.
+- [ ] Learn about the current song.
+- [ ] Recover a song that won't play.
+- [ ] See and change the queue.
+- [ ] Clear the queue.
+- [ ] Play on another device.
+- [ ] Control a podcast or audiobook.
+- [ ] Change the speed.
+- [ ] Set a sleep timer.
+
+## 10. Profiles and settings
+
+- [ ] Edit your profile.
+- [ ] See your top artists and songs.
+- [ ] Follow or unfollow someone.
+- [ ] Block, unblock or report someone.
+- [ ] Find a setting.
+- [ ] Tune the sound.
+- [ ] Choose what others see.
+- [ ] Free up space.
+
+## Interaction details
+
+- [ ] Resolve the single-account product scope against existing browser profiles without exposing another listener's library.
+- [ ] Let people hold items or use the menu to start artist radio, queue a release, add it to a playlist, remove a recent item or share.
+- [ ] Show the shared song and taste match for a daily Blend.
+- [ ] Keep the current row visible in album and playlist views.
+- [ ] Support enlarged artwork, search within collections and artist, album, title, date or duration ordering where applicable.
+- [ ] Confirm wider changes such as making a playlist public, deleting folders, removing duplicates, clearing the queue or signing out.
+- [ ] Offer Undo on reversible edits.
+
+## Preferences and storage
+
+- [ ] Set language, autoplay, crossfade and duration, podcast silence skipping, moving covers and interruption behavior.
+- [ ] Set listening visibility, recent artists, default playlist privacy, blocked people, explicit content, hidden artists and taste exclusions.
+- [ ] Choose quality by network, normalization and volume level.
+- [ ] Provide local equalizer presets, six adjustable bands and reset only where supported.
+- [ ] Configure compact layout, play counts, screen wake during lyrics, motion and text size.
+- [ ] Manage artist, podcast, playlist and concert notifications and lock-screen controls.
+- [ ] Show storage used by lists and covers.
+- [ ] Confirm clearing and report the resulting space.
+
+## Recovery and decisions
+
+- [ ] Distinguish loading and failed Home, Library, album and search views, offline results, ticket failures, session expiry and incompatible site changes.
+- [ ] Explain denied or unsupported protected audio, unavailable tracks, player startup failures, remote timeouts, lyrics limits and missing playlists.
+- [ ] Confirm signed-in menus and consequential actions with controlled data.
+- [ ] Verify the proposed four pins, seven-day invitations, 90-day playlist recovery, six-hour private sessions and monthly lyrics allowance.
+- [ ] Reconcile equalizer state, timer cancellation, taste exclusions versus hidden artists, event date versus place, empty likes guidance, edit selection and errors, storage return and mini-player persistence.
+- [ ] Define signed-out Library and Create, routes to followers and alert consent, removal of likes, follow prompts and unpinning across item types.
+
+## Follow-up work
 
 - [x] Confirm Compose, spotify.com at repository root and the first journey in [the plan](docs/plan.md).
 - [x] Verify visible sign-in, protected media consent and advancing song and podcast timers on the approved Android phone. See [mobile observations](docs/website-map.md#android-webview-signed-in).
@@ -13,6 +166,5 @@
 - [ ] Investigate the higher frame counts on 0e31c89. Repeat the split measurements after isolating sheet animation and browser drawing. See the [second frame run](docs/website-map.md#album-covers-and-player-visits-on-android-11).
 - [ ] Matching results and rejection of a changed category passed on 89a446a. A changed term in Albums was rejected on 6d83956. Check editing during the return read and cancelling before timeout.
 - [ ] Scroll quickly through album covers and interrupt a download. Check that cancellation releases a slot, one delayed retry handles transient failure and switching profiles discards the cache. DNS resolution can outlast the socket deadline.
-
 - [ ] Check mobile artist identity and release headings in both an initial and a delayed render. Follow a linked album and verify Back restores the selected artist and original filter. Only six nested album returns are kept.
 - [ ] Exercise rapid player searches with late rows. A node first observed after the route changed could pass the old-row check. It inspects up to 30 titled rows.
