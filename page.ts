@@ -13,7 +13,7 @@ function cover(image: HTMLImageElement | null | undefined): string {
 }
 
 // The route can change before Spotify replaces its track list.
-let lastAlbum: { id: string; signature: string } | undefined;
+let lastAlbum: { id: string; rows: Set<Element> } | undefined;
 
 function album(body: Element) {
   const location = body.ownerDocument.location;
@@ -29,6 +29,7 @@ function album(body: Element) {
   const grid = mobileList ?? page?.querySelector('[data-testid="track-list"]');
   if (!title || !grid) return { album: '' };
   const tracks = [];
+  const rows = new Set<Element>();
   // The public row carries a JSON string. Count its escaped bytes and reserve room for metadata.
   const encoder = new TextEncoder();
   let remaining = 38000;
@@ -52,13 +53,13 @@ function album(body: Element) {
       duration: /^(?:\d+:)?\d+:\d{2}$/.test(time) ? time : '' };
     remaining -= encoder.encode(JSON.stringify(JSON.stringify(track))).length + 1;
     if (remaining < 0) { clipped = true; break; }
+    if (lastAlbum && lastAlbum.id !== id && lastAlbum.rows.has(row)) return { album: '' };
+    rows.add(row);
     tracks.push(track);
   }
   if (!tracks.length) return { album: '' };
   const byline = text(header?.querySelector(mobileList ? 'a[href*="/artist/"]' : '[data-testid="creator-link"]') ?? null);
-  const signature = JSON.stringify([title, byline, tracks.map(track => track.id)]);
-  if (lastAlbum && lastAlbum.id !== id && lastAlbum.signature === signature) return { album: '' };
-  lastAlbum = { id, signature };
+  lastAlbum = { id, rows };
   const art = cover(header?.querySelector<HTMLImageElement>(
     mobileList ? '[data-testid="entity-image"] img' : 'img[src^="https://i.scdn.co/image/"]'));
   return { album: JSON.stringify({ id, title, byline, tracks, art, clipped }) };
@@ -161,7 +162,7 @@ startAgent(definePageModule({
   readers: {
     currentOwner: value(currentOwner),
     collection: feed({
-      max: 100,
+      keyed: true, max: 100,
       load(_, signal, output) {
         const doc = document;
         const owner = currentOwner(doc);

@@ -70,7 +70,7 @@ internal suspend fun Session.observeAlbum(update: (Album?) -> Unit) {
     val query = Query("main", "catalogue", emptyMap(), "memory", listOf("album"), "memory")
     observe(query, Bounds(0, 1), ::decodeAlbum).use { subscription ->
         subscription.states.collect { state ->
-            if (state is FeedState.Failed) error("Album unavailable")
+            if (state is FeedState.Failed || state is FeedState.Closed) error("Album unavailable")
             update((state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value)
         }
     }

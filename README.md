@@ -4,7 +4,7 @@ This Kotlin and Jetpack Compose applet opens Spotify's web player in separate Mo
 
 ## Build the default Dev APK
 
-The manifest is [moksha.json](moksha.json). The generated Android dependencies in [build.gradle.kts](build.gradle.kts) use Moksha 0.12.0. The player requires Moksha commit `850b3494738c1444bed827a97b047306b864ca59` or a compatible checkout that includes `SiteOptions.protectedMedia`. The numeric SDK version alone does not identify that change. Use the matching Moksha source checkout for the CLI, Android SDK export and TypeScript tools. Follow its [setup guide](https://github.com/nirvanacp/moksha/blob/develop/CONTRIBUTING.md) first. Set ANDROID_HOME and JAVA_HOME for the Android build. Set MOKSHA_HOME to the absolute root of that prepared checkout.
+The manifest is [moksha.json](moksha.json). The generated Android dependencies in [build.gradle.kts](build.gradle.kts) use Moksha 0.12.0. The player requires Moksha commit `9b560305300e90a76c2c223e0f62852c1a3db2ba` or a compatible checkout that includes `SiteOptions.protectedMedia`, `Session.setAudioMuted` and muted renderer recovery. The numeric SDK version alone does not identify that change. Use the matching Moksha source checkout for the CLI, Android SDK export and TypeScript tools. Follow its [setup guide](https://github.com/nirvanacp/moksha/blob/develop/CONTRIBUTING.md) first. Set ANDROID_HOME and JAVA_HOME for the Android build. Set MOKSHA_HOME to the absolute root of that prepared checkout.
 
 From this repository root run the following commands.
 

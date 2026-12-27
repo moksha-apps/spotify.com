@@ -63,7 +63,7 @@ internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|play
                 if (owner == null) { clear(); return@LaunchedEffect }
                 verified = owner
                 status = "Choose a collection in Spotify, then return here."
-                val query = Query("main", "collection", emptyMap(), "account", emptyList(), "private")
+                val query = Query("main", "collection", mapOf("feedKey" to "current"), "account", emptyList(), "private")
                 session.observeObjects(query, Bounds(0, 100)).use { feed ->
                     feed.states.collect { state ->
                         if (state is FeedState.Closed || state is FeedState.Failed) {

@@ -130,4 +130,4 @@ On 0aea2e7, Search without reloading opened the current player without a new per
 
 On 32c68d1, the applet used a lowercase query and the website used title case. The notice persisted through the four-second grace period. Search without reloading opened the current document. Selecting Songs, then Albums and immediately pressing Android Back restored the album list. The first result opened the expected five tracks and cover. No network throttling or sound check was used.
 
-The return reader checks the route, input, row IDs and English release labels. It rejects an unchanged list signature under a different route and waits for stable rows. This can omit localized labels or two searches that legitimately have the same results. An unconfirmed list should offer Retry. Check an interrupted return read separately.
+The return reader checks the route, input, row IDs and English release labels. It waits for stable rows and rejects DOM rows retained under a different route. Localized labels and recycled rows can still prevent confirmation. An unconfirmed list should offer Retry. Check an interrupted return read separately.

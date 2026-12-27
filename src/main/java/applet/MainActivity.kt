@@ -241,7 +241,10 @@ class MainActivity : ComponentActivity() {
             try {
                 val keepPlayer = page is PlayerPage.Search && page.keepPlayer
                 if (page != null && !keepPlayer) check(client.loadPath("main", page.path))
-                check(client.showWebsite("main", WebsiteSheet("Profile " + (active + 1))))
+                if (!client.showWebsite("main", WebsiteSheet("Profile " + (active + 1)))) {
+                    error = "Spotify didn’t open. Try again when ready."
+                    return@launch
+                }
                 if (searching) browse?.playerOpened(page)
                 profilesOpen = false
             } catch (cancelled: CancellationException) {
@@ -286,9 +289,11 @@ class MainActivity : ComponentActivity() {
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { false }
             if (session !== client || epoch != soundEpoch) return@launch
-            muted = false
-            needsSoundCheck = !restored
-            if (restored) prefs.edit().remove("quiet-$active").apply()
+            if (restored || !muted) {
+                muted = false
+                needsSoundCheck = false
+                prefs.edit().remove("quiet-$active").apply()
+            }
             if (!restored) error = "Couldn’t confirm browser sound. Check the Spotify player."
             else if (error == pauseWarning) error = null
         }
@@ -312,7 +317,7 @@ class MainActivity : ComponentActivity() {
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { false }
             if (session !== client || epoch != soundEpoch) return@launch
-            muted = silenced
+            muted = muted || silenced
             if (resumed && websiteVisible) explainMute()
             val result = withTimeoutOrNull(1800) {
                 repeat(3) {
