@@ -54,10 +54,11 @@ class MainActivity : ComponentActivity() {
     private fun leaveSearch() {
         if (browse?.back() != true) searching = false
     }
+    private var collectionOpen by mutableStateOf(false)
     private var profilesOpen by mutableStateOf(false)
     private val dismissProfiles = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
-            if (searching) leaveSearch() else profilesOpen = false
+            if (collectionOpen) collectionOpen = false else if (searching) leaveSearch() else profilesOpen = false
         }
     }
     private var resumed by mutableStateOf(false)
@@ -111,6 +112,7 @@ class MainActivity : ComponentActivity() {
                 client.onSignal { signal ->
                     if (signal is SessionSignal.Website && signal.context == "browse" &&
                         signal.visible && session === client) {
+                        collectionOpen = false
                         error = "Search needs attention. Open the player to check your sign-in."
                         browse?.requireSignIn()
                     }
@@ -352,7 +354,18 @@ class MainActivity : ComponentActivity() {
 
     @Composable private fun Accounts() {
         val current = album
-        SideEffect { dismissProfiles.isEnabled = searching || (profilesOpen && current != null) }
+        SideEffect { dismissProfiles.isEnabled = collectionOpen || searching || (profilesOpen && current != null) }
+        val client = session
+        if (collectionOpen && ready && client != null) {
+            if (resumed && !websiteVisible && !busy) {
+                CollectionScreen(client, { collectionOpen = false }, ::visit) { PlayerControls() }
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    BasicText("Opening Spotify…", style = TextStyle(secondary, 16.sp))
+                }
+            }
+            return
+        }
         if (searching && ready) {
             browse?.Screen(::leaveSearch, error, visited, ::visit) { PlayerControls() }
             return
@@ -397,6 +410,7 @@ class MainActivity : ComponentActivity() {
             else if (busy) BasicText("Opening profile…", style = TextStyle(secondary, 16.sp))
             else Button("Reconnect", true) { recreate() }
             if (ready) Button("Search albums") { searching = true }
+            if (ready && visited) Button("Home & Library from this page") { collectionOpen = true }
             error?.let { BasicText(it, Modifier.padding(vertical = 16.dp), TextStyle(Color(0xffffb7a7), 16.sp)) }
             Spacer(Modifier.height(32.dp))
             BasicText("Switching profiles closes the current player.", style = TextStyle(secondary, 14.sp))

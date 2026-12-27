@@ -27,6 +27,11 @@
     "diagnostics"
   ],
   "feeds": {
+    "collection": {
+      "context": "main",
+      "cache": "private",
+      "accountReader": "currentOwner"
+    },
     "catalogue": {
       "context": "main",
       "fields": {

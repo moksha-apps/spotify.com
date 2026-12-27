@@ -1,5 +1,6 @@
 import { pauseLocal, playback } from './playback';
-import { definePageModule, list, startAgent } from '@moksha/page';
+import { currentOwner, visibleCollection } from './collection';
+import { definePageModule, feed, value, list, startAgent } from '@moksha/page';
 
 function text(node: Element | null): string {
   return node?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 240) ?? '';
@@ -158,6 +159,37 @@ startAgent(definePageModule({
   },
   controls: { playback },
   readers: {
+    currentOwner: value(currentOwner),
+    collection: feed({
+      max: 100,
+      load(_, signal, output) {
+        const doc = document;
+        const owner = currentOwner(doc);
+        const address = doc.location.href;
+        let previous = '';
+        let timer: number | undefined;
+        function publish() {
+          timer = undefined;
+          if (signal.aborted) return;
+          const rows = owner && owner === currentOwner(doc) && address === doc.location.href
+            ? visibleCollection(doc) : [];
+          const next = JSON.stringify(rows);
+          if (next === previous) return;
+          previous = next;
+          output.publish(rows, { complete: false });
+        }
+        const observer = new MutationObserver(() => {
+          if (timer === undefined) timer = window.setTimeout(publish, 450);
+        });
+        observer.observe(doc, { subtree: true, childList: true, attributes: true,
+          attributeFilter: ['href', 'hidden', 'aria-hidden'] });
+        signal.addEventListener('abort', () => {
+          observer.disconnect();
+          window.clearTimeout(timer);
+        }, {once: true});
+        publish();
+      },
+    }),
     returnedAlbums: list({
       root: 'html', items: 'body', key: () => 'returned-albums',
       read: body => /^\/(?:intl-[a-z-]+\/)?search\/album\//.test(body.ownerDocument.location.pathname)
