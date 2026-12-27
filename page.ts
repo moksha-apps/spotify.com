@@ -116,6 +116,33 @@ function playerSearch(body: Element) {
     reset: /^\/search(?:\/|$)/.test(path) && (!root || !!list) }) };
 }
 
+// Read public discography links only. An artist page may also show private recommendations.
+function artistPage(body: Element, id: string) {
+  const doc = body.ownerDocument;
+  const canonical = doc.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (!canonical?.href || new URL(canonical.href, doc.baseURI).origin !== 'https://open.spotify.com' ||
+      new URL(canonical.href, doc.baseURI).pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== '/artist/' + id)
+    return { payload: '' };
+  const main = body.querySelector('main,[role="main"],[data-testid="artist-page"]');
+  const name = text(main?.querySelector('h1') ?? null);
+  if (!main || !name) return { payload: '' };
+  const albums = new Map<string, {id: string; title: string; art: string}>();
+  for (const heading of main.querySelectorAll('h2,h3,[role="heading"]')) {
+    if (!/^(Discography|Popular releases|Albums|Singles and EPs|Singles & EPs|Latest release)$/i.test(text(heading))) continue;
+    const section = heading.closest('section') ?? heading.parentElement?.parentElement;
+    if (!section || section === main || section.querySelectorAll('h2').length > 1) continue;
+    for (const link of section.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      if (!link.getClientRects().length || link.closest('nav,[hidden],[aria-hidden=true],[inert]') ||
+          link.origin !== doc.location.origin || link.username || link.password) continue;
+      const key = /^\/(?:intl-[a-z-]+\/)?album\/([A-Za-z0-9]{22})\/?$/.exec(link.pathname)?.[1];
+      const title = text(link) || link.getAttribute('aria-label')?.trim().slice(0, 160);
+      if (!key || !title || albums.size >= 24 || albums.has(key)) continue;
+      albums.set(key, { id: key, title, art: cover(link.querySelector('img')) });
+    }
+  }
+  return { payload: JSON.stringify({ artistId: id, name, releases: [...albums.values()] }) };
+}
+
 function results(body: Element, returning = false) {
   const location = body.ownerDocument.location;
   if (location.origin !== 'https://open.spotify.com') return { payload: '' };
@@ -124,6 +151,8 @@ function results(body: Element, returning = false) {
     return { payload: JSON.stringify({ ready: true }) };
   }
   if (!route) {
+    const artist = /^\/(?:intl-[a-z-]+\/)?artist\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
+    if (!returning && artist) return artistPage(body, artist[1]);
     const response = album(body);
     if (!response.album) {
       const release = /^\/(?:intl-[a-z-]+\/)?album\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);

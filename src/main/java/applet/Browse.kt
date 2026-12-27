@@ -121,6 +121,91 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var scroll = LazyListState()
     private var filter = AlbumViewState()
 
+    private var artist by mutableStateOf<Credit?>(null)
+    private var releases by mutableStateOf<List<Hit>?>(null)
+    private data class Origin(val hit: Hit, val album: Album, val view: AlbumViewState, val credit: Credit, val releases: List<Hit>)
+    private val origins = ArrayDeque<Origin>()
+
+    private fun openArtist(credit: Credit) {
+        request?.cancel()
+        clearReturn()
+        artist = credit
+        releases = null
+        failed = false
+        loading = true
+        if (remount) retire()
+        request = scope.launch {
+            try {
+                mount()
+                check(session.loadPath("browse", PlayerPage.Artist(credit.id).path))
+                withTimeoutOrNull(18_000) {
+                    observe().use { sub ->
+                        sub.states.first { state ->
+                            if (state is FeedState.Failed || state is FeedState.Closed) error("Artist unavailable")
+                            val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
+                                ?.items?.firstOrNull()?.value ?: return@first false
+                            if (data.optString("artistId") != credit.id ||
+                                normalized(data.optString("name")) != normalized(credit.name)) return@first false
+                            val entries = data.getJSONArray("releases")
+                            require(entries.length() <= 24)
+                            releases = List(entries.length()) { index ->
+                                val item = entries.getJSONObject(index)
+                                val id = item.getString("id")
+                                require(id.matches(Regex("[A-Za-z0-9]{22}")))
+                                Hit(id, item.getString("title"), credit.name, item.optString("art"))
+                            }.distinctBy { it.id }
+                            entries.length() > 0
+                        }
+                    }
+                }
+                if (releases == null) failed = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                remount = true
+                failed = true
+            } finally {
+                if (isActive) loading = false
+            }
+        }
+    }
+
+    @Composable private fun ArtistDetails(credit: Credit, exit: () -> Unit, visited: Boolean, player: (PlayerPage?) -> Unit) {
+        val quiet = Color(0xffb7c1bb)
+        LazyColumn(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
+            item {
+                Action("Back to album", exit)
+                BasicText(credit.name, Modifier.semantics { heading() }, TextStyle(Color.White, 26.sp, FontWeight.Bold))
+                val label = when {
+                    loading -> "Checking public releases…"
+                    failed -> "Spotify couldn’t confirm this artist."
+                    releases.isNullOrEmpty() -> "No linked releases visible here."
+                    else -> "Releases shown by Spotify"
+                }
+                BasicText(label, Modifier.padding(vertical = 14.dp), TextStyle(quiet, 16.sp))
+                if (!loading && releases.isNullOrEmpty()) Action("Retry") { openArtist(credit) }
+                ShareLink("artist", credit.id, credit.name)
+            }
+            items(releases.orEmpty(), key = { it.id }) { hit ->
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
+                    val current = detail ?: return@clickable
+                    val source = album ?: return@clickable
+                    if (origins.size == 6) origins.removeFirst()
+                    origins.addLast(Origin(current, source, filter, credit, releases.orEmpty()))
+                    artist = null
+                    load(hit)
+                }.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Cover(hit.art, 48.dp)
+                    BasicText(hit.title, Modifier.padding(start = 12.dp), TextStyle(Color.White, 17.sp))
+                }
+            }
+            if (visited) item {
+                BasicText("Opening the full artist page can stop playback.", Modifier.padding(top = 16.dp), TextStyle(quiet, 15.sp))
+                Action("View in Spotify") { player(PlayerPage.Artist(credit.id)) }
+            }
+        }
+    }
+
     private fun parseHits(data: JSONObject): List<Hit> {
         val rows = data.getJSONArray("hits")
         require(rows.length() in 1..30)
@@ -249,7 +334,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         if (checkingReturn) return playerClosed()
         if (!interrupted) return
         interrupted = false
-        load(detail)
+        artist?.let { openArtist(it) } ?: load(detail)
     }
 
     fun requireSignIn() {
@@ -281,6 +366,20 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         request?.cancel()
         loading = false
         failed = false
+        if (artist != null) {
+            artist = null
+            releases = null
+            return true
+        }
+        if (origins.isNotEmpty()) {
+            val origin = origins.removeLast()
+            detail = origin.hit
+            album = origin.album
+            filter = origin.view
+            artist = origin.credit
+            releases = origin.releases
+            return true
+        }
         if (detail == null) {
             retire()
             return false
@@ -377,6 +476,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     @Composable fun Screen(exit: () -> Unit, message: String?, visited: Boolean, player: (PlayerPage?) -> Unit) {
+        artist?.let {
+            ArtistDetails(it, exit, visited, player)
+            return
+        }
         val focus = LocalFocusManager.current
         val green = Color(0xff50e79a)
         val quiet = Color(0xffb7c1bb)
@@ -394,7 +497,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         Column(Modifier.fillMaxSize().safeDrawingPadding()
             .imePadding().padding(horizontal = 20.dp, vertical = 12.dp).then(recovery)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Action(if (current != null) "Results" else "Back", exit)
+                Action(if (current != null && origins.isEmpty()) "Results" else "Back", exit)
                 Spacer(Modifier.weight(1f))
                 Action("Player") { focus.clearFocus(force = true); player(null) }
             }
@@ -501,7 +604,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     }
 
                 }
-                current != null -> album?.let { AlbumDetails(it, filter, visited, player, Modifier.weight(1f)) }
+                current != null -> album?.let { AlbumDetails(it, filter, visited, player, Modifier.weight(1f), ::openArtist) }
                 else -> LazyColumn(state = scroll, modifier = Modifier.weight(1f)) {
                     items(hits, key = { it.id }) { hit ->
                         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { load(hit) }

@@ -82,8 +82,8 @@ internal class AlbumViewState {
     val scroll = LazyListState()
 }
 
-@Composable private fun ShareLink(kind: String, id: String, title: String) {
-    if (!id.matches(Regex("[A-Za-z0-9]{22}")) || kind !in setOf("album", "track")) return
+@Composable internal fun ShareLink(kind: String, id: String, title: String) {
+    if (!id.matches(Regex("[A-Za-z0-9]{22}")) || kind !in setOf("album", "track", "artist")) return
     val context = LocalContext.current
     Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
         .semantics { contentDescription = "Share $kind: $title" }
@@ -102,7 +102,7 @@ internal class AlbumViewState {
     }
 }
 
-@Composable private fun TrackPrompt(track: Track, visited: Boolean, dismiss: () -> Unit, artist: (String) -> Unit, open: () -> Unit) {
+@Composable private fun TrackPrompt(track: Track, visited: Boolean, dismiss: () -> Unit, nativeArtist: Boolean, artist: (Credit) -> Unit, open: () -> Unit) {
     Dialog(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().background(Color(0xff19211d), RoundedCornerShape(20.dp))
             .verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -110,7 +110,8 @@ internal class AlbumViewState {
                 TextStyle(Color.White, 22.sp, FontWeight.Bold))
             if (track.artists.isNotBlank()) BasicText(track.artists,
                 Modifier.padding(top = 4.dp), TextStyle(Color(0xffb7c1bb), 16.sp))
-            val notice = if (visited) "Opening a track or artist reloads Spotify and can stop playback. Choose Play in Spotify."
+            val notice = if (visited && nativeArtist) "Opening the track can stop playback. Artist releases open separately."
+                else if (visited) "Opening a track or artist reloads Spotify and can stop playback. Choose Play in Spotify."
                 else "Open the player first to check playback. Return here to open the track."
             BasicText(notice, Modifier.padding(vertical = 18.dp), TextStyle(Color.White, 16.sp))
             Box(Modifier.fillMaxWidth().background(Color(0xff50e79a), RoundedCornerShape(28.dp))
@@ -119,10 +120,10 @@ internal class AlbumViewState {
                 BasicText(if (visited) "Open track" else "Open Spotify player",
                     style = TextStyle(Color(0xff101312), 16.sp, FontWeight.Bold))
             }
-            if (visited) for (credit in track.credits) {
-                Box(Modifier.fillMaxWidth().clickable(role = Role.Button) { artist(credit.id) }
+            if (visited || nativeArtist) for (credit in track.credits) {
+                Box(Modifier.fillMaxWidth().clickable(role = Role.Button) { artist(credit) }
                     .heightIn(min = 50.dp), contentAlignment = Alignment.Center) {
-                    BasicText("View ${credit.name} in Spotify", style = TextStyle(Color(0xff50e79a), 16.sp))
+                    BasicText(if (nativeArtist) "Releases by ${credit.name}" else "View ${credit.name} in Spotify", style = TextStyle(Color(0xff50e79a), 16.sp))
                 }
             }
             Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = dismiss).heightIn(min = 50.dp),
@@ -135,14 +136,14 @@ internal class AlbumViewState {
 
 @Composable internal fun AlbumDetails(
     album: Album, state: AlbumViewState, visited: Boolean, player: (PlayerPage?) -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier, browseArtist: ((Credit) -> Unit)? = null,
 ) {
     val focus = LocalFocusManager.current
     var selection by remember(album.id) { mutableStateOf<Track?>(null) }
     selection?.takeIf { it in album.tracks }?.let { track ->
-        TrackPrompt(track, visited, { selection = null }, {
+        TrackPrompt(track, visited, { selection = null }, browseArtist != null, {
             selection = null
-            player(PlayerPage.Artist(it))
+            if (browseArtist != null) browseArtist(it) else player(PlayerPage.Artist(it.id))
         }) {
             selection = null
             player(if (visited) PlayerPage.Song(track.id) else null)
