@@ -1,0 +1,19 @@
+# Android coverage
+
+Problem ID: applet-integration
+Problem: Integrate and verify the three Android applets
+Spirit animal: 🦦 Otter
+
+See [the website inventory](website-map.md), [plan](plan.md) and [follow-ups](../TODO.md). “Site” means a visible visit. A site capability still needs native work wherever the plan calls for it. Earlier phone observations apply only to the named source builds.
+
+| Journey | Implementation | Samsung evidence and remaining acceptance |
+| --- | --- | --- |
+| Sign-in and consent | Visible site, isolated profile, HTTPS player opt-in | Source build signed in and showed consent. Recheck continuity on upgrade and dismissal during navigation. |
+| Search, category, recovery | Native album results. Route, field and row checks. Explicit site fallback | Earlier album return worked. A second browser reported Playback disabled after visiting the player. Verify rapid edits, no-reload return and retry without losing the term. |
+| Releases, artists, tracks | Native album list and filter, artwork and sharing. Track starts in the site. Artist detail remains on site | Short album passed previously. Verify long lists, duplicates, scroll, artwork cancellation and the public share preview without sending. |
+| Home, discovery, recommendations and profiles | Site. No verified native private reader | Prove ownership first. Require matching shelves, profile, followers and following. Clear private UI on uncertainty. |
+| Library, likes, saved albums, playlist folders, collaboration | Site. No native mutations | Verify read-only saved state and duplicate occurrence identity. Keep edits at confirmation. |
+| Player, local output and Connect | Native controls require a unique local media clock. Site for devices, volume, shuffle, repeat, lyrics, seek and queue | Source timers advanced. Output direction, sound and native command effects remain unproven. Never issue commands against a mirror. |
+| Podcasts, audiobooks and chapters | Site, subject to entitlement | Source podcast timer advanced. Check accessible episodes, transcripts, speed and chapter boundaries without a purchase. |
+| Notifications, history, settings and social sharing | Site except native album and track links | Compare destinations without sending or modifying settings. |
+| Interruptions and recovery | Local pause attempts on stop and noisy output, hidden-document guard. No background service | Verify delayed starts, renderer loss, process restart, wired and Bluetooth interruption. No lock-screen or background claim. |
