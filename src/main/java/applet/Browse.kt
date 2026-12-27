@@ -56,6 +56,9 @@ private enum class Stage(val label: String) {
     Input("Checking the search term…"),
     Disabled("Spotify disabled playback in the search window."),
     Unavailable("Spotify reported a problem loading search."),
+    ListLayout("Looking for the results list…"),
+    Titles("Checking for new titles…"),
+    Category("Checking the result type…"),
     Rows("Waiting for search results…"),
 }
 
@@ -693,6 +696,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                         "layout" -> Stage.Layout
                                         "field" -> Stage.Field
                                         "input" -> Stage.Input
+                                        "list" -> Stage.ListLayout
+                                        "titles" -> Stage.Titles
+                                        "category" -> Stage.Category
                                         else -> Stage.Rows
                                     }
                                     return@collect
@@ -874,6 +880,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         current != null -> "Spotify didn't confirm this album."
                         progress == Stage.Disabled || progress == Stage.Unavailable -> progress.label
                         hits.isNotEmpty() -> "Spotify stopped updating these results."
+                        progress == Stage.ListLayout -> "Spotify didn't show a single results list."
+                        progress == Stage.Titles -> "Spotify didn't show new titles for this search."
+                        progress == Stage.Category -> "Couldn't verify the result type. Try another category."
                         progress == Stage.Rows -> "Spotify opened the search but didn't return matching results."
                         else -> "Spotify didn't confirm this search."
                     }

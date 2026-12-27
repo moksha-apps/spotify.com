@@ -91,10 +91,15 @@ function searchList(body: Element) {
   return lists?.length === 1 ? lists[0] : null;
 }
 
+function searchRows(container: Element) {
+  const direct = container.querySelectorAll(':scope > [role="group"]');
+  return direct.length ? direct : container.querySelectorAll('[data-testid="track-row"]');
+}
+
 function freshList(doc: Document, container: Element): boolean {
   const path = doc.location.pathname;
   let count = 0, stale = false;
-  for (const row of container.querySelectorAll(':scope > [role="group"]')) {
+  for (const row of searchRows(container)) {
     if (!row.querySelector('p[id^="listrow-title-"],a[href*="/track/"]')) continue;
     const original = seenOn.get(row);
     if (original && original !== path) stale = true;
@@ -274,10 +279,11 @@ function results(body: Element, returning = false) {
   }
   if (normalizedTerm(input.value) !== normalizedTerm(term)) return { payload: JSON.stringify({ term, kind, pending: 'input' }) };
   const container = searchList(body);
-  const waiting = { payload: JSON.stringify({ term, kind, pending: 'rows' }) };
-  if (!container || !freshList(body.ownerDocument, container)) return waiting;
+  const waiting = (pending: string) => ({ payload: JSON.stringify({ term, kind, pending }) });
+  if (!container) return waiting('list');
+  if (!freshList(body.ownerDocument, container)) return waiting(searchRows(container).length ? 'titles' : 'rows');
   const hits = new Map<string, { id: string; title: string; byline: string; art: string }>();
-  for (const row of container.querySelectorAll(':scope > [role="group"]')) {
+  for (const row of searchRows(container)) {
     if (seenOn.get(row) !== location.pathname) continue;
     const titleNode = row.querySelector('p[id^="listrow-title-"]');
     const id = /^listrow-title-([A-Za-z0-9]{22})$/.exec(titleNode?.id ?? '')?.[1];
@@ -307,7 +313,7 @@ function results(body: Element, returning = false) {
     }
     if (hits.size >= 30) break;
   }
-  return hits.size ? { payload: JSON.stringify({ term, kind, hits: [...hits.values()] }) } : waiting;
+  return hits.size ? { payload: JSON.stringify({ term, kind, hits: [...hits.values()] }) } : waiting('category');
 }
 
 startAgent(definePageModule({
