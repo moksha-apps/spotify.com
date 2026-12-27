@@ -105,3 +105,9 @@ Three further runs on 0e31c89 sampled each direction separately. Opening the pau
 ## Desktop queue state
 
 The control-button-queue button used aria-pressed to expose whether the panel was open. The observed transition from false to true showed Find something to play. This confirms an empty panel in that desktop session. It does not establish whether the phone queue was empty or which actions a populated queue supports.
+
+## Track selection and search handoff on 38fd980
+
+Selecting a track before the first player visit displayed the matching title, artist and Open Spotify player. After that visit the same row offered Open track. Cancel left the one matching filtered row in place. Confirming opened the matching title, artist, album and duration in the visible website. Play remained a separate action.
+
+A changed album query reached the expected search route. The separate browse reader stayed at Loading the search page until timeout. This means it saw the route but could not identify the input inside the search page. Search in Spotify showed a warning. Cancel kept the failure screen. Confirming opened the visible player, which requested consent again and then showed the correct query, Albums and results. Back returned to the previous failure. Verify that a later build restores only the matching live rows when the website closes. A different query or destination must leave Retry available.

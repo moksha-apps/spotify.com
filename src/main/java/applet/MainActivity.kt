@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
                         visited = true
                     }
                     if (signal is SessionSignal.Website && signal.context == "main" && !signal.visible && session === client) {
+                        if (searching) browse?.playerClosed()
                         scope.launch {
                             try {
                                 if (!client.flushProfile() && session === client) {
@@ -230,6 +231,7 @@ class MainActivity : ComponentActivity() {
             try {
                 if (page != null) check(client.loadPath("main", page.path))
                 check(client.showWebsite("main", WebsiteSheet("Profile " + (active + 1))))
+                if (searching) browse?.playerOpened(page)
                 profilesOpen = false
             } catch (cancelled: CancellationException) {
                 throw cancelled

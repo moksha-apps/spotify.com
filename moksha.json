@@ -33,6 +33,12 @@
         "album": "string"
       }
     },
+    "returnedAlbums": {
+      "context": "main",
+      "fields": {
+        "payload": "string"
+      }
+    },
     "results": {
       "context": "browse",
       "fields": {

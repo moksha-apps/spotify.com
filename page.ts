@@ -88,6 +88,11 @@ function results(body: Element) {
 startAgent(definePageModule({
   controls: { playback },
   readers: {
+    returnedAlbums: list({
+      root: 'html', items: 'body', key: () => 'returned-albums',
+      read: body => /^\/(?:intl-[a-z-]+\/)?search\/album\//.test(body.ownerDocument.location.pathname)
+        ? results(body) : { payload: '' },
+    }),
     results: list({ root: 'html', items: 'body', key: () => 'browse', read: results }),
     catalogue: list({
       root: 'html', items: 'body', key: () => 'visible-album', read: album,

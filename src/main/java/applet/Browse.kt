@@ -32,7 +32,7 @@ import org.json.JSONObject
 internal sealed class PlayerPage(val path: String) {
     class Song(id: String) : PlayerPage("/track/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Release(id: String) : PlayerPage("/album/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
-    class Search(term: String) : PlayerPage("/search/album/" + Uri.encode(term.also {
+    class Search(val term: String) : PlayerPage("/search/album/" + Uri.encode(term.also {
         require(it.isNotBlank() && it != "." && it != ".." && it.length <= 90)
     }))
 }
@@ -112,7 +112,64 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var scroll = LazyListState()
     private var filter = AlbumViewState()
 
+    private fun parseHits(data: JSONObject): List<Hit> {
+        val rows = data.getJSONArray("hits")
+        require(rows.length() in 1..30)
+        return List(rows.length()) { index ->
+            val item = rows.getJSONObject(index)
+            val id = item.getString("id")
+            require(id.matches(Regex("[A-Za-z0-9]{22}")))
+            Hit(id, item.getString("title"), item.getString("byline"), item.optString("art"))
+        }
+    }
+
+    private var fallbackTerm: String? = null
+
+    fun playerOpened(page: PlayerPage?) {
+        if (failed) request?.cancel()
+        fallbackTerm = (page as? PlayerPage.Search)?.term
+    }
+
+    // Only the explicit search handoff can read back the player's visible results.
+    fun playerClosed() {
+        val term = fallbackTerm ?: return
+        fallbackTerm = null
+        if (!failed || detail != null || query.trim() != term) return
+        request?.cancel()
+        request = scope.launch {
+            try {
+                val returned = Query("main", "returnedAlbums", emptyMap(), "memory", listOf("payload"), "memory")
+                val snapshot = withTimeoutOrNull(4_000) {
+                    session.observe(returned, Bounds(0, 1), { json ->
+                        val raw = Bindings.Row_returnedAlbums(json).field_payload
+                        if (raw.isBlank()) null else JSONObject(raw)
+                    }).use { feed ->
+                        feed.states.first { state ->
+                            if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
+                            val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
+                                ?.items?.firstOrNull()?.value
+                            data != null && data.optString("term") == term && data.has("hits")
+                        }
+                    }
+                } ?: return@launch
+                ensureActive()
+                val data = (snapshot as? FeedState.Rows)?.items?.firstOrNull()?.value ?: return@launch
+                if (failed && detail == null && query.trim() == term) {
+                    hits = parseHits(data)
+                    scroll = LazyListState()
+                    failed = false
+                    confirmOpen = false
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Leave Retry available when Spotify has already navigated away.
+            }
+        }
+    }
+
     fun stop() {
+        if (failed) request?.cancel()
         if (!loading) return
         request?.cancel()
         interrupted = true
@@ -126,6 +183,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun requireSignIn() {
+        fallbackTerm = null
         request?.cancel()
         interrupted = false
         failed = true
@@ -144,6 +202,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun back(): Boolean {
+        fallbackTerm = null
         interrupted = false
         if (confirmOpen) {
             confirmOpen = false
@@ -165,6 +224,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val term = query.trim()
         if (hit == null && (term.isEmpty() || term == "." || term == "..")) return
         request?.cancel()
+        fallbackTerm = null
         if (remount) retire()
         failed = false
         confirmOpen = false
@@ -207,13 +267,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                     }
                                     return@collect
                                 }
-                                val rows = data.getJSONArray("hits")
-                                hits = List(rows.length()) { index ->
-                                    val item = rows.getJSONObject(index)
-                                    val id = item.getString("id")
-                                    require(id.matches(Regex("[A-Za-z0-9]{22}")))
-                                    Hit(id, item.getString("title"), item.getString("byline"), item.optString("art"))
-                                }
+                                hits = parseHits(data)
                             } else {
                                 if (data.optString("id") != hit.id || data.optString("title") != hit.title) return@collect
                                 album = parseAlbum(data)
@@ -287,6 +341,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             failed = false
                             hits = emptyList()
                             confirmOpen = false
+                            fallbackTerm = null
                             query = next.take(90)
                         }
                     }, Modifier.weight(1f).semantics { contentDescription = "Album or artist" }
