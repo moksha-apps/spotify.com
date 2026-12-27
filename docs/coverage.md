@@ -17,3 +17,7 @@ See [the website inventory](website-map.md), [plan](plan.md) and [follow-ups](..
 | Podcasts, audiobooks and chapters | Site, subject to entitlement | Source podcast timer advanced. Check accessible episodes, transcripts, speed and chapter boundaries without a purchase. |
 | Notifications, history, settings and social sharing | Site except native album and track links | Compare destinations without sending or modifying settings. |
 | Interruptions and recovery | Local pause attempts on stop and noisy output, hidden-document guard. No background service | Verify delayed starts, renderer loss, process restart, wired and Bluetooth interruption. No lock-screen or background claim. |
+
+## Samsung on 3ad25a9
+
+The visible player showed Playback disabled after a missed consent request. Reload and explicit consent on the approved origin restored Home, Search and Library. Native search after that visit detected Playback disabled in the second context. Search without reloading preserved the player. Repeating the piano query on the website and choosing Albums returned ten visible native result buttons. The first opened the track filter and a full-album link. This remains a manual handoff. Returning album labels and transport controls currently require English. A detached player or an iframe does not supply a trusted local clock, so headset and background silence remain unsupported in that case.

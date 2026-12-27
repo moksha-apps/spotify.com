@@ -36,8 +36,8 @@ import computer.nirvana.moksha.sdk.FeedState
 import computer.nirvana.moksha.sdk.Session
 import org.json.JSONObject
 
-internal data class Track(val id: String, val number: String, val name: String, val artists: String, val duration: String)
-internal data class Album(val id: String, val title: String, val artist: String, val tracks: List<Track>, val art: String)
+internal data class Track(val id: String, val number: String, val name: String, val artists: String, val duration: String, val artistId: String, val artistName: String)
+internal data class Album(val id: String, val title: String, val artist: String, val tracks: List<Track>, val art: String, val clipped: Boolean)
 
 private fun decodeAlbum(json: String): Album? {
     val raw = Bindings.Row_catalogue(json).field_album
@@ -51,9 +51,10 @@ internal fun parseAlbum(album: JSONObject): Album {
         val row = rows.getJSONObject(i)
         val id = row.getString("id")
         require(id.matches(Regex("[A-Za-z0-9]{22}")))
-        Track(id, row.getString("number"), row.getString("name"), row.getString("artists"), row.getString("duration"))
+        Track(id, row.getString("number"), row.getString("name"), row.getString("artists"), row.getString("duration"),
+            row.optString("artistId"), row.optString("artistName"))
     }
-    return Album(album.getString("id"), album.getString("title"), album.getString("byline"), tracks, album.optString("art"))
+    return Album(album.getString("id"), album.getString("title"), album.getString("byline"), tracks, album.optString("art"), album.optBoolean("clipped"))
 }
 
 internal suspend fun Session.observeAlbum(update: (Album?) -> Unit) {
@@ -92,7 +93,7 @@ internal class AlbumViewState {
     }
 }
 
-@Composable private fun TrackPrompt(track: Track, visited: Boolean, dismiss: () -> Unit, open: () -> Unit) {
+@Composable private fun TrackPrompt(track: Track, visited: Boolean, dismiss: () -> Unit, artist: () -> Unit, open: () -> Unit) {
     Dialog(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().background(Color(0xff19211d), RoundedCornerShape(20.dp))
             .verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -100,7 +101,7 @@ internal class AlbumViewState {
                 TextStyle(Color.White, 22.sp, FontWeight.Bold))
             if (track.artists.isNotBlank()) BasicText(track.artists,
                 Modifier.padding(top = 4.dp), TextStyle(Color(0xffb7c1bb), 16.sp))
-            val notice = if (visited) "Opening this track reloads Spotify and can stop playback. Choose Play in Spotify."
+            val notice = if (visited) "Opening a track or artist reloads Spotify and can stop playback. Choose Play in Spotify."
                 else "Open the player first to check playback. Return here to open the track."
             BasicText(notice, Modifier.padding(vertical = 18.dp), TextStyle(Color.White, 16.sp))
             Box(Modifier.fillMaxWidth().background(Color(0xff50e79a), RoundedCornerShape(28.dp))
@@ -108,6 +109,12 @@ internal class AlbumViewState {
                 contentAlignment = Alignment.Center) {
                 BasicText(if (visited) "Open track" else "Open Spotify player",
                     style = TextStyle(Color(0xff101312), 16.sp, FontWeight.Bold))
+            }
+            if (visited && track.artistId.matches(Regex("[A-Za-z0-9]{22}")) && track.artistName.isNotBlank()) {
+                Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = artist)
+                    .heightIn(min = 50.dp), contentAlignment = Alignment.Center) {
+                    BasicText("View ${track.artistName} in Spotify", style = TextStyle(Color(0xff50e79a), 16.sp))
+                }
             }
             Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = dismiss).heightIn(min = 50.dp),
                 contentAlignment = Alignment.Center) {
@@ -124,7 +131,10 @@ internal class AlbumViewState {
     val focus = LocalFocusManager.current
     var selection by remember(album.id) { mutableStateOf<Track?>(null) }
     selection?.takeIf { it in album.tracks }?.let { track ->
-        TrackPrompt(track, visited, { selection = null }) {
+        TrackPrompt(track, visited, { selection = null }, {
+            selection = null
+            player(PlayerPage.Artist(track.artistId))
+        }) {
             selection = null
             player(if (visited) PlayerPage.Song(track.id) else null)
         }
@@ -152,7 +162,8 @@ internal class AlbumViewState {
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicText("${album.tracks.size} tracks loaded · Full list in Spotify", Modifier.weight(1f),
+                BasicText(if (album.clipped) "First ${album.tracks.size} tracks · More in Spotify"
+                    else "${album.tracks.size} tracks loaded · Full list in Spotify", Modifier.weight(1f),
                     TextStyle(quiet, 14.sp))
                 ShareLink("album", album.id, album.title)
             }

@@ -28,6 +28,10 @@ function album(body: Element) {
   const grid = mobileList ?? page?.querySelector('[data-testid="track-list"]');
   if (!title || !grid) return { album: '' };
   const tracks = [];
+  // The public row carries a JSON string. Count its escaped bytes and reserve room for metadata.
+  const encoder = new TextEncoder();
+  let remaining = 38000;
+  let clipped = false;
   const selector = mobileList ? ':scope > [data-testid="track-row"][role="group"]' : '[role="row"][aria-rowindex]';
   for (const row of grid.querySelectorAll(selector)) {
     const link = row.querySelector<HTMLAnchorElement>(mobileList
@@ -36,13 +40,18 @@ function album(body: Element) {
     const name = text(link);
     const number = text(row.querySelector('[aria-colindex="1"]'));
     if (!name) continue;
-    const artists = Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href]'))
-      .filter(a => a.origin === location.origin && /^\/(?:intl-[a-z-]+\/)?artist\//.test(a.pathname))
-      .slice(0, 8).map(text).filter(Boolean).join(', ').slice(0, 240);
+    const artistLinks = Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href]'))
+      .filter(a => a.origin === location.origin && /^\/(?:intl-[a-z-]+\/)?artist\/[A-Za-z0-9]{22}\/?$/.test(a.pathname))
+      .slice(0, 8);
+    const artists = artistLinks.map(text).filter(Boolean).join(', ').slice(0, 240);
+    const artist = artistLinks[0];
+    const artistId = artist?.pathname.split('/').filter(Boolean).pop() ?? '';
     const time = text(row.querySelector('[role="gridcell"]:last-child'));
-    tracks.push({ id: link.pathname.split('/').filter(Boolean).pop(), number: /^\d{1,4}$/.test(number) ? number : '', name, artists,
-      duration: /^(?:\d+:)?\d+:\d{2}$/.test(time) ? time : '' });
-    if (tracks.length >= 50) break;
+    const track = { artistId, artistName: text(artist ?? null), id: link.pathname.split('/').filter(Boolean).pop(), number: /^\d{1,4}$/.test(number) ? number : '', name, artists,
+      duration: /^(?:\d+:)?\d+:\d{2}$/.test(time) ? time : '' };
+    remaining -= encoder.encode(JSON.stringify(JSON.stringify(track))).length + 1;
+    if (remaining < 0) { clipped = true; break; }
+    tracks.push(track);
   }
   if (!tracks.length) return { album: '' };
   const byline = text(header?.querySelector(mobileList ? 'a[href*="/artist/"]' : '[data-testid="creator-link"]') ?? null);
@@ -51,7 +60,7 @@ function album(body: Element) {
   lastAlbum = { id, signature };
   const art = cover(header?.querySelector<HTMLImageElement>(
     mobileList ? '[data-testid="entity-image"] img' : 'img[src^="https://i.scdn.co/image/"]'));
-  return { album: JSON.stringify({ id, title, byline, tracks, art }) };
+  return { album: JSON.stringify({ id, title, byline, tracks, art, clipped }) };
 }
 
 // Surface only known Spotify notices, never the text of an arbitrary dialog.

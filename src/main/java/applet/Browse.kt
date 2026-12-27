@@ -4,6 +4,8 @@ import android.net.Uri
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.*
 import org.json.JSONObject
 
 internal sealed class PlayerPage(val path: String) {
+    class Artist(id: String) : PlayerPage("/artist/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Song(id: String) : PlayerPage("/track/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Release(id: String) : PlayerPage("/album/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Search(val term: String, val keepPlayer: Boolean = false) : PlayerPage("/search/album/" + Uri.encode(term.also {
@@ -104,6 +107,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
         }
         check(ready != null)
+        remount = false
         started = true
     }
     private var query by mutableStateOf("")
@@ -341,8 +345,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             load()
         }
+        val recovery = if (failed || loading) Modifier.verticalScroll(rememberScrollState()) else Modifier
         Column(Modifier.fillMaxSize().safeDrawingPadding()
-            .imePadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            .imePadding().padding(horizontal = 20.dp, vertical = 12.dp).then(recovery)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Action(if (current != null) "Results" else "Back", exit)
                 Spacer(Modifier.weight(1f))
@@ -432,7 +437,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             when {
                 checkingReturn -> BasicText("Checking Spotify’s album results…", style = TextStyle(quiet, 16.sp))
-                loading -> BasicText(progress.label, style = TextStyle(quiet, 16.sp))
+                loading -> BasicText(progress.label, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
                 failed -> {
                     val reason = when {
                         returnMissed -> "Couldn’t verify matching albums. Check the search words and select Albums in Spotify."
@@ -442,7 +447,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         progress == Stage.Rows -> "Spotify opened the search but didn't return album results."
                         else -> "Spotify didn't confirm this search."
                     }
-                    BasicText(reason, style = TextStyle(quiet, 16.sp))
+                    BasicText(reason, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
                     Action("Retry") { focus.clearFocus(force = true); load(current) }
 
                 }
