@@ -46,7 +46,7 @@ internal class CollectionFilters {
 // Only the current player document is observed. The website owns navigation
 // and any changes to the library. Never reuse a cached or unverified list.
 @Composable internal fun CollectionScreen(
-    session: Session, filters: CollectionFilters, back: () -> Unit, open: (PlayerPage?) -> Unit, controls: @Composable () -> Unit,
+    session: Session, filters: CollectionFilters, back: () -> Unit, open: (PlayerPage?) -> Unit,
 ) {
     var attempt by remember { mutableIntStateOf(0) }
     var entries by remember(attempt) { mutableStateOf(emptyList<Entry>()) }
@@ -197,6 +197,5 @@ internal class CollectionFilters {
                 item { action("See more in Spotify") { open(null) } }
             }
         }
-        controls()
     }
 }

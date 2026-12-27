@@ -229,6 +229,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
     }
 
+    fun hide() {
+        confirmOpen = false
+        stop()
+        clearReturn()
+        request?.cancel()
+        retire()
+    }
+
     fun stop() {
         if (failed) request?.cancel()
         if (!loading) return
@@ -368,7 +376,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
     }
 
-    @Composable fun Screen(exit: () -> Unit, message: String?, visited: Boolean, player: (PlayerPage?) -> Unit, controls: @Composable () -> Unit) {
+    @Composable fun Screen(exit: () -> Unit, message: String?, visited: Boolean, player: (PlayerPage?) -> Unit) {
         val focus = LocalFocusManager.current
         val green = Color(0xff50e79a)
         val quiet = Color(0xffb7c1bb)
@@ -390,7 +398,6 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 Spacer(Modifier.weight(1f))
                 Action("Player") { focus.clearFocus(force = true); player(null) }
             }
-            if (WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) controls()
             message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
             if (current != null && (album != null || failed)) {
                 if (!visited) {
