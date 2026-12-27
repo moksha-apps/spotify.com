@@ -56,6 +56,9 @@ private enum class Stage(val label: String) {
     Input("Checking the search term…"),
     Disabled("Spotify disabled playback in the search window."),
     Unavailable("Spotify reported a problem loading search."),
+    Route("Looking for Spotify’s Songs tab…"),
+    Mixed("Checking separate track lists…"),
+    LayoutRows("Looking for grouped titles…"),
     ListLayout("Looking for the results list…"),
     Titles("Checking for new titles…"),
     Category("Checking the result type…"),
@@ -696,6 +699,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                         "layout" -> Stage.Layout
                                         "field" -> Stage.Field
                                         "input" -> Stage.Input
+                                        "route" -> Stage.Route
+                                        "mixed" -> Stage.Mixed
+                                        "layoutRows" -> Stage.LayoutRows
                                         "list" -> Stage.ListLayout
                                         "titles" -> Stage.Titles
                                         "category" -> Stage.Category
@@ -880,6 +886,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         current != null -> "Spotify didn't confirm this album."
                         progress == Stage.Disabled || progress == Stage.Unavailable -> progress.label
                         hits.isNotEmpty() -> "Spotify stopped updating these results."
+                        progress == Stage.Route -> "Spotify linked a different Songs tab. Open search in Spotify."
+                        progress == Stage.Mixed -> "Couldn't separate tracks from other sections."
+                        progress == Stage.LayoutRows -> "Spotify showed titles outside the results list."
                         progress == Stage.ListLayout -> "Spotify didn't show a single results list."
                         progress == Stage.Titles -> "Spotify didn't show new titles for this search."
                         progress == Stage.Category -> "Couldn't verify the result type. Try another category."

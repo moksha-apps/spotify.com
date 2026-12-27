@@ -87,8 +87,17 @@ const seenOn = new WeakMap<Element, string>();
 function searchList(body: Element) {
   const page = body.querySelector('[data-testid="search-page"]');
   const region = page ?? body.querySelector('main,[role="main"]');
-  const lists = region?.querySelectorAll('[data-testid="infinite-scroll-list"]');
-  return lists?.length === 1 ? lists[0] : null;
+  if (!region) return null;
+  const lists = region.querySelectorAll('[data-testid="infinite-scroll-list"]');
+  if (lists.length === 1) return lists[0];
+  if (!page) return null;
+  const grids = page.querySelectorAll('[data-testid="track-list"],[data-testid="search-tracks-result"]');
+  if (grids.length === 1) return grids[0];
+  // Only use a shared parent for a flat list composed entirely of track rows.
+  const rows = page.querySelectorAll('[data-testid="track-row"]');
+  const parent = rows[0]?.parentElement;
+  return parent && rows.length === parent.childElementCount &&
+    Array.from(rows).every(row => row.parentElement === parent) ? parent : null;
 }
 
 function searchRows(container: Element) {
@@ -280,7 +289,12 @@ function results(body: Element, returning = false) {
   if (normalizedTerm(input.value) !== normalizedTerm(term)) return { payload: JSON.stringify({ term, kind, pending: 'input' }) };
   const container = searchList(body);
   const waiting = (pending: string) => ({ payload: JSON.stringify({ term, kind, pending }) });
-  if (!container) return waiting('list');
+  if (!container) {
+    if (page?.querySelector('a[href*="/search/song/"]')) return waiting('route');
+    if (page?.querySelector('[data-testid="track-row"],a[href*="/track/"]')) return waiting('mixed');
+    if (page?.querySelector('[id^="listrow-title-"]')) return waiting('layoutRows');
+    return waiting('list');
+  }
   if (!freshList(body.ownerDocument, container)) return waiting(searchRows(container).length ? 'titles' : 'rows');
   const hits = new Map<string, { id: string; title: string; byline: string; art: string }>();
   for (const row of searchRows(container)) {
@@ -307,6 +321,8 @@ function results(body: Element, returning = false) {
         .filter(a => a.origin === location.origin).slice(0, 6).map(text).filter(Boolean);
       hits.set(key, {id: key, title: name, byline: artists.join(', ').slice(0, 200) || byline || 'Song', art});
     } else {
+      if (!container.matches('[data-testid="infinite-scroll-list"]') ||
+          row.matches('[data-testid="track-row"]') || row.querySelector('a[href*="/track/"]')) continue;
       const title = text(titleNode);
       if (!id || !title || (returning && !/^(Album|Single|EP)\b/i.test(byline))) continue;
       hits.set(id, {id, title, byline, art});
