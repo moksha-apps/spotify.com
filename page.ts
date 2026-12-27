@@ -110,7 +110,7 @@ function playerSearch(body: Element) {
   const path = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/');
   const list = searchList(body);
   if (list) freshList(doc, list);
-  if (path.startsWith('/search/album/')) return results(body, true);
+  if (/^\/search\/(?:album|track)\//.test(path)) return results(body, true);
   const root = /^\/search\/?$/.test(path);
   return { payload: JSON.stringify({ player: true, searchRoot: root && !list,
     reset: /^\/search(?:\/|$)/.test(path) && (!root || !!list) }) };
@@ -234,7 +234,7 @@ function showPage(body: Element, id: string) {
 function results(body: Element, returning = false) {
   const location = body.ownerDocument.location;
   if (location.origin !== 'https://open.spotify.com') return { payload: '' };
-  const route = /^\/(?:intl-[a-z-]+\/)?search\/album\/([^/]+)\/?$/.exec(location.pathname);
+  const route = /^\/(?:intl-[a-z-]+\/)?search\/(album|track)\/([^/]+)\/?$/.exec(location.pathname);
   if (/^\/(?:intl-[a-z-]+\/)?search\/?$/.test(location.pathname)) {
     return { payload: JSON.stringify({ ready: true }) };
   }
@@ -251,20 +251,21 @@ function results(body: Element, returning = false) {
     }
     return { payload: response.album };
   }
+  const kind = route[1];
   let term: string;
-  try { term = decodeURIComponent(route[1]); } catch { return { payload: '' }; }
+  try { term = decodeURIComponent(route[2]); } catch { return { payload: '' }; }
   const page = body.querySelector('[data-testid="search-page"]');
   const inputs = (page ?? body).querySelectorAll<HTMLInputElement>('input[data-testid="search-input"]');
   const input = inputs.length === 1 ? inputs[0] : null;
   if (!input) {
     const notice = searchNotice(body);
-    if (notice) return { payload: JSON.stringify({ term, notice }) };
+    if (notice) return { payload: JSON.stringify({ term, kind, notice }) };
     const pending = page ? 'field' : body.querySelector('main,nav,[role="main"]') ? 'layout' : 'page';
-    return { payload: JSON.stringify({ term, pending }) };
+    return { payload: JSON.stringify({ term, kind, pending }) };
   }
-  if (normalizedTerm(input.value) !== normalizedTerm(term)) return { payload: JSON.stringify({ term, pending: 'input' }) };
+  if (normalizedTerm(input.value) !== normalizedTerm(term)) return { payload: JSON.stringify({ term, kind, pending: 'input' }) };
   const container = searchList(body);
-  const waiting = { payload: JSON.stringify({ term, pending: 'rows' }) };
+  const waiting = { payload: JSON.stringify({ term, kind, pending: 'rows' }) };
   if (!container || !freshList(body.ownerDocument, container)) return waiting;
   const hits = new Map<string, { id: string; title: string; byline: string; art: string }>();
   for (const row of container.querySelectorAll(':scope > [role="group"]')) {
@@ -274,11 +275,13 @@ function results(body: Element, returning = false) {
     if (!id || !title || seenOn.get(row) !== location.pathname) continue;
     const byline = text(titleNode?.parentElement?.nextElementSibling ?? null);
     // A song row can use the same title ID format. Require a release label on handoff.
-    if (returning && !/^(Album|Single|EP)\b/i.test(byline)) continue;
+    if (kind === 'track') {
+      if (!/^Song\b/i.test(byline)) continue;
+    } else if (returning && !/^(Album|Single|EP)\b/i.test(byline)) continue;
     hits.set(id, { id, title, byline, art: cover(row.querySelector('img')) });
     if (hits.size >= 30) break;
   }
-  return hits.size ? { payload: JSON.stringify({ term, hits: [...hits.values()] }) } : waiting;
+  return hits.size ? { payload: JSON.stringify({ term, kind, hits: [...hits.values()] }) } : waiting;
 }
 
 startAgent(definePageModule({

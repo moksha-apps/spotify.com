@@ -31,12 +31,16 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.json.JSONObject
 
+internal enum class SearchKind(val path: String, val label: String) {
+    Albums("album", "Albums"), Songs("track", "Songs")
+}
+
 internal sealed class PlayerPage(val path: String) {
     class Entry(path: String) : PlayerPage(path.also { require(collectionPath.matches(it)) })
     class Artist(id: String) : PlayerPage("/artist/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Song(id: String) : PlayerPage("/track/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Release(id: String) : PlayerPage("/album/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
-    class Search(val term: String, val keepPlayer: Boolean = false) : PlayerPage("/search/album/" + Uri.encode(term.also {
+    class Search(val term: String, val kind: SearchKind, val keepPlayer: Boolean = false) : PlayerPage("/search/" + kind.path + "/" + Uri.encode(term.also {
         require(it.isNotBlank() && it != "." && it != ".." && it.length <= 90)
     }))
 }
@@ -50,7 +54,7 @@ private enum class Stage(val label: String) {
     Input("Checking the search term…"),
     Disabled("Spotify disabled playback in the search window."),
     Unavailable("Spotify reported a problem loading search."),
-    Rows("Waiting for album results…"),
+    Rows("Waiting for search results…"),
 }
 
 private data class Hit(val id: String, val title: String, val byline: String, val art: String)
@@ -111,6 +115,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         remount = false
         started = true
     }
+    private var kind by mutableStateOf(SearchKind.Albums)
     private var query by mutableStateOf("")
     private var detail by mutableStateOf<Hit?>(null)
     private var album by mutableStateOf<Album?>(null)
@@ -476,14 +481,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     val previous = playerPage(false) ?: return@launch
                     // Spotify can keep the first input and rows across two Albums routes.
                     // Leave that view before asking its router to bind another term.
-                    if (previous.optBoolean("reset") || previous.has("term") && (!previous.has("hits") ||
+                    if (previous.optBoolean("reset") || previous.has("term") && (previous.optString("kind") != kind.path || !previous.has("hits") ||
                         normalized(previous.optString("term")) != normalized(term))) {
                         session.openPath("main", "/search")
                         if (playerPage(true) == null) return@launch
                     }
                     // A move may outlive owner verification. Never infer a signed-in
                     // account or fall back to a full reload from this return value.
-                    session.openPath("main", PlayerPage.Search(term).path)
+                    session.openPath("main", PlayerPage.Search(term, kind).path)
                 }
                 val rows = withTimeoutOrNull(if (navigate) 9000L else 5000L) {
                     session.observe(returned, Bounds(0, 1), { json ->
@@ -494,7 +499,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
                             val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
                                 ?.items?.firstOrNull()?.value
-                            if (data != null && normalized(data.optString("term")) == normalized(term) &&
+                            if (data != null && data.optString("kind") == kind.path && normalized(data.optString("term")) == normalized(term) &&
                                 data.has("hits")) parseHits(data) else null
                         }.distinctUntilChanged().debounce(800).filterNotNull().first()
                     }
@@ -626,7 +631,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             try {
                 mount()
                 progress = Stage.Connecting
-                val path = if (hit == null) PlayerPage.Search(term).path else PlayerPage.Release(hit.id).path
+                val path = if (hit == null) PlayerPage.Search(term, kind).path else PlayerPage.Release(hit.id).path
                 if (!session.loadPath("browse", path)) {
                     retire()
                     mount()
@@ -644,7 +649,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
                             val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
                                 ?.items?.firstOrNull()?.value ?: return@collect
-                            if (hit == null && data.optString("term") != term) return@collect
+                            if (hit == null && (data.optString("kind") != kind.path || data.optString("term") != term)) return@collect
                             if (hit != null && data.optString("id") != hit.id) return@collect
                             if (data.has("notice")) {
                                 if (loading && noticeDeadline == null) {
@@ -704,6 +709,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val green = Color(0xff50e79a)
         val quiet = Color(0xffb7c1bb)
         val current = detail
+        val songs = kind == SearchKind.Songs
+        var pick by remember(kind, query) { mutableStateOf<Hit?>(null) }
+        pick?.takeIf { it in hits }?.let { hit ->
+            TrackPrompt(Track(hit.id, "", hit.title, "", emptyList()), visited, { pick = null }, false, {}) {
+                pick = null
+                player(if (visited) PlayerPage.Song(hit.id) else null)
+            }
+        }
         fun search() {
             focus.clearFocus(force = true)
             if (loading || checkingReturn) return
@@ -748,8 +761,27 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             if (current == null) {
-                BasicText("Search albums", Modifier.semantics { heading() }.padding(vertical = 14.dp),
+                BasicText("Search music", Modifier.semantics { heading() }.padding(vertical = 14.dp),
                     TextStyle(Color.White, 30.sp, FontWeight.Bold))
+                Row {
+                    SearchKind.values().forEach { option ->
+                        Box(Modifier.semantics { selected = option == kind }) {
+                            Action(if (option == kind) "✓ " + option.label else option.label) {
+                                if (option != kind) {
+                                    request?.cancel()
+                                    clearReturn()
+                                    interrupted = false
+                                    failed = false
+                                    loading = false
+                                    confirmOpen = false
+                                    hits = emptyList()
+                                    kind = option
+                                    if (query.isNotBlank()) search()
+                                }
+                            }
+                        }
+                    }
+                }
                 Row(Modifier.fillMaxWidth().background(Color(0xff252c29), RoundedCornerShape(16.dp)),
                     verticalAlignment = Alignment.CenterVertically) {
                     BasicTextField(query, { next ->
@@ -762,13 +794,13 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             clearReturn()
                             query = next.take(90)
                         }
-                    }, Modifier.weight(1f).semantics { contentDescription = "Album or artist" }
+                    }, Modifier.weight(1f).semantics { contentDescription = if (songs) "Song or artist" else "Album or artist" }
                         .padding(14.dp), singleLine = true, textStyle = TextStyle(Color.White, 16.sp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { search() }),
                         cursorBrush = SolidColor(green), decorationBox = { field ->
                             Box {
-                                if (query.isEmpty()) BasicText("Album or artist", style = TextStyle(quiet, 16.sp))
+                                if (query.isEmpty()) BasicText(if (songs) "Song or artist" else "Album or artist", style = TextStyle(quiet, 16.sp))
                                 field()
                             }
                         })
@@ -780,12 +812,12 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 BasicText("Search uses the current Spotify player without reloading it.", style = TextStyle(quiet, 15.sp))
             if (visited && current == null && failed && !checkingReturn && !confirmOpen &&
                 query.trim() !in setOf("", ".", "..")) {
-                BasicText("Enter the same words in Spotify, select Albums, then come back.",
+                BasicText("Enter the same words in Spotify, select ${kind.label}, then come back.",
                     style = TextStyle(quiet, 15.sp))
                 Action("Search manually in Spotify") {
                     focus.clearFocus(force = true)
                     retire()
-                    player(PlayerPage.Search(query.trim(), keepPlayer = true))
+                    player(PlayerPage.Search(query.trim(), kind, keepPlayer = true))
                 }
             }
             if (!checkingReturn && visited && current == null && (failed || (loading && progress != Stage.Opening)) && query.trim() !in setOf("", ".", "..")) {
@@ -802,7 +834,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             loading = false
                             failed = true
                             retire()
-                            player(PlayerPage.Search(query.trim()))
+                            player(PlayerPage.Search(query.trim(), kind))
                         }
                     }
                 } else Action(if (progress == Stage.Disabled) "Reload player with search" else "Search in Spotify") {
@@ -811,15 +843,15 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             when {
-                checkingReturn -> BasicText("Checking Spotify’s album results…", style = TextStyle(quiet, 16.sp))
+                checkingReturn -> BasicText("Checking Spotify’s results…", style = TextStyle(quiet, 16.sp))
                 loading -> BasicText(progress.label, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
                 failed -> {
                     val reason = when {
-                        returnMissed -> "Couldn’t verify matching albums. Check the search words and select Albums in Spotify."
+                        returnMissed -> "Check the search words and select ${kind.label} in Spotify."
                         current != null -> "Spotify didn't confirm this album."
                         progress == Stage.Disabled || progress == Stage.Unavailable -> progress.label
                         hits.isNotEmpty() -> "Spotify stopped updating these results."
-                        progress == Stage.Rows -> "Spotify opened the search but didn't return album results."
+                        progress == Stage.Rows -> "Spotify opened the search but didn't return matching results."
                         else -> "Spotify didn't confirm this search."
                     }
                     BasicText(reason, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
@@ -833,7 +865,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 current != null -> album?.let { AlbumDetails(it, filter, visited, player, Modifier.weight(1f), ::openArtist) }
                 else -> LazyColumn(state = scroll, modifier = Modifier.weight(1f)) {
                     items(hits, key = { it.id }) { hit ->
-                        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { load(hit) }
+                        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { if (songs) pick = hit else load(hit) }
                             .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Cover(hit.art, 56.dp)
                             Spacer(Modifier.width(14.dp))
@@ -841,6 +873,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 BasicText(hit.title, style = TextStyle(Color.White, 17.sp, FontWeight.Medium))
                                 BasicText(hit.byline, Modifier.padding(top = 4.dp), TextStyle(quiet, 14.sp))
                             }
+                            if (songs) ShareLink("track", hit.id, hit.title)
                         }
                     }
                 }

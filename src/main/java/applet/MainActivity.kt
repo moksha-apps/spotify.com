@@ -471,7 +471,7 @@ class MainActivity : ComponentActivity() {
                     Button("Open Spotify player", true) { visit() }
                 }
                 Spacer(Modifier.height(18.dp))
-                Button("Search albums") { searching = true; browse?.resume() }
+                Button("Search music") { searching = true; browse?.resume() }
                 Button("Home & Library from this page") { collectionOpen = true }
                 error?.let { BasicText(it, Modifier.padding(12.dp), TextStyle(secondary, 15.sp)) }
                 if (albumFailed) Button("Retry album details") { session?.let(::watchAlbum) }
