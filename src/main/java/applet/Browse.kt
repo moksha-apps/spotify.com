@@ -27,6 +27,8 @@ import computer.nirvana.moksha.contracts.Bounds
 import computer.nirvana.moksha.contracts.Query
 import computer.nirvana.moksha.sdk.FeedState
 import computer.nirvana.moksha.sdk.Session
+import computer.nirvana.moksha.runtime.SiteOptions
+import computer.nirvana.moksha.runtime.DesktopPage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.json.JSONObject
@@ -91,14 +93,21 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         Bindings.Row_results(json).field_payload.takeIf { it.isNotEmpty() }?.let(::JSONObject)
     })
 
-    private suspend fun mount() {
+    private var desktopLayout = false
+    private suspend fun mount(desktop: Boolean = false) {
         retirement?.join()
+        if (mounted && desktopLayout != desktop) {
+            retire()
+            retirement?.join()
+            check(!mounted)
+        }
         check(!remount || !mounted)
         if (started) return
         if (!mounted) {
             session.mount("browse", host, View(host.context).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
-            }, android.graphics.Color.BLACK) { }
+            }, android.graphics.Color.BLACK, if (desktop) SiteOptions(desktop = DesktopPage()) else SiteOptions()) { }
+            desktopLayout = desktop
             mounted = true
         }
         // mount starts its own navigation. Wait for that document before replacing it.
@@ -128,16 +137,20 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     private data class Episode(val id: String, val title: String)
     private data class Show(val name: String, val episodes: List<Episode>)
+    private var showDesktop = false
+    private var alternateLayout by mutableStateOf(false)
     private var showStatus by mutableStateOf("")
     private var showLink by mutableStateOf(false)
     private var showId by mutableStateOf<String?>(null)
     private var show by mutableStateOf<Show?>(null)
 
     @OptIn(FlowPreview::class)
-    private fun openShow(id: String) {
+    private fun openShow(id: String, desktop: Boolean = false) {
         request?.cancel()
         clearReturn()
         showLink = false
+        showDesktop = desktop
+        alternateLayout = false
         showStatus = ""
         showId = id
         show = null
@@ -146,7 +159,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         if (remount) retire()
         request = scope.launch {
             try {
-                mount()
+                mount(desktop)
                 check(session.loadPath("browse", PlayerPage.Entry("/show/" + id).path))
                 show = withTimeoutOrNull(15_000) {
                     observe().use { feed ->
@@ -155,7 +168,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
                                 ?.items?.firstOrNull()?.value ?: return@map null
                             if (data.optString("showId") != id) return@map null
-                            showStatus = when (data.optString("pending")) {
+                            val stage = data.optString("pending")
+                            // Only offer another layout for a verified show with unreadable rows.
+                            alternateLayout = !desktop && stage in setOf("card", "mixed", "plain", "links", "otherList", "unscoped", "section")
+                            showStatus = when (stage) {
                                 "notice" -> "Spotify reported a problem opening this show."
                                 "address" -> "Spotify didn’t confirm the show address."
                                 "heading" -> "No unique show title appeared."
@@ -163,6 +179,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 "unscoped" -> "Episode links appeared outside a verified list."
                                 "section" -> "The episode heading had no separate list."
                                 "layout" -> "This page didn’t show an episode section."
+                                "plain" -> "Episode links had no identifiable title."
+                                "card" -> "Spotify grouped episode details without a title heading."
+                                "mixed" -> "Spotify combined episode titles with other details."
                                 "links" -> "The list contained no linked episodes."
                                 else -> ""
                             }
@@ -232,7 +251,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             if (loading) BasicText("Looking for episodes…", style = TextStyle(quiet, 16.sp))
             else if (result == null) {
                 BasicText(showStatus.ifEmpty { "Spotify didn’t show a verified episode list." }, style = TextStyle(quiet, 16.sp))
-                Action("Retry") { openShow(id) }
+                Row {
+                    Action("Retry") { openShow(id, showDesktop) }
+                    if (alternateLayout) Action("Try desktop list") { openShow(id, desktop = true) }
+                }
             }
             val pick = selected
             if (pick != null) {
@@ -544,7 +566,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         if (checkingReturn) return playerClosed()
         if (!interrupted) return
         interrupted = false
-        showId?.let { openShow(it); return }
+        showId?.let { openShow(it, showDesktop); return }
         artist?.let { openArtist(it) } ?: load(detail)
     }
 
@@ -581,6 +603,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         loading = false
         failed = false
         if (showLink || showId != null) {
+            if (showDesktop) retire()
             showLink = false
             showId = null
             show = null

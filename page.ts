@@ -95,7 +95,7 @@ function freshList(doc: Document, container: Element): boolean {
   const path = doc.location.pathname;
   let count = 0, stale = false;
   for (const row of container.querySelectorAll(':scope > [role="group"]')) {
-    if (!row.querySelector('p[id^="listrow-title-"]')) continue;
+    if (!row.querySelector('p[id^="listrow-title-"],a[href*="/track/"]')) continue;
     const original = seenOn.get(row);
     if (original && original !== path) stale = true;
     else seenOn.set(row, path);
@@ -212,21 +212,30 @@ function showPage(body: Element, id: string) {
     return pending('layout');
   }
   const entries = new Map<string, string>();
+  let missing = 'links';
   for (const link of section.querySelectorAll<HTMLAnchorElement>('a[href]')) {
     if (!visible(link) || link.origin !== doc.location.origin || link.username || link.password) continue;
     const key = /^\/(?:intl-[a-z-]+\/)?episode\/([A-Za-z0-9]{22})\/?$/.exec(link.pathname)?.[1];
     // The desktop title link is inside h3. A whole-card link can also
     // contain the listener's progress, so never use its combined text.
     if (!key) continue;
-    const titles = link.querySelectorAll('h3,[data-testid="episode-title"],p[id="listrow-title-' + key + '"]');
-    const node = link.parentElement?.matches('h3,[data-testid="episode-title"]') ? link :
+    const selector = 'h3,h4,[role="heading"],[data-testid="episode-title"],[id="listrow-title-' + key + '"]';
+    const titles = link.querySelectorAll(selector);
+    const node = link.parentElement?.matches(selector) || link.matches(selector) ? link :
       titles.length === 1 ? titles[0] : null;
-    if (!node || node.childElementCount || !visible(node)) continue;
+    if (!node) {
+      missing = link.childElementCount ? 'card' : 'plain';
+      continue;
+    }
+    if (node.childElementCount || !visible(node)) {
+      missing = 'mixed';
+      continue;
+    }
     const title = text(node).slice(0, 160);
     if (title && !entries.has(key)) entries.set(key, title);
     if (entries.size === 30) break;
   }
-  if (!entries.size) return pending('links');
+  if (!entries.size) return pending(missing);
   return {payload: JSON.stringify({showId: id, title: text(headings[0]),
     episodes: Array.from(entries, ([id, title]) => ({ id, title }))})};
 }
@@ -269,16 +278,33 @@ function results(body: Element, returning = false) {
   if (!container || !freshList(body.ownerDocument, container)) return waiting;
   const hits = new Map<string, { id: string; title: string; byline: string; art: string }>();
   for (const row of container.querySelectorAll(':scope > [role="group"]')) {
+    if (seenOn.get(row) !== location.pathname) continue;
     const titleNode = row.querySelector('p[id^="listrow-title-"]');
     const id = /^listrow-title-([A-Za-z0-9]{22})$/.exec(titleNode?.id ?? '')?.[1];
-    const title = text(titleNode);
-    if (!id || !title || seenOn.get(row) !== location.pathname) continue;
     const byline = text(titleNode?.parentElement?.nextElementSibling ?? null);
-    // A song row can use the same title ID format. Require a release label on handoff.
+    const art = cover(row.querySelector('img'));
     if (kind === 'track') {
-      if (!/^Song\b/i.test(byline)) continue;
-    } else if (returning && !/^(Album|Single|EP)\b/i.test(byline)) continue;
-    hits.set(id, { id, title, byline, art: cover(row.querySelector('img')) });
+      const link = row.querySelector<HTMLAnchorElement>('a[href*="/track/"]');
+      const target = link && link.origin === location.origin && !link.username && !link.password &&
+        link.getClientRects().length ? /^\/(?:intl-[a-z-]+\/)?track\/([a-zA-Z0-9]{22})\/?$/.exec(link.pathname)?.[1] : null;
+      if (target && id && target !== id) continue;
+      const key = target || id;
+      const name = text(titleNode ?? link);
+      if (!key || !name || /^(Album|EP|Single|Playlist|Artist|Podcast|Episode)\b/i.test(byline)) continue;
+      // A full browse load is a dedicated category document. The shared player
+      // can retain a different category's rows and needs a track-specific marker.
+      if (!target && !/^Song\b/i.test(byline) && !row.matches('[data-testid="track-row"]')) {
+        const loaded = performance.getEntriesByType('navigation')[0]?.name;
+        if (returning || !loaded || new URL(loaded).pathname !== location.pathname) continue;
+      }
+      const artists = Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href*="/artist/"]'))
+        .filter(a => a.origin === location.origin).slice(0, 6).map(text).filter(Boolean);
+      hits.set(key, {id: key, title: name, byline: artists.join(', ').slice(0, 200) || byline || 'Song', art});
+    } else {
+      const title = text(titleNode);
+      if (!id || !title || (returning && !/^(Album|Single|EP)\b/i.test(byline))) continue;
+      hits.set(id, {id, title, byline, art});
+    }
     if (hits.size >= 30) break;
   }
   return hits.size ? { payload: JSON.stringify({ term, kind, hits: [...hits.values()] }) } : waiting;
