@@ -5,6 +5,12 @@ function text(node: Element | null): string {
   return node?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 240) ?? '';
 }
 
+// Pass only the public image key. Never forward a URL, query, or browser credentials.
+function cover(image: HTMLImageElement | null | undefined): string {
+  const key = /^https:\/\/i\.scdn\.co\/image\/([a-f0-9]{40})$/;
+  return key.exec(image?.currentSrc ?? '')?.[1] ?? key.exec(image?.src ?? '')?.[1] ?? '';
+}
+
 // The route can change before Spotify replaces its track list.
 let lastAlbum: { id: string; signature: string } | undefined;
 
@@ -43,7 +49,9 @@ function album(body: Element) {
   const signature = JSON.stringify([title, byline, tracks.map(track => track.id)]);
   if (lastAlbum && lastAlbum.id !== id && lastAlbum.signature === signature) return { album: '' };
   lastAlbum = { id, signature };
-  return { album: JSON.stringify({ id, title, byline, tracks }) };
+  const art = cover(header?.querySelector<HTMLImageElement>(
+    mobileList ? '[data-testid="entity-image"] img' : 'img[src^="https://i.scdn.co/image/"]'));
+  return { album: JSON.stringify({ id, title, byline, tracks, art }) };
 }
 
 function results(body: Element) {
@@ -62,14 +70,14 @@ function results(body: Element) {
   if (!input || input.value !== term) return { payload: '' };
   const waiting = { payload: JSON.stringify({ term, waiting: true }) };
   if (!container) return waiting;
-  const hits = new Map<string, { id: string; title: string; byline: string }>();
+  const hits = new Map<string, { id: string; title: string; byline: string; art: string }>();
   for (const row of container.querySelectorAll(':scope > [role="group"]')) {
     const titleNode = row.querySelector('p[id^="listrow-title-"]');
     const id = /^listrow-title-([A-Za-z0-9]{22})$/.exec(titleNode?.id ?? '')?.[1];
     const title = text(titleNode);
     if (!id || !title) continue;
     const byline = text(titleNode?.parentElement?.nextElementSibling ?? null);
-    hits.set(id, { id, title, byline });
+    hits.set(id, { id, title, byline, art: cover(row.querySelector('img')) });
     if (hits.size >= 30) break;
   }
   return hits.size ? { payload: JSON.stringify({ term, hits: [...hits.values()] }) } : waiting;

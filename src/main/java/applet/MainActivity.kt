@@ -75,7 +75,9 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
         fun foreground() = ComposeView(this).apply {
             setBackgroundColor(canvas.toArgb())
-            setContent { Accounts() }
+            setContent {
+                CompositionLocalProvider(LocalArtwork provides remember { Artwork() }) { Accounts() }
+            }
         }
         val surface = foreground()
         surface.setViewCompositionStrategy(

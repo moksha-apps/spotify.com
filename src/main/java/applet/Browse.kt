@@ -29,7 +29,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 
-private data class Hit(val id: String, val title: String, val byline: String)
+private data class Hit(val id: String, val title: String, val byline: String, val art: String)
 
 internal class Browse(private val session: Session, private val host: FrameLayout, private val scope: CoroutineScope) {
     private var remount = false
@@ -191,7 +191,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                     val item = rows.getJSONObject(index)
                                     val id = item.getString("id")
                                     require(id.matches(Regex("[A-Za-z0-9]{22}")))
-                                    Hit(id, item.getString("title"), item.getString("byline"))
+                                    Hit(id, item.getString("title"), item.getString("byline"), item.optString("art"))
                                 }
                             } else {
                                 if (data.optString("id") != hit.id || data.optString("title") != hit.title) return@collect
@@ -290,10 +290,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 current != null -> album?.let { AlbumDetails(it, filter, Modifier.weight(1f)) }
                 else -> LazyColumn(state = scroll, modifier = Modifier.weight(1f)) {
                     items(hits, key = { it.id }) { hit ->
-                        Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { load(hit) }
-                            .padding(vertical = 14.dp)) {
-                            BasicText(hit.title, style = TextStyle(Color.White, 17.sp, FontWeight.Medium))
-                            BasicText(hit.byline, Modifier.padding(top = 4.dp), TextStyle(quiet, 14.sp))
+                        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { load(hit) }
+                            .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Cover(hit.art, 56.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                BasicText(hit.title, style = TextStyle(Color.White, 17.sp, FontWeight.Medium))
+                                BasicText(hit.byline, Modifier.padding(top = 4.dp), TextStyle(quiet, 14.sp))
+                            }
                         }
                     }
                 }

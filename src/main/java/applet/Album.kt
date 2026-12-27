@@ -33,7 +33,7 @@ import computer.nirvana.moksha.sdk.Session
 import org.json.JSONObject
 
 internal data class Track(val id: String, val number: String, val name: String, val artists: String, val duration: String)
-internal data class Album(val id: String, val title: String, val artist: String, val tracks: List<Track>)
+internal data class Album(val id: String, val title: String, val artist: String, val tracks: List<Track>, val art: String)
 
 private fun decodeAlbum(json: String): Album? {
     val raw = Bindings.Row_catalogue(json).field_album
@@ -47,7 +47,7 @@ internal fun parseAlbum(album: JSONObject): Album {
         val row = rows.getJSONObject(i)
         Track(row.getString("id"), row.getString("number"), row.getString("name"), row.getString("artists"), row.getString("duration"))
     }
-    return Album(album.getString("id"), album.getString("title"), album.getString("byline"), tracks)
+    return Album(album.getString("id"), album.getString("title"), album.getString("byline"), tracks, album.optString("art"))
 }
 
 internal suspend fun Session.observeAlbum(update: (Album?) -> Unit) {
@@ -97,9 +97,17 @@ internal class AlbumViewState {
     }
     LazyColumn(modifier.fillMaxWidth(), state = state.scroll) {
         item("album") {
-            BasicText(album.title, Modifier.semantics { heading() }, TextStyle(Color.White, 28.sp, FontWeight.Bold))
-            if (album.artist.isNotEmpty()) {
-                BasicText(album.artist, Modifier.padding(top = 4.dp), TextStyle(quiet, 16.sp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (album.art.isNotBlank()) {
+                    Cover(album.art, 92.dp, expandable = true)
+                    Spacer(Modifier.width(16.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    BasicText(album.title, Modifier.semantics { heading() }, TextStyle(Color.White, 26.sp, FontWeight.Bold))
+                    if (album.artist.isNotEmpty()) {
+                        BasicText(album.artist, Modifier.padding(top = 5.dp), TextStyle(quiet, 16.sp))
+                    }
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BasicText("Showing ${album.tracks.size} loaded tracks", Modifier.weight(1f),
