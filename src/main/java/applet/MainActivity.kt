@@ -73,8 +73,14 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val root = FrameLayout(this)
         setContentView(root)
-        fun foreground() = ComposeView(this).apply { setContent { Accounts() } }
-        root.addView(foreground())
+        fun foreground() = ComposeView(this).apply {
+            setBackgroundColor(canvas.toArgb())
+            setContent { Accounts() }
+        }
+        val surface = foreground()
+        surface.setViewCompositionStrategy(
+            androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        root.addView(surface)
         active = prefs.getInt("active", 0)
         count = prefs.getInt("count", 1)
         scope.launch {
@@ -88,7 +94,8 @@ class MainActivity : ComponentActivity() {
                 val playerHost = FrameLayout(this@MainActivity)
                 root.addView(playerHost)
                 browse = Browse(client, catalogueHost, scope)
-                client.mount("main", playerHost, foreground(), canvas.toArgb(), SiteOptions(protectedMedia = true)) { }
+                client.mount("main", playerHost, surface, canvas.toArgb(), SiteOptions(protectedMedia = true)) { }
+                window.setBackgroundDrawable(null)
                 ready = true
                 busy = false
                 watchAlbum(client)
@@ -121,6 +128,8 @@ class MainActivity : ComponentActivity() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(canvas.toArgb()))
+                surface.disposeComposition()
                 searching = false
                 browse = null
                 session?.close()
@@ -274,7 +283,7 @@ class MainActivity : ComponentActivity() {
         if (current != null && !profilesOpen) {
             val focus = androidx.compose.ui.platform.LocalFocusManager.current
             val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-            Column(Modifier.fillMaxSize().background(canvas).safeDrawingPadding().imePadding()
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp)) {
                 if (!typing) Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f).padding(end = 8.dp)) {
@@ -295,7 +304,7 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-        Column(Modifier.fillMaxSize().background(canvas).safeDrawingPadding()
+        Column(Modifier.fillMaxSize().safeDrawingPadding()
             .verticalScroll(rememberScrollState()).padding(24.dp)) {
             Spacer(Modifier.height(32.dp))
             BasicText("Spotify", Modifier.semantics { heading() },

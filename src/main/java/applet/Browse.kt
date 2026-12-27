@@ -227,7 +227,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             load()
         }
-        Column(Modifier.fillMaxSize().background(Color(0xff101312)).safeDrawingPadding()
+        Column(Modifier.fillMaxSize().safeDrawingPadding()
             .imePadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Action(if (current != null) "Results" else "Back", exit)
