@@ -268,6 +268,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                     return@collect
                                 }
                                 hits = parseHits(data)
+                                confirmOpen = false
                             } else {
                                 if (data.optString("id") != hit.id || data.optString("title") != hit.title) return@collect
                                 album = parseAlbum(data)
@@ -358,6 +359,28 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             Spacer(Modifier.height(14.dp))
+            if (visited && current == null && (failed || (loading && progress != Stage.Opening)) && query.trim() !in setOf("", ".", "..")) {
+                if (confirmOpen) {
+                    BasicText("Opening search in Spotify reloads the player and can stop playback.",
+                        style = TextStyle(quiet, 15.sp))
+                    Row {
+                        Action("Cancel") { confirmOpen = false }
+                        Action("Open search") {
+                            confirmOpen = false
+                            request?.cancel()
+                            interrupted = false
+                            remount = true
+                            loading = false
+                            failed = true
+                            retire()
+                            player(PlayerPage.Search(query.trim()))
+                        }
+                    }
+                } else Action("Search in Spotify") {
+                    focus.clearFocus(force = true)
+                    confirmOpen = true
+                }
+            }
             when {
                 loading -> BasicText(progress.label, style = TextStyle(quiet, 16.sp))
                 failed -> {
@@ -369,22 +392,6 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     }
                     BasicText(reason, style = TextStyle(quiet, 16.sp))
                     Action("Retry") { focus.clearFocus(force = true); load(current) }
-                    if (visited && current == null && query.trim() !in setOf("", ".", "..")) {
-                        if (confirmOpen) {
-                            BasicText("Opening search in Spotify reloads the player and can stop playback.",
-                                style = TextStyle(quiet, 15.sp))
-                            Row {
-                                Action("Cancel") { confirmOpen = false }
-                                Action("Open search") {
-                                    confirmOpen = false
-                                    player(PlayerPage.Search(query.trim()))
-                                }
-                            }
-                        } else Action("Search in Spotify") {
-                            focus.clearFocus(force = true)
-                            confirmOpen = true
-                        }
-                    }
                 }
                 current != null -> album?.let { AlbumDetails(it, filter, visited, player, Modifier.weight(1f)) }
                 else -> LazyColumn(state = scroll, modifier = Modifier.weight(1f)) {

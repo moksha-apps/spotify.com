@@ -11,5 +11,5 @@
 - [ ] Identify a reliable empty search marker. A synthetic query produced approximate matches. Do not translate a timeout into an empty result.
 - [ ] The [filtered-album baseline](docs/website-map.md#filter-return-and-frame-baseline) was repeated on 0e31c89. Check first launch and reconnect for blank frames.
 - [ ] Investigate the higher frame counts on 0e31c89. Repeat the split measurements after isolating sheet animation and browser drawing. See the [second frame run](docs/website-map.md#album-covers-and-player-visits-on-android-11).
-- [ ] Track selection and the visible search fallback passed on 38fd980. Verify matching results on Back, a changed destination, and cancellation by editing during the return read.
+- [ ] Matching album results and rejection of a changed category passed on 89a446a. Verify a changed term in the same category and editing during the return read.
 - [ ] Scroll quickly through album covers and interrupt a download. Check that cancellation releases a slot, one delayed retry handles transient failure and switching profiles discards the cache. DNS resolution can outlast the socket deadline.
