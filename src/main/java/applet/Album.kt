@@ -6,6 +6,10 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.background
@@ -45,7 +49,9 @@ internal fun parseAlbum(album: JSONObject): Album {
     val rows = album.getJSONArray("tracks")
     val tracks = List(rows.length()) { i ->
         val row = rows.getJSONObject(i)
-        Track(row.getString("id"), row.getString("number"), row.getString("name"), row.getString("artists"), row.getString("duration"))
+        val id = row.getString("id")
+        require(id.matches(Regex("[A-Za-z0-9]{22}")))
+        Track(id, row.getString("number"), row.getString("name"), row.getString("artists"), row.getString("duration"))
     }
     return Album(album.getString("id"), album.getString("title"), album.getString("byline"), tracks, album.optString("art"))
 }
@@ -86,7 +92,43 @@ internal class AlbumViewState {
     }
 }
 
-@Composable internal fun AlbumDetails(album: Album, state: AlbumViewState, modifier: Modifier = Modifier) {
+@Composable private fun TrackPrompt(track: Track, visited: Boolean, dismiss: () -> Unit, open: () -> Unit) {
+    Dialog(onDismissRequest = dismiss) {
+        Column(Modifier.fillMaxWidth().background(Color(0xff19211d), RoundedCornerShape(20.dp))
+            .verticalScroll(rememberScrollState()).padding(20.dp)) {
+            BasicText(track.name, Modifier.semantics { heading() },
+                TextStyle(Color.White, 22.sp, FontWeight.Bold))
+            if (track.artists.isNotBlank()) BasicText(track.artists,
+                Modifier.padding(top = 4.dp), TextStyle(Color(0xffb7c1bb), 16.sp))
+            val notice = if (visited) "Opening this track reloads Spotify and can stop playback. Choose Play in Spotify."
+                else "Open the player first to check playback. Return here to open the track."
+            BasicText(notice, Modifier.padding(vertical = 18.dp), TextStyle(Color.White, 16.sp))
+            Box(Modifier.fillMaxWidth().background(Color(0xff50e79a), RoundedCornerShape(28.dp))
+                .clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(12.dp),
+                contentAlignment = Alignment.Center) {
+                BasicText(if (visited) "Open track" else "Open Spotify player",
+                    style = TextStyle(Color(0xff101312), 16.sp, FontWeight.Bold))
+            }
+            Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = dismiss).heightIn(min = 50.dp),
+                contentAlignment = Alignment.Center) {
+                BasicText("Cancel", style = TextStyle(Color.White, 16.sp))
+            }
+        }
+    }
+}
+
+@Composable internal fun AlbumDetails(
+    album: Album, state: AlbumViewState, visited: Boolean, player: (PlayerPage?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focus = LocalFocusManager.current
+    var selection by remember(album.id, album.tracks) { mutableStateOf<Track?>(null) }
+    selection?.let { track ->
+        TrackPrompt(track, visited, { selection = null }) {
+            selection = null
+            player(if (visited) PlayerPage.Song(track.id) else null)
+        }
+    }
     val quiet = Color(0xffb7c1bb)
     val query = state.query
     val matches = remember(album.tracks, query) {
@@ -143,7 +185,11 @@ internal class AlbumViewState {
         items(matches, key = { (index, track) -> "$index-${track.id}" }) { (_, track) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).semantics(mergeDescendants = true) {},
+                Row(Modifier.weight(1f).heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClickLabel = "Track options") {
+                        focus.clearFocus(force = true)
+                        selection = track
+                    }.semantics(mergeDescendants = true) {},
                     verticalAlignment = Alignment.CenterVertically) {
                     if (track.number.isNotBlank()) BasicText(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
                     Column(Modifier.weight(1f)) {

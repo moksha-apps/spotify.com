@@ -293,7 +293,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (!typing) Spacer(Modifier.height(20.dp))
-                AlbumDetails(current, albumView, Modifier.weight(1f))
+                AlbumDetails(current, albumView, visited, ::visit, Modifier.weight(1f))
                 error?.let { BasicText(it, style = TextStyle(secondary, 15.sp)) }
                 if (!typing) PlayerControls()
                 if (!typing) Button("Return to player", true) {

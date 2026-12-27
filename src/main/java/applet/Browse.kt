@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 
 internal sealed class PlayerPage(val path: String) {
+    class Song(id: String) : PlayerPage("/track/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Release(id: String) : PlayerPage("/album/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Search(term: String) : PlayerPage("/search/album/" + Uri.encode(term.also {
         require(it.isNotBlank() && it != "." && it != ".." && it.length <= 90)
@@ -329,7 +330,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         }
                     }
                 }
-                current != null -> album?.let { AlbumDetails(it, filter, Modifier.weight(1f)) }
+                current != null -> album?.let { AlbumDetails(it, filter, visited, player, Modifier.weight(1f)) }
                 else -> LazyColumn(state = scroll, modifier = Modifier.weight(1f)) {
                     items(hits, key = { it.id }) { hit ->
                         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { load(hit) }
