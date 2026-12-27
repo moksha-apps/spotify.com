@@ -32,6 +32,8 @@ import org.json.JSONObject
 private data class Hit(val id: String, val title: String, val byline: String)
 
 internal class Browse(private val session: Session, private val host: FrameLayout, private val scope: CoroutineScope) {
+    private var remount = false
+    private var interrupted = false
     private var mounted = false
     private var started = false
     private var request: Job? = null
@@ -43,6 +45,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         retirement = scope.launch {
             try {
                 if (session.unmount("browse")) {
+                    remount = false
                     mounted = false
                     started = false
                 }
@@ -62,6 +65,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     private suspend fun mount() {
         retirement?.join()
+        check(!remount || !mounted)
         if (started) return
         if (!mounted) {
             session.mount("browse", host, View(host.context).apply {
@@ -92,7 +96,39 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var scroll = LazyListState()
     private var filter = AlbumViewState()
 
+    fun stop() {
+        if (!loading) return
+        request?.cancel()
+        interrupted = true
+        remount = true
+    }
+
+    fun resume() {
+        if (!interrupted) return
+        interrupted = false
+        load(detail)
+    }
+
+    fun requireSignIn() {
+        request?.cancel()
+        interrupted = false
+        failed = true
+        loading = false
+        remount = true
+        scope.launch {
+            try {
+                session.showWebsite("browse", false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Closing the site may race its own dismissal.
+            }
+            retire()
+        }
+    }
+
     fun back(): Boolean {
+        interrupted = false
         if (confirmOpen) {
             confirmOpen = false
             return true
@@ -113,7 +149,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val term = query.trim()
         if (hit == null && (term.isEmpty() || term == "." || term == "..")) return
         request?.cancel()
-        if (failed) retire()
+        if (remount) retire()
         failed = false
         progress = "Opening search…"
         loading = true
@@ -169,6 +205,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                remount = true
                 failed = true
             } finally {
                 if (isActive) loading = false
@@ -183,6 +220,11 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val current = detail
         fun search() {
             focus.clearFocus(force = true)
+            if (loading) return
+            if (hits.isNotEmpty() && !failed) {
+                scroll.requestScrollToItem(0)
+                return
+            }
             load()
         }
         Column(Modifier.fillMaxSize().background(Color(0xff101312)).safeDrawingPadding()

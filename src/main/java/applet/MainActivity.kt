@@ -93,11 +93,16 @@ class MainActivity : ComponentActivity() {
                 busy = false
                 watchAlbum(client)
                 client.onSignal { signal ->
-                    if (signal is SessionSignal.Website && session === client) {
+                    if (signal is SessionSignal.Website && signal.context == "browse" &&
+                        signal.visible && session === client) {
+                        error = "Search needs attention. Open the player to check your sign-in."
+                        browse?.requireSignIn()
+                    }
+                    if (signal is SessionSignal.Website && signal.context == "main" && session === client) {
                         websiteVisible = signal.visible
                         visited = true
                     }
-                    if (signal is SessionSignal.Website && !signal.visible && session === client) {
+                    if (signal is SessionSignal.Website && signal.context == "main" && !signal.visible && session === client) {
                         scope.launch {
                             try {
                                 if (!client.flushProfile() && session === client) {
@@ -231,6 +236,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (searching) browse?.resume()
     }
 
     override fun onPause() {
@@ -239,6 +245,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        browse?.stop()
         session?.let { client ->
             scope.launch {
                 try {

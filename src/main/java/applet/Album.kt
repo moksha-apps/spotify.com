@@ -135,15 +135,18 @@ internal class AlbumViewState {
         items(matches, key = { (index, track) -> "$index-${track.id}" }) { (_, track) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                if (track.number.isNotBlank()) BasicText(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
-                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                    BasicText(track.name, style = TextStyle(Color.White, 16.sp, FontWeight.Medium))
-                    if (track.artists.isNotBlank()) {
-                        BasicText(track.artists, style = TextStyle(quiet, 14.sp))
+                Row(Modifier.weight(1f).semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (track.number.isNotBlank()) BasicText(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
+                    Column(Modifier.weight(1f)) {
+                        BasicText(track.name, style = TextStyle(Color.White, 16.sp, FontWeight.Medium))
+                        if (track.artists.isNotBlank()) {
+                            BasicText(track.artists, style = TextStyle(quiet, 14.sp))
+                        }
                     }
-                }
-                if (track.duration.isNotBlank()) {
-                    BasicText(track.duration, Modifier.padding(start = 8.dp), TextStyle(quiet, 14.sp))
+                    if (track.duration.isNotBlank()) {
+                        BasicText(track.duration, Modifier.padding(start = 8.dp), TextStyle(quiet, 14.sp))
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 ShareLink("track", track.id, track.name)
