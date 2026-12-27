@@ -45,21 +45,28 @@ internal class Artwork {
     suspend fun load(id: String): Bitmap? {
         if (!imageKey.matches(id)) return null
         cache.get(id)?.let { return it }
-        return reads.withPermit {
-            cache.get(id)?.let { return it }
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    withTimeoutOrNull(10_000) { fetch(id) }
-                } catch (_: IOException) {
-                    null
-                } catch (_: SecurityException) {
-                    null
+        repeat(2) { attempt ->
+            try {
+                return reads.withPermit {
+                    cache.get(id)?.let { return it }
+                    val result = withContext(Dispatchers.IO) {
+                        withTimeout(10_000) { fetch(id) }
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (result != null) cache.put(id, result)
+                    result
                 }
+            } catch (_: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+            } catch (_: IOException) {
+                currentCoroutineContext().ensureActive()
+            } catch (_: SecurityException) {
+                return null
             }
-            currentCoroutineContext().ensureActive()
-            if (result != null) cache.put(id, result)
-            result
+            // Release the slot before backing off. Invalid responses never retry.
+            if (attempt == 0) delay(1_500)
         }
+        return null
     }
 
     private suspend fun fetch(id: String): Bitmap? {

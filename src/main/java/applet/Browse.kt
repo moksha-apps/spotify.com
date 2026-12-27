@@ -308,6 +308,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 failed -> {
                     val reason = when {
                         current != null -> "Spotify didn't confirm this album."
+                        hits.isNotEmpty() -> "Spotify stopped updating these results."
                         progress == Stage.Rows -> "Spotify opened the search but didn't return album results."
                         else -> "Spotify didn't confirm this search."
                     }

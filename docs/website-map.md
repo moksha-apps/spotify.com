@@ -92,3 +92,15 @@ Expanding Your Library replaced the compact grid with a treegrid. The observed c
 On the 869fb98 default Dev build, the album and track Share buttons each opened Android's chooser. Both checks stopped at Cancel. After the keyboard was dismissed, a filtered album retained one matching row through a player visit and Back. The keyboard stayed closed. Repeat search also timed out with playback paused.
 
 On Android 11 the same filtered album, paused player and Back journey recorded 12 of 49, 10 of 51 and 27 of 52 janky frames. Each run used the change in Android's cumulative frame counters, with three seconds on each screen. The larger run mixed search, Android chooser, keyboard and website interactions and had 572 janky frames in 1,503. This was a debuggable build with no controlled compilation profile. These counters do not measure time to first live content or audio continuity. Repeat the isolated journey after the foreground drawing change before drawing a conclusion.
+
+## Album covers and player visits on Android 11
+
+On f7ba22d, repeating a confirmed query reused the current list. An edited term opened a seven-track album before the first player visit. Returning after an interrupted search also produced results. A changed query during playback timed out. The timer advanced from 1:33 to 2:29, then paused. Retrying while paused timed out as well. The timeout alone does not establish a playback conflict or an empty list.
+
+After an in-place upgrade to 0e31c89, the first album result opened five tracks. The native cover loaded, enlarged on tap and closed on tap. Spotify asked again for the protected media identifier after the confirmed album navigation. Closing the website and backing out of results returned to the native album with its cover. Filtering by one word left one row. The keyboard stayed dismissed and the same row remained after each player visit.
+
+Repeating the filtered-album checks with the same three-second waits gave 27 of 53, 28 of 51 and 26 of 52 janky frames. A fourth run gave 22 of 50. The first three runs totalled 81 of 156, compared with 49 of 152 on 869fb98. These builds also differ in artwork and search code. This result does not isolate the effect of the background change. The app-wide frame summary counted no slow bitmap uploads. Only two detailed frame samples were available after each diagnostic read, too few to attribute the delay.
+
+## Desktop queue state
+
+The control-button-queue button used aria-pressed to expose whether the panel was open. The observed transition from false to true showed Find something to play. This confirms an empty panel in that desktop session. It does not establish whether the phone queue was empty or which actions a populated queue supports.

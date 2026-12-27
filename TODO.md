@@ -5,8 +5,11 @@
 - [ ] Verify sound and distinguish a local player from a Connect mirror. Exercise native controls only with a confirmed local clock. Check interruption, background, headset and lock screen behavior separately.
 - [ ] Repeat the five-track mobile album check with a long album and duplicate tracks. Filter focus stayed dismissed after a player visit on 869fb98.
 - [ ] Repeat profile switching after sign-in, process death, rotation and switching during an interrupted page load. Prove owner identity before exposing personal library data.
-- [ ] Recheck a repeated query and a different query during playback after the intermittent timeout on 869fb98. Verify scroll restoration, rapid edits, an interrupted load and renderer recovery. The first query, opening an album and returning to results passed.
+- [ ] A repeated query passed on f7ba22d. Diagnose changed queries timing out both during playback and while paused. Verify scroll restoration, rapid edits, an interrupted load and renderer recovery. The first query, opening an album and returning to results passed.
 - [ ] Repeat both paths out of search with the player already running. Player should leave the item and document intact. Open album should warn before replacing the player. Cancel must leave the original playback untouched.
 - [ ] Both chooser checks reached Cancel. Inspect the public URL preview for each without sending.
 - [ ] Identify a reliable empty search marker. A synthetic query produced approximate matches. Do not translate a timeout into an empty result.
-- [ ] Repeat the [filtered-album frame baseline](docs/website-map.md#filter-return-and-frame-baseline) on the opaque Compose build. Check first launch and reconnect for blank frames.
+- [ ] The [filtered-album baseline](docs/website-map.md#filter-return-and-frame-baseline) was repeated on 0e31c89. Check first launch and reconnect for blank frames.
+- [ ] Investigate the higher frame counts on 0e31c89. Measure sheet opening and closing separately with a matching album and paused player. See the [second frame run](docs/website-map.md#album-covers-and-player-visits-on-android-11).
+- [ ] Check that cancelling the track prompt preserves the filter and player. Confirm once and compare the resulting Spotify track to the selected row. Exercise the search fallback and check that editing clears confirmation.
+- [ ] Scroll quickly through album covers and interrupt a download. Check that cancellation releases a slot, one delayed retry handles transient failure and switching profiles discards the cache. DNS resolution can outlast the socket deadline.
