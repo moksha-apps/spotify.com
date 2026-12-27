@@ -70,7 +70,7 @@ internal class CollectionFilters {
             selected = null
             verified = null
             section = "From Spotify"
-            status = "Open Spotify to check your account and choose Home, Library or a playlist."
+            status = "This page has no verified account link. Some mobile layouts only support Home and Library in Spotify."
         }
         try {
             session.onSignal { event ->

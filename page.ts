@@ -13,7 +13,7 @@ function cover(image: HTMLImageElement | null | undefined): string {
 }
 
 // The route can change before Spotify replaces its track list.
-let lastAlbum: { id: string; rows: Set<Element> } | undefined;
+let lastAlbum: { id: string; rows: WeakMap<Element, string> } | undefined;
 
 function album(body: Element) {
   const location = body.ownerDocument.location;
@@ -29,7 +29,7 @@ function album(body: Element) {
   const grid = mobileList ?? page?.querySelector('[data-testid="track-list"]');
   if (!title || !grid) return { album: '' };
   const tracks = [];
-  const rows = new Set<Element>();
+  const rows = new WeakMap<Element, string>();
   // The public row carries a JSON string. Count its escaped bytes and reserve room for metadata.
   const encoder = new TextEncoder();
   let remaining = 38000;
@@ -53,8 +53,9 @@ function album(body: Element) {
       duration: /^(?:\d+:)?\d+:\d{2}$/.test(time) ? time : '' };
     remaining -= encoder.encode(JSON.stringify(JSON.stringify(track))).length + 1;
     if (remaining < 0) { clipped = true; break; }
-    if (lastAlbum && lastAlbum.id !== id && lastAlbum.rows.has(row)) return { album: '' };
-    rows.add(row);
+    if (lastAlbum && lastAlbum.id !== id && lastAlbum.rows.get(row) === track.id) return { album: '' };
+    if (!track.id) continue;
+    rows.set(row, track.id);
     tracks.push(track);
   }
   if (!tracks.length) return { album: '' };

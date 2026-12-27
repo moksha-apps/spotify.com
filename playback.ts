@@ -85,5 +85,5 @@ export function playback(request: Request, document: Document) {
     target.click();
     return { dispatched: true };
   }
-  return { generation, label, forward, rewind, shuffleLabel, repeatLabel, elapsed: times[0], duration: times[1], next: canAdvance, back: canReturn };
+  return { generation, item: item.pathname.split("/").filter(Boolean).pop(), label, forward, rewind, shuffleLabel, repeatLabel, elapsed: times[0], duration: times[1], next: canAdvance, back: canReturn };
 }

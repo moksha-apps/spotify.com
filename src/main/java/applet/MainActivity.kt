@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (signal is SessionSignal.Website && signal.context == "main" && session === client) {
                         websiteVisible = signal.visible
+                        if (!websiteVisible) soundDialog?.dismiss()
                         if (signal.visible && resumed && needsSoundCheck) explainMute()
                         visited = true
                     }
@@ -151,7 +152,7 @@ class MainActivity : ComponentActivity() {
                 album = null
                 ready = false
                 busy = false
-                error = "Couldn't open this isolated profile. Update Android System WebView and retry."
+                error = "Couldn’t open this profile. Reconnect to try again."
                 root.removeAllViews()
                 root.addView(foreground())
             }
@@ -267,6 +268,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         resumed = false
+        soundDialog?.dismiss()
+        soundDialog = null
         super.onPause()
     }
 
@@ -275,14 +278,23 @@ class MainActivity : ComponentActivity() {
     private var muted by mutableStateOf(false)
     private var soundEpoch = 0
 
+    private var soundDialog: android.app.AlertDialog? = null
+
     private fun explainMute() {
-        val message = if (muted) "Browser muted. Go back to restore sound. Playback may continue."
-                      else "Check playback in Spotify. Local sound is unconfirmed."
-        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+        val client = session ?: return
+        if (!resumed || !websiteVisible || !needsSoundCheck || soundDialog?.isShowing == true) return
+        val epoch = soundEpoch
+        soundDialog = android.app.AlertDialog.Builder(this)
+            .setTitle(if (muted) "Spotify browser muted" else "Check browser sound")
+            .setMessage("Restoring sound may make a playing item audible.")
+            .setNegativeButton(if (muted) "Keep muted" else "Cancel", null)
+            .setPositiveButton("Restore sound") { _, _ ->
+                if (websiteVisible && epoch == soundEpoch) restoreSound(client)
+            }.show()
     }
 
     private fun restoreSound(client: Session) {
-        if (!resumed || websiteVisible || session !== client || !needsSoundCheck) return
+        if (!resumed || session !== client || !needsSoundCheck) return
         quietJob?.cancel()
         val epoch = ++soundEpoch
         scope.launch {
@@ -336,7 +348,7 @@ class MainActivity : ComponentActivity() {
                 LocalPause.Failed
             }
             if (session === client && soundEpoch == epoch) {
-                if (result != LocalPause.Paused && error == null) error = pauseWarning
+                if (result != LocalPause.Paused && !muted && error == null) error = pauseWarning
                 if (result == LocalPause.Paused && error == pauseWarning) error = null
             }
         }
@@ -354,7 +366,8 @@ class MainActivity : ComponentActivity() {
                 BasicText(if (muted) "Browser muted · playback may continue" else "Check sound in Spotify",
                     style = TextStyle(secondary, 15.sp))
                 Button("Restore browser sound") { restoreSound(client) }
-            } else Transport(client, lifecycle)
+            }
+            Transport(client, lifecycle, needsSoundCheck)
         }
     }
 

@@ -314,7 +314,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 hits = parseHits(data)
                                 confirmOpen = false
                             } else {
-                                if (data.optString("title") != hit.title) return@collect
+                                if (data.optString("title").isBlank()) return@collect
                                 album = parseAlbum(data)
                             }
                             deadline.cancel()

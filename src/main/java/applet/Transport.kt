@@ -42,7 +42,7 @@ internal suspend fun Session.pauseLocalMedia(): LocalPause {
 }
 
 private data class TransportState(
-    val generation: String, val label: String, val elapsed: String, val duration: String,
+    val generation: String, val item: String, val label: String, val elapsed: String, val duration: String,
     val forward: Int, val rewind: Int,
     val next: Boolean, val back: Boolean, val shuffle: String, val repeat: String,
 )
@@ -58,7 +58,8 @@ private fun TransportState.confirms(action: String, before: TransportState): Boo
         return generation == before.generation && elapsed != before.elapsed &&
             kotlin.math.abs(seconds(elapsed) - target) <= 2
     }
-    if (generation != before.generation) return true
+    if (item != before.item) return true
+    if (generation != before.generation) return false
     // Previous can restart the current item instead of selecting another one.
     return action == "Previous" && elapsed in setOf("0:00", "0:01", "0:02") &&
         before.elapsed !in setOf("0:00", "0:01", "0:02")
@@ -68,7 +69,7 @@ private suspend fun Session.readTransport(): TransportState? {
     val result = transport(JSONObject())
     if (!result.has("generation")) return null
     return TransportState(
-        result.getString("generation"), result.getString("label"),
+        result.getString("generation"), result.getString("item"), result.getString("label"),
         result.getString("elapsed"), result.getString("duration"),
         result.optInt("forward"), result.optInt("rewind"),
         result.getBoolean("next"), result.getBoolean("back"),
@@ -76,18 +77,19 @@ private suspend fun Session.readTransport(): TransportState? {
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-@Composable internal fun Transport(client: Session, lifecycle: Lifecycle) {
+@Composable internal fun Transport(client: Session, lifecycle: Lifecycle, quiet: Boolean) {
     var state by remember(client) { mutableStateOf<TransportState?>(null) }
     var uncertain by remember(client) { mutableStateOf(false) }
     var pending by remember(client) { mutableStateOf(false) }
     var sendCommand by remember(client) { mutableStateOf<((String, TransportState) -> Unit)?>(null) }
-    LaunchedEffect(client, lifecycle) {
+    LaunchedEffect(client, lifecycle, quiet) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var awaiting: Pair<String, TransportState>? = null
+            var rejected = false
             var emptyReads = 0
             val requests = kotlinx.coroutines.channels.Channel<Pair<String, TransportState>>(1)
             sendCommand = { action, expected ->
-                if (expected == state && !pending && requests.trySend(action to expected).isSuccess) pending = true
+                if ((!quiet || action == "Pause") && expected == state && !pending && requests.trySend(action to expected).isSuccess) pending = true
             }
             try {
                 while (isActive) {
@@ -103,14 +105,20 @@ private suspend fun Session.readTransport(): TransportState? {
                             if (action == "Repeat") input.put("expected", expected.repeat)
                             if (action == "Next") input.put("expected", expected.forward.toString())
                             if (action == "Previous") input.put("expected", expected.rewind.toString())
+                            rejected = false
                             awaiting = request
                             val sent = client.transport(input).optBoolean("dispatched")
                             if (sent) delay(650) else {
                                 awaiting = null
+                                rejected = true
                                 uncertain = true
                             }
                         }
                         val result = client.readTransport()
+                        if (request == null && rejected && result != null) {
+                            uncertain = false
+                            rejected = false
+                        }
                         awaiting?.let { (action, expected) ->
                             uncertain = result?.confirms(action, expected) != true
                             if (!uncertain) awaiting = null
@@ -139,11 +147,13 @@ private suspend fun Session.readTransport(): TransportState? {
     }
     if (uncertain) BasicText("Check playback in Spotify.", style = TextStyle(Color.White, 14.sp))
     val current = state ?: return
+    if (quiet && current.label != "Pause") return
     Column(Modifier.fillMaxWidth().background(Color(0xff20322a), RoundedCornerShape(18.dp))
         .padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         BasicText("${current.elapsed} / ${current.duration}", style = TextStyle(Color.White, 14.sp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             for ((action, available) in listOf("Previous" to current.back, current.label to true, "Next" to current.next)) {
+                if (quiet && action != "Pause") continue
                 Box(Modifier.weight(1f).clickable(enabled = available && !pending, role = Role.Button) { sendCommand?.invoke(action, current) }
                     .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                     val caption = when {
@@ -156,7 +166,7 @@ private suspend fun Session.readTransport(): TransportState? {
                 }
             }
         }
-        if (current.shuffle.isNotBlank() || current.repeat.isNotBlank()) {
+        if (!quiet && (current.shuffle.isNotBlank() || current.repeat.isNotBlank())) {
             Row(Modifier.fillMaxWidth()) {
                 for ((action, label) in listOf("Shuffle" to current.shuffle, "Repeat" to current.repeat)) {
                     if (label.isBlank()) continue
