@@ -26,16 +26,35 @@ import kotlinx.coroutines.*
 private data class Entry(val title: String, val kind: String, val path: String)
 internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|playlist)/[a-zA-Z0-9]{22}|collection/(?:tracks|episodes))")
 
+// Keep filters in memory across the website sheet. Never restore a pending open.
+internal class CollectionFilters {
+    var owner: String? = null
+    var term = ""
+    var category = ""
+    var alphabetical = false
+
+    fun bind(next: String?) {
+        if (owner != next) {
+            term = ""
+            category = ""
+            alphabetical = false
+            owner = next
+        }
+    }
+}
+
 // Only the current player document is observed. The website owns navigation
 // and any changes to the library. Never reuse a cached or unverified list.
 @Composable internal fun CollectionScreen(
-    session: Session, back: () -> Unit, open: (PlayerPage?) -> Unit, controls: @Composable () -> Unit,
+    session: Session, filters: CollectionFilters, back: () -> Unit, open: (PlayerPage?) -> Unit, controls: @Composable () -> Unit,
 ) {
     var attempt by remember { mutableIntStateOf(0) }
     var entries by remember(attempt) { mutableStateOf(emptyList<Entry>()) }
     var section by remember(attempt) { mutableStateOf("From Spotify") }
     var status by remember(attempt) { mutableStateOf("Checking your account…") }
     var term by remember(attempt) { mutableStateOf("") }
+    var category by remember(attempt) { mutableStateOf("") }
+    var alphabetical by remember(attempt) { mutableStateOf(false) }
     var selected by remember(attempt) { mutableStateOf<Entry?>(null) }
     var verified by remember(attempt) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -43,6 +62,9 @@ internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|play
         val work = coroutineContext.job
         var epoch: String? = null
         fun clear() {
+            filters.bind(null)
+            category = ""
+            alphabetical = false
             entries = emptyList()
             term = ""
             selected = null
@@ -61,6 +83,10 @@ internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|play
             }.use {
                 val owner = withTimeoutOrNull(5000) { session.accountScope("main") }
                 if (owner == null) { clear(); return@LaunchedEffect }
+                filters.bind(owner)
+                term = filters.term
+                category = filters.category
+                alphabetical = filters.alphabetical
                 verified = owner
                 status = "Choose a collection in Spotify, then return here."
                 val query = Query("main", "collection", mapOf("feedKey" to "current"), "account", emptyList(), "private")
@@ -106,7 +132,11 @@ internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|play
             action("Retry") { attempt++ }
             Spacer(Modifier.weight(1f))
         } else {
-            BasicTextField(term, { term = it.take(100) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            BasicTextField(term, {
+                term = it.take(100)
+                filters.term = term
+                selected = null
+            }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .semantics { contentDescription = "Filter loaded items" }.padding(vertical = 12.dp),
                 singleLine = true, textStyle = TextStyle(Color.White, 17.sp), cursorBrush = SolidColor(green),
                 decorationBox = { input ->
@@ -115,6 +145,23 @@ internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|play
                         input()
                     }
                 })
+            val kinds = remember(entries) { entries.map { it.kind }.distinct() }
+            val active = category.takeIf { it in kinds }.orEmpty()
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                for (kind in listOf("") + kinds) {
+                    val label = kind.ifBlank { "All" }.replaceFirstChar { it.uppercase() }
+                    action(if (active == kind) "✓ $label" else label) {
+                        selected = null
+                        category = kind
+                        filters.category = kind
+                    }
+                }
+                action(if (alphabetical) "Site order" else "Sort A–Z") {
+                    alphabetical = !alphabetical
+                    filters.alphabetical = alphabetical
+                    selected = null
+                }
+            }
             val target = selected
             if (target != null) {
                 BasicText("Opening this item reloads Spotify and can stop playback.", style = TextStyle(secondary, 16.sp))
@@ -134,7 +181,10 @@ internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|play
                     }
                 }
             }
-            val matches = remember(entries, term) { entries.filter { it.title.contains(term.trim(), true) } }
+            val matches = remember(entries, term, active, alphabetical) {
+                val rows = entries.filter { (active.isEmpty() || it.kind == active) && it.title.contains(term.trim(), true) }
+                if (alphabetical) rows.sortedBy { it.title.lowercase() } else rows
+            }
             LazyColumn(Modifier.weight(1f)) {
                 if (matches.isEmpty()) item { BasicText("No matches here", style = TextStyle(secondary, 15.sp)) }
                 itemsIndexed(matches) { _, item ->

@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private fun leaveSearch() {
         if (browse?.back() != true) searching = false
     }
+    private val filters = CollectionFilters()
     private var collectionOpen by mutableStateOf(false)
     private var profilesOpen by mutableStateOf(false)
     private val dismissProfiles = object : OnBackPressedCallback(false) {
@@ -363,7 +364,7 @@ class MainActivity : ComponentActivity() {
         val client = session
         if (collectionOpen && ready && client != null) {
             if (resumed && !websiteVisible && !busy) {
-                CollectionScreen(client, { collectionOpen = false }, ::visit) { PlayerControls() }
+                CollectionScreen(client, filters, { collectionOpen = false }, ::visit) { PlayerControls() }
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     BasicText("Opening Spotify…", style = TextStyle(secondary, 16.sp))

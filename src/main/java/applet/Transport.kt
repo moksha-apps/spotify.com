@@ -43,6 +43,7 @@ internal suspend fun Session.pauseLocalMedia(): LocalPause {
 
 private data class TransportState(
     val generation: String, val label: String, val elapsed: String, val duration: String,
+    val forward: Int, val rewind: Int,
     val next: Boolean, val back: Boolean, val shuffle: String, val repeat: String,
 )
 
@@ -50,6 +51,13 @@ private fun TransportState.confirms(action: String, before: TransportState): Boo
     if (action == "Play" || action == "Pause") return generation == before.generation && label != action
     if (action == "Shuffle") return generation == before.generation && shuffle.isNotBlank() && shuffle != before.shuffle
     if (action == "Repeat") return generation == before.generation && repeat.isNotBlank() && repeat != before.repeat
+    val jump = if (action == "Next") before.forward else -before.rewind
+    if (jump != 0) {
+        fun seconds(value: String) = value.split(":").fold(0) { total, part -> 60 * total + part.toInt() }
+        val target = (seconds(before.elapsed) + jump).coerceIn(0, seconds(before.duration))
+        return generation == before.generation && elapsed != before.elapsed &&
+            kotlin.math.abs(seconds(elapsed) - target) <= 2
+    }
     if (generation != before.generation) return true
     // Previous can restart the current item instead of selecting another one.
     return action == "Previous" && elapsed in setOf("0:00", "0:01", "0:02") &&
@@ -62,6 +70,7 @@ private suspend fun Session.readTransport(): TransportState? {
     return TransportState(
         result.getString("generation"), result.getString("label"),
         result.getString("elapsed"), result.getString("duration"),
+        result.optInt("forward"), result.optInt("rewind"),
         result.getBoolean("next"), result.getBoolean("back"),
         result.optString("shuffleLabel"), result.optString("repeatLabel"))
 }
@@ -92,6 +101,8 @@ private suspend fun Session.readTransport(): TransportState? {
                             val input = JSONObject().put("action", action).put("generation", expected.generation)
                             if (action == "Shuffle") input.put("expected", expected.shuffle)
                             if (action == "Repeat") input.put("expected", expected.repeat)
+                            if (action == "Next") input.put("expected", expected.forward.toString())
+                            if (action == "Previous") input.put("expected", expected.rewind.toString())
                             awaiting = request
                             val sent = client.transport(input).optBoolean("dispatched")
                             if (sent) delay(650) else {
@@ -135,7 +146,12 @@ private suspend fun Session.readTransport(): TransportState? {
             for ((action, available) in listOf("Previous" to current.back, current.label to true, "Next" to current.next)) {
                 Box(Modifier.weight(1f).clickable(enabled = available && !pending, role = Role.Button) { sendCommand?.invoke(action, current) }
                     .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                    BasicText(action, style = TextStyle(if (available && !pending) Color(0xff50e79a)
+                    val caption = when {
+                        action == "Next" && current.forward > 0 -> "+${current.forward}s"
+                        action == "Previous" && current.rewind > 0 -> "−${current.rewind}s"
+                        else -> action
+                    }
+                    BasicText(caption, style = TextStyle(if (available && !pending) Color(0xff50e79a)
                         else Color(0xffa1aaa5), 15.sp, FontWeight.Bold))
                 }
             }

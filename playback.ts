@@ -52,6 +52,19 @@ export function playback(request: Request, document: Document) {
     Math.abs(element.duration - seconds(times[1])) < 2 &&
     Math.abs(element.currentTime - seconds(times[0])) < 2);
   if (local.length !== 1) return {};
+  // Episode buttons often use the same identifiers as track navigation.
+  // Only advertise a time jump when the website explicitly states the interval.
+  function jump(button: HTMLButtonElement | null, direction: 'back' | 'forward') {
+    const label = button?.getAttribute('aria-label')?.trim() ?? '';
+    const match = /^(?:skip |jump )?(back(?:ward)?|forward) (\d{1,2}) seconds?$/i.exec(label);
+    if (!match || !match[1].toLowerCase().startsWith(direction)) return 0;
+    return Number(match[2]);
+  }
+  const forward = jump(next, 'forward');
+  const rewind = jump(back, 'back');
+  const episode = item.pathname.includes('/episode/');
+  const canAdvance = !!next && (!episode || forward > 0);
+  const canReturn = !!back && (!episode || rewind > 0);
   const shuffle = enabled('shuffle');
   const repeat = enabled('repeat');
   // Use only reversible, state-labelled site controls. Never replay an uncertain click.
@@ -66,10 +79,11 @@ export function playback(request: Request, document: Document) {
     const target = request.action === 'Shuffle' && shuffleLabel && request.expected === shuffleLabel ? shuffle :
       request.action === 'Repeat' && repeatLabel && request.expected === repeatLabel ? repeat :
       request.action === label ? toggle :
-      request.action === 'Next' ? next : request.action === 'Previous' ? back : null;
+      request.action === 'Next' && canAdvance && request.expected === String(forward) ? next :
+      request.action === 'Previous' && canReturn && request.expected === String(rewind) ? back : null;
     if (!target) return {};
     target.click();
     return { dispatched: true };
   }
-  return { generation, label, shuffleLabel, repeatLabel, elapsed: times[0], duration: times[1], next: !!next, back: !!back };
+  return { generation, label, forward, rewind, shuffleLabel, repeatLabel, elapsed: times[0], duration: times[1], next: canAdvance, back: canReturn };
 }

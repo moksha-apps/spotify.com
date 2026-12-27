@@ -257,12 +257,13 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         confirmOpen = false
         progress = Stage.Opening
         loading = true
+        if (hit != null && detail?.id != hit.id) filter = AlbumViewState()
         detail = hit
         album = null
         if (hit == null) {
             hits = emptyList()
             scroll = LazyListState()
-        } else filter = AlbumViewState()
+        }
         request = scope.launch {
             try {
                 mount()
