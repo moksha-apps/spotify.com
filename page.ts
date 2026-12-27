@@ -163,6 +163,39 @@ function artistPage(body: Element, id: string) {
   return { payload: JSON.stringify({ artistId: id, name, releases: [...albums.values()], popular: [...songs.values()] }) };
 }
 
+// Match the public episode list only. Exclude recommendations, saved state and progress.
+function showPage(body: Element, id: string) {
+  const doc = body.ownerDocument;
+  const address = doc.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href ||
+    performance.getEntriesByType('navigation')[0]?.name;
+  if (!address || searchNotice(body)) return {payload: ''};
+  let url: URL;
+  try { url = new URL(address); } catch { return {payload: ''}; }
+  if (url.origin !== doc.location.origin || url.username || url.password ||
+      url.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== '/show/' + id) return {payload: ''};
+  const main = body.querySelector('main,[role="main"]') ?? body;
+  const visible = (node: Element) => node.getClientRects().length &&
+    !node.closest('aside,nav,footer,[role="dialog"],[hidden],[inert],[aria-hidden=true]');
+  const headings = Array.from(main.querySelectorAll('h1')).filter(visible);
+  if (headings.length !== 1 || !text(headings[0])) return {payload: ''};
+  const lists = Array.from(main.querySelectorAll('[data-testid="show-all-episode-list"]')).filter(visible);
+  const heading = Array.from(main.querySelectorAll('h2,[role="heading"]'))
+    .filter(node => visible(node) && /^(All episodes|Episodes)$/i.test(text(node)));
+  const section = lists.length === 1 ? lists[0] : heading.length === 1 ? heading[0].closest('section') : null;
+  if (!section || section.querySelectorAll('h2').length > 1) return {payload: ''};
+  const entries = new Map<string, string>();
+  for (const link of section.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    if (!visible(link) || link.origin !== doc.location.origin || link.username || link.password) continue;
+    const key = /^\/(?:intl-[a-z-]+\/)?episode\/([A-Za-z0-9]{22})\/?$/.exec(link.pathname)?.[1];
+    const title = text(link).slice(0, 160);
+    if (key && title && !entries.has(key)) entries.set(key, title);
+    if (entries.size === 30) break;
+  }
+  if (!entries.size) return {payload: ''};
+  return {payload: JSON.stringify({showId: id, title: text(headings[0]),
+    episodes: Array.from(entries, ([id, title]) => ({ id, title }))})};
+}
+
 function results(body: Element, returning = false) {
   const location = body.ownerDocument.location;
   if (location.origin !== 'https://open.spotify.com') return { payload: '' };
@@ -171,6 +204,8 @@ function results(body: Element, returning = false) {
     return { payload: JSON.stringify({ ready: true }) };
   }
   if (!route) {
+    const show = /^\/(?:intl-[a-z-]+\/)?show\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
+    if (!returning && show) return showPage(body, show[1]);
     const artist = /^\/(?:intl-[a-z-]+\/)?artist\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
     if (!returning && artist) return artistPage(body, artist[1]);
     const response = album(body);

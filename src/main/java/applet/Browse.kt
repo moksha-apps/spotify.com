@@ -121,6 +121,139 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var scroll = LazyListState()
     private var filter = AlbumViewState()
 
+    private data class Episode(val id: String, val title: String)
+    private data class Show(val name: String, val episodes: List<Episode>)
+    private var showLink by mutableStateOf(false)
+    private var showId by mutableStateOf<String?>(null)
+    private var show by mutableStateOf<Show?>(null)
+
+    @OptIn(FlowPreview::class)
+    private fun openShow(id: String) {
+        request?.cancel()
+        clearReturn()
+        showLink = false
+        showId = id
+        show = null
+        failed = false
+        loading = true
+        if (remount) retire()
+        request = scope.launch {
+            try {
+                mount()
+                check(session.loadPath("browse", PlayerPage.Entry("/show/" + id).path))
+                show = withTimeoutOrNull(15_000) {
+                    observe().use { feed ->
+                        feed.states.map { state ->
+                            if (state is FeedState.Failed || state is FeedState.Closed) error("Show unavailable")
+                            val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
+                                ?.items?.firstOrNull()?.value ?: return@map null
+                            if (data.optString("showId") != id) return@map null
+                            val rows = data.getJSONArray("episodes")
+                            require(rows.length() in 1..30)
+                            Show(data.getString("title"), List(rows.length()) { i ->
+                                val row = rows.getJSONObject(i)
+                                val key = row.getString("id")
+                                require(key.matches(Regex("[A-Za-z0-9]{22}")))
+                                Episode(key, row.getString("title"))
+                            }.distinctBy { it.id })
+                        }.distinctUntilChanged().debounce(800).filterNotNull().first()
+                    }
+                }
+                if (show == null) failed = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                remount = true
+                failed = true
+            } finally {
+                if (isActive) loading = false
+            }
+        }
+    }
+
+    @Composable private fun Podcast(exit: () -> Unit, player: (PlayerPage?) -> Unit, visited: Boolean) {
+        val id = showId
+        val result = show
+        val quiet = Color(0xffb7c1bb)
+        var input by remember { mutableStateOf("") }
+        var filter by remember(id) { mutableStateOf("") }
+        var selected by remember(result, visited) { mutableStateOf<Episode?>(null) }
+        val focus = LocalFocusManager.current
+        val key = Regex("""https://open\.spotify\.com/(?:intl-[a-z-]+/)?show/([A-Za-z0-9]{22})/?(?:[?#]\S*)?""")
+            .matchEntire(input.trim())?.groupValues?.get(1)
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 20.dp)) {
+            Action("Back to search", exit)
+            BasicText(result?.name ?: "Podcast link", Modifier.semantics { heading() },
+                TextStyle(Color.White, 24.sp, FontWeight.Bold), maxLines = 2)
+            if (id == null || result != null) {
+                val label = if (id == null) "Paste a Spotify show link" else "Filter loaded episodes"
+                BasicTextField(if (id == null) input else filter, {
+                    if (id == null) input = it.take(512) else { selected = null; filter = it.take(90) }
+                }, Modifier.fillMaxWidth().padding(vertical = 10.dp).semantics { contentDescription = label }
+                    .background(Color(0xff252c29), RoundedCornerShape(16.dp)).padding(14.dp),
+                    singleLine = true, textStyle = TextStyle(Color.White, 16.sp),
+                    cursorBrush = SolidColor(Color.White), decorationBox = { field ->
+                        Box {
+                            if (if (id == null) input.isEmpty() else filter.isEmpty())
+                                BasicText(label, style = TextStyle(quiet, 16.sp))
+                            field()
+                        }
+                    })
+            }
+            if (id == null) {
+                BasicText("Use https://open.spotify.com/show/… from Share on Spotify. Only the show ID is used.",
+                    style = TextStyle(quiet, 16.sp))
+                if (key != null) Action("Load episodes") {
+                    focus.clearFocus(force = true)
+                    input = ""
+                    openShow(key)
+                }
+                return@Column
+            }
+            if (loading) BasicText("Looking for episodes…", style = TextStyle(quiet, 16.sp))
+            else if (result == null) {
+                BasicText("Spotify didn’t show a verified episode list.", style = TextStyle(quiet, 16.sp))
+                Action("Retry") { openShow(id) }
+            }
+            val pick = selected
+            if (pick != null) {
+                BasicText(pick.title, style = TextStyle(Color.White, 17.sp), maxLines = 2)
+                BasicText("Opening an episode can stop playback.", style = TextStyle(quiet, 15.sp))
+                Row {
+                    Action("Cancel") { selected = null }
+                    Action("Open episode") {
+                        selected = null
+                        player(PlayerPage.Entry("/episode/" + pick.id))
+                    }
+                }
+            } else if (!loading) {
+                if (visited) BasicText("Opening the show can stop playback.", style = TextStyle(quiet, 15.sp))
+                Action(if (visited) "View show in Spotify" else "Open Spotify player") {
+                    focus.clearFocus(force = true)
+                    player(if (visited) PlayerPage.Entry("/show/" + id) else null)
+                }
+            }
+            if (result != null) {
+                val rows = result.episodes.filter { it.title.contains(filter.trim(), ignoreCase = true) }
+                BasicText(rows.size.toString() + " of " + result.episodes.size + " loaded episodes",
+                    style = TextStyle(quiet, 15.sp))
+                LazyColumn(Modifier.weight(1f)) {
+                    items(rows, key = { it.id }) { episode ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f).clickable(role = Role.Button) {
+                                focus.clearFocus(force = true)
+                                if (visited) selected = episode else player(null)
+                            }.heightIn(min = 60.dp).padding(vertical = 10.dp, horizontal = 6.dp)) {
+                                BasicText(episode.title, style = TextStyle(Color.White, 17.sp))
+                            }
+                            ShareLink("episode", episode.id, episode.title)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private var artistStatus by mutableStateOf("")
     private var artist by mutableStateOf<Credit?>(null)
     private data class Discography(val albums: List<Hit>, val popular: List<Track>) {
@@ -391,10 +524,12 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         if (checkingReturn) return playerClosed()
         if (!interrupted) return
         interrupted = false
+        showId?.let { openShow(it); return }
         artist?.let { openArtist(it) } ?: load(detail)
     }
 
     fun requireSignIn() {
+        show = null
         releases = null
         artistStatus = "Check your sign-in and retry."
         clearReturn()
@@ -425,6 +560,12 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         request?.cancel()
         loading = false
         failed = false
+        if (showLink || showId != null) {
+            showLink = false
+            showId = null
+            show = null
+            return true
+        }
         if (artist != null) {
             artist = null
             releases = null
@@ -536,6 +677,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     @Composable fun Screen(exit: () -> Unit, message: String?, visited: Boolean, player: (PlayerPage?) -> Unit) {
+        if (showLink || showId != null) {
+            Podcast(exit, player, visited)
+            return
+        }
         artist?.let {
             ArtistDetails(it, message, exit, visited, player)
             return
@@ -559,6 +704,12 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Action(if (current != null && origins.isEmpty()) "Results" else "Back", exit)
                 Spacer(Modifier.weight(1f))
+                if (current == null && !loading && !checkingReturn) Action("Podcast link") {
+                    focus.clearFocus(force = true)
+                    request?.cancel()
+                    confirmOpen = false
+                    showLink = true
+                }
                 Action("Player") { focus.clearFocus(force = true); player(null) }
             }
             message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
