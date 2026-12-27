@@ -1,4 +1,4 @@
-import { playback } from './playback';
+import { pauseLocal, playback } from './playback';
 import { definePageModule, list, startAgent } from '@moksha/page';
 
 function text(node: Element | null): string {
@@ -131,6 +131,11 @@ function results(body: Element, returning = false) {
 
 startAgent(definePageModule({
   start(page) {
+    const doc = page.document;
+    if (doc.location.origin !== 'https://open.spotify.com') return;
+    const silenceHidden = () => { if (doc.hidden) pauseLocal(doc); };
+    doc.addEventListener('visibilitychange', silenceHidden);
+    doc.addEventListener('play', silenceHidden, true);
     page.onDocument(doc => {
       if (doc.location.origin !== 'https://open.spotify.com' ||
           !/^\/(?:intl-[a-z-]+\/)?search\//.test(doc.location.pathname)) return;

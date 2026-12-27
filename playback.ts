@@ -1,3 +1,10 @@
+export function pauseLocal(doc: Document) {
+  const local = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'))
+    .filter(item => item.remote?.state !== 'connected');
+  for (const item of local) if (!item.paused) item.pause();
+  return { paused: local.every(item => item.paused), observed: local.length };
+}
+
 type Request = { action?: string; generation?: string };
 
 // The opaque handle lives only while this document owns the same player item.
@@ -7,12 +14,8 @@ let previousRoot: Element | null = null;
 
 export function playback(request: Request, document: Document) {
   if (document.location.origin !== 'https://open.spotify.com') return {};
+  if (request.action === 'stopLocal') return pauseLocal(document);
   const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
-  if (request.action === 'stopLocal') {
-    const playing = media.filter(element => !element.paused && element.remote?.state !== 'connected');
-    for (const element of playing) element.pause();
-    return { paused: playing.filter(element => element.paused).length };
-  }
   const root = document.querySelector('[data-testid="npv-container"]');
   const item = root?.querySelector<HTMLAnchorElement>(
     '[data-testid="npv-metadata-container"] a:is([href*="/track/"],[href*="/episode/"])');

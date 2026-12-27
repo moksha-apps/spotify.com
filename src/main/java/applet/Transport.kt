@@ -30,8 +30,9 @@ private object ControlJson : Codec<JSONObject> {
 private suspend fun Session.transport(input: JSONObject): JSONObject =
     control("main", "playback", input, ControlJson, ControlJson)
 
-internal suspend fun Session.pauseLocalMedia() {
-    transport(JSONObject().put("action", "stopLocal"))
+internal suspend fun Session.pauseLocalMedia(): Boolean {
+    val reply = transport(JSONObject().put("action", "stopLocal"))
+    return reply.optBoolean("paused") && reply.optInt("observed") > 0
 }
 
 private data class TransportState(

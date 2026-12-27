@@ -68,6 +68,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DebugControls.install(this)
+        val noisy = android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(unplugged, noisy)
         onBackPressedDispatcher.addCallback(this, dismissProfiles)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -246,6 +249,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        quietJob?.cancel()
         resumed = true
         if (searching) browse?.resume()
     }
@@ -255,19 +259,40 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    override fun onStop() {
-        browse?.stop()
-        session?.let { client ->
-            scope.launch {
-                try {
-                    client.pauseLocalMedia()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // A replaced document must never receive a retry.
+    private var quietJob: Job? = null
+    private val unplugged = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+            if (intent.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) pauseOutput()
+        }
+    }
+
+    private fun pauseOutput() {
+        val client = session ?: return
+        quietJob?.cancel()
+        quietJob = scope.launch {
+            val confirmed = withTimeoutOrNull(1800) {
+                repeat(3) {
+                    if (session !== client) return@withTimeoutOrNull false
+                    try {
+                        if (client.pauseLocalMedia()) return@withTimeoutOrNull true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A document may still be loading.
+                    }
+                    delay(180)
                 }
+                false
+            }
+            if (confirmed != true && session === client && visited) {
+                error = "Couldn’t confirm local pause. Check playback in Spotify."
             }
         }
+    }
+
+    override fun onStop() {
+        browse?.stop()
+        pauseOutput()
         super.onStop()
     }
 
@@ -346,6 +371,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(unplugged)
         scope.cancel()
         session?.close()
         super.onDestroy()
