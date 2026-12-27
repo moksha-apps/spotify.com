@@ -10,6 +10,6 @@
 - [ ] Both chooser checks reached Cancel. Inspect the public URL preview for each without sending.
 - [ ] Identify a reliable empty search marker. A synthetic query produced approximate matches. Do not translate a timeout into an empty result.
 - [ ] The [filtered-album baseline](docs/website-map.md#filter-return-and-frame-baseline) was repeated on 0e31c89. Check first launch and reconnect for blank frames.
-- [ ] Investigate the higher frame counts on 0e31c89. Measure sheet opening and closing separately with a matching album and paused player. See the [second frame run](docs/website-map.md#album-covers-and-player-visits-on-android-11).
+- [ ] Investigate the higher frame counts on 0e31c89. Repeat the split measurements after isolating sheet animation and browser drawing. See the [second frame run](docs/website-map.md#album-covers-and-player-visits-on-android-11).
 - [ ] Check that cancelling the track prompt preserves the filter and player. Confirm once and compare the resulting Spotify track to the selected row. Exercise the search fallback and check that editing clears confirmation.
 - [ ] Scroll quickly through album covers and interrupt a download. Check that cancellation releases a slot, one delayed retry handles transient failure and switching profiles discards the cache. DNS resolution can outlast the socket deadline.

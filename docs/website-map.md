@@ -101,6 +101,7 @@ After an in-place upgrade to 0e31c89, the first album result opened five tracks.
 
 Repeating the filtered-album checks with the same three-second waits gave 27 of 53, 28 of 51 and 26 of 52 janky frames. A fourth run gave 22 of 50. The first three runs totalled 81 of 156, compared with 49 of 152 on 869fb98. These builds also differ in artwork and search code. This result does not isolate the effect of the background change. The app-wide frame summary counted no slow bitmap uploads. Only two detailed frame samples were available after each diagnostic read, too few to attribute the delay.
 
+Three further runs on 0e31c89 sampled each direction separately. Opening the paused player accounted for 59 janky frames out of 67 and 10 missed deadlines. Closing it accounted for 14 out of 87 and 9 missed deadlines. Keep these counters separate. Android counted many more frames as janky on entry while deadline misses differed by only one. The same build timed out on a changed query after leaving search, opening the player and returning to search. No empty state was confirmed.
 ## Desktop queue state
 
 The control-button-queue button used aria-pressed to expose whether the panel was open. The observed transition from false to true showed Find something to play. This confirms an empty panel in that desktop session. It does not establish whether the phone queue was empty or which actions a populated queue supports.
