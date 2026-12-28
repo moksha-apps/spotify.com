@@ -1,3 +1,4 @@
+import { checkAccount, watchAccount } from './account.ts';
 import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './details';
 import { actionReader } from './actions';
 import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
@@ -441,6 +442,7 @@ startAgent(definePageModule({
   start(page) {
     const doc = page.document;
     if (doc.location.origin !== 'https://open.spotify.com') return;
+    watchAccount(doc);
     // A manual search can happen while there is no native feed subscription.
     // Capture existing occurrences before the site handles a category tap or edit.
     const rememberSearch = () => {
@@ -458,7 +460,7 @@ startAgent(definePageModule({
     doc.addEventListener('visibilitychange', silenceHidden);
     doc.addEventListener('play', silenceHidden, true);
   },
-  controls: { playback },
+  controls: { playback, account: async (_: unknown, doc: Document) => ({ state: await checkAccount(doc) }) },
   commands: { changeItem: actions.plan },
   readers: {
     changeResult: value(actions.evidence),

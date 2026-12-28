@@ -1,3 +1,5 @@
+import { forgetOwner, provenOwner, userId } from './account.ts';
+
 const origin = 'https://open.spotify.com';
 const hidden = '[hidden],[inert],[aria-hidden="true"]';
 const visible = (node: Element) => node.getClientRects().length > 0 && !node.closest(hidden);
@@ -29,7 +31,12 @@ export function landing(doc: Document) {
 // A creator, a byline and the name on a menu button do not prove identity.
 export function currentOwner(doc: Document) {
   if (doc.location.origin !== origin) return null;
-  if (guest(doc)) return false;
+  if (guest(doc)) {
+    forgetOwner(doc);
+    return false;
+  }
+  const proven = provenOwner(doc);
+  if (proven && !doc.querySelector('[data-testid="login-button"]')) return proven;
   const widget = doc.querySelectorAll<HTMLAnchorElement>(
     'a[data-testid="user-widget-link"], [data-testid="user-widget"] a[href*="/user/"]');
   if (doc.querySelector('[data-testid="login-button"]') || widget.length > 1) return null;
@@ -46,9 +53,7 @@ export function currentOwner(doc: Document) {
     if (links.length !== 1 || links[0].innerText?.trim() !== 'Profile') return null;
     profile = links[0];
   }
-  if (profile.origin !== origin || profile.username || profile.password || !visible(profile)) return null;
-  const id = /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})\/?$/.exec(profile.pathname)?.[1] ?? null;
-  return id === "." || id === ".." ? null : id;
+  return userId(profile);
 }
 
 // A visible player link identifies the selection, not the output device.
