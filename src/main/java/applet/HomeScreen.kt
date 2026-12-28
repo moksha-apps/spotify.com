@@ -1,0 +1,120 @@
+package applet
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+private val filters = listOf("All", "Music", "Podcasts", "Audiobooks")
+
+private fun matches(item: Item, choice: String) = when (choice) {
+    "Music" -> item.kind in setOf("track", "album", "artist", "playlist", "collection") && !item.book
+    "Podcasts" -> item.kind in setOf("show", "episode") && !item.book
+    "Audiobooks" -> item.book
+    else -> true
+}
+
+/** The account button in a header. It carries the person's first letter when Spotify shows no picture. */
+@Composable internal fun AccountButton(app: App) {
+    if (app.site.account == Account.Guest || app.site.account == Account.Expired)
+        Button("Log in", Modifier.padding(horizontal = 6.dp), Look.Outline, height = 40.dp) { app.host.login() }
+    else IconButton(Icon.Person, "Your account", action = { accountSheet(app) })
+}
+
+@Composable internal fun HomeScreen(app: App) {
+    val site = app.site
+    val view = site.view("/")
+    val rows = site.page("/").rows
+    Column(Modifier.fillMaxSize()) {
+        RootHeader(if (app.member) greeting() else "Spotify") {
+            if (app.member) {
+                IconButton(Icon.Bell, "What’s new") { app.open("/content-feed", "What’s new") }
+                IconButton(Icon.Clock, "Recently played") { app.open("/recently-played", "Recently played") }
+            }
+            AccountButton(app)
+        }
+        val home = rows.orEmpty()
+        val choices = filters.filter { choice -> choice == "All" || home.any { matches(it, choice) } }
+        if (choices.size > 2) Choices(choices, view.kind.ifEmpty { "All" }, Gutter) {
+            view.kind = if (it == view.kind || it == "All") "" else it
+            view.scroll.requestScrollToItem(0)
+        }
+        val shown = remember(home, view.kind) { home.filter { matches(it, view.kind) } }
+        val quick = remember(shown) { shown.filter { it.section.equals("Quick access", true) || it.section == "Home" }.take(6) }
+        val shelves = remember(shown) { shown.filterNot { it in quick }.groupBy { it.section } }
+        LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (home.isEmpty()) {
+                if (!app.member) item("explore") { Explore(app) }
+                item("wait") {
+                    if (app.member || site.account == Account.Checking) Waiting(app, "/") { Column { ShelfBones(); ShelfBones() } }
+                    else Text("More from Spotify appears here as its page loads.", Modifier.padding(Gutter), small())
+                }
+            }
+            if (quick.isNotEmpty()) item("quick") {
+                Column(Modifier.padding(horizontal = Gutter, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
+                    for (pair in quick.chunked(2)) Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
+                        for (item in pair) QuickPick(app, item, Modifier.weight(1f).fillMaxHeight())
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+            for ((name, cards) in shelves) item("shelf-$name", "shelf") {
+                Column(Modifier.animateItem(fadeInSpec = null)) {
+                    SectionTitle(name.ifEmpty { "On Spotify" }) { app.open("/", name) }
+                    LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(keyed(cards), key = { it.first }) { (_, item) -> Card(app, item, if (item.person) 120.dp else 144.dp) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun greeting(): String = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+    in 5..11 -> "Good morning"
+    in 12..17 -> "Good afternoon"
+    else -> "Good evening"
+}
+
+@Composable private fun QuickPick(app: App, item: Item, modifier: Modifier) {
+    Row(modifier.touched(app, item, "quick").press("Open", long = { app.menu(item) }) { app.open(item) }.background(colors.tile, colors.shape).heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Cover(item.art, 56.dp, Modifier.morphFrom(app, item, "quick"), name = item.title)
+        Text(item.title, Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp), small(colors.ink, FontWeight.Bold), maxLines = 2)
+    }
+}
+
+@Composable private fun Explore(app: App) {
+    Column(Modifier.padding(horizontal = Gutter)) {
+        Title("Look around", Modifier.padding(top = 20.dp, bottom = 12.dp), 18)
+        CategoryGrid(listOf("Music", "Podcasts", "Audiobooks", "New releases", "Focus", "Workout")) { topic ->
+            app.choose(Tab.Search)
+            app.search.submit(topic, if (topic == "Podcasts") SearchKind.Shows else SearchKind.All)
+        }
+    }
+}
+
+@Composable internal fun CategoryGrid(names: List<String>, open: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for ((line, pair) in names.chunked(2).withIndex()) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            pair.forEachIndexed { at, name -> CategoryTile(name, line * 2 + at, Modifier.weight(1f).height(88.dp)) { open(name) } }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/** One Home shelf in full. */
+@Composable internal fun ShelfScreen(app: App, place: Place) {
+    val rows = app.site.page("/").rows.orEmpty().filter { it.section == place.title }
+    Column(Modifier.fillMaxSize()) {
+        PageHeader(place.title.ifEmpty { "On Spotify" }, { app.back() })
+        LazyColumn(Modifier.weight(1f), state = place.scroll) {
+            items(app, rows, "List", null)
+            if (rows.isEmpty()) item { Empty("This shelf has changed", "Spotify replaced it. Go back to see what’s there now.") }
+        }
+    }
+}

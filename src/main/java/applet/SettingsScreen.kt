@@ -1,0 +1,159 @@
+package applet
+
+import android.text.format.Formatter
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import computer.nirvana.moksha.runtime.BrowserEngine
+import computer.nirvana.moksha.runtime.MokshaSettings
+
+/** Screens the applet makes itself. Every other path belongs to Spotify. */
+internal const val STORAGE = "storage"
+internal const val ABOUT = "about"
+internal const val SETTINGS = "/settings"
+
+/** The account sheet: who is signed in, the places that belong to them, and the other profiles. */
+internal fun accountSheet(app: App) = app.over.open("Your account") {
+    val over = app.over
+    val site = app.site
+    fun go(path: String, title: String) { over.close(); app.open(path, title) }
+    MenuRow("Profile ${app.host.profile + 1}", icon = Icon.Person, note = when (site.account) {
+        Account.Member -> "Signed in on open.spotify.com"
+        Account.Expired -> "Spotify signed you out"
+        Account.Checking -> "Checking with Spotify…"
+        Account.Guest -> "Not signed in"
+    }, trailing = { CheckMark(true) })
+    for (index in 0 until app.host.profiles) if (index != app.host.profile)
+        MenuRow("Profile ${index + 1}", icon = Icon.Person, note = "Switch to this one") { over.close(); switch(app, index, false) }
+    MenuRow("Add another profile", icon = Icon.Plus) { over.close(); switch(app, app.host.profiles, true) }
+    if (site.account == Account.Guest || site.account == Account.Expired)
+        MenuRow("Log in", icon = Icon.Out) { over.close(); app.host.login() }
+    if (site.profile.isNotEmpty()) MenuRow("See your profile", icon = Icon.Person, chevron = true) { go(site.profile, "Your profile") }
+    if (app.member) {
+        MenuRow("What’s new", icon = Icon.Bell, chevron = true) { go("/content-feed", "What’s new") }
+        MenuRow("Recently played", icon = Icon.Clock, chevron = true) { go("/recently-played", "Recently played") }
+    }
+    MenuRow("Settings", icon = Icon.Settings, chevron = true, line = false) { go(SETTINGS, "Settings") }
+}
+
+private fun switch(app: App, index: Int, add: Boolean) = app.over.ask(if (add) "Add a profile?" else "Switch to profile ${index + 1}?",
+    "What’s playing stops. Each profile keeps its own sign-in on this phone.", if (add) "Add" else "Switch") { app.host.switchTo(index, add) }
+
+@Composable private fun Page(app: App, title: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxSize()) {
+    PageHeader(title, { app.back() })
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 32.dp), content = content)
+}
+
+@Composable private fun Group(name: String) = Label(name, Modifier.padding(start = Gutter, top = 24.dp, bottom = 6.dp))
+
+private val topics = listOf(
+    Triple("Profile and account", Icon.Person, "Name, photo, followers, plan, password"),
+    Triple("Privacy and social", Icon.Shield, "Listening activity, recent artists, blocked people"),
+    Triple("Playback", Icon.Play, "Autoplay, crossfade, explicit content"),
+    Triple("Audio quality", Icon.Volume, "Streaming quality, volume, equalizer"),
+    Triple("Notifications", Icon.Bell, "New music, episodes, concerts"),
+    Triple("Language and display", Icon.Globe, "Language, compact library, moving covers"),
+)
+private val sizes = listOf("System size" to 1f, "Larger" to 1.15f, "Largest" to 1.3f)
+
+@Composable internal fun SettingsScreen(app: App) = Page(app, "Settings") {
+    val host = app.host
+    val over = app.over
+    var term by remember { mutableStateOf("") }
+    fun shows(vararg words: String) = term.isBlank() || words.any { it.contains(term.trim(), true) }
+    Field(term, "Find a setting", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it }
+    val account = topics.filter { shows(it.first, it.third) }
+    val hidden = shows("Private session", "Privacy") && app.hidden != null
+    val look = shows("Appearance", "Theme", "Dark", "Text size")
+    val sound = shows("Sound", "Mute", "Audio", "Sleep timer")
+    val phone = shows("Storage", "Covers", "Moksha Settings", "Browser", "About", "Version")
+
+    if (look) {
+        Group("This applet")
+        MenuRow("Appearance", icon = Icon.Sun, value = host.appearance.label, chevron = true) {
+            over.pick("Appearance", Theme.entries.map { it.label }, host.appearance.label) { name -> host.appearance = Theme.entries.first { it.label == name } }
+        }
+        val size = sizes.firstOrNull { it.second == host.textScale }?.first ?: "System size"
+        MenuRow("Text size", icon = Icon.Type, value = size, chevron = true) {
+            over.pick("Text size", sizes.map { it.first }, size) { name -> host.textScale = sizes.first { it.first == name }.second }
+        }
+    }
+    if (sound) {
+        if (!look) Group("This applet")
+        MenuRow("Sleep timer", icon = Icon.Moon, value = if (host.remaining > 0) "${host.remaining} min" else "Off", chevron = true) {
+            sleepSheet(over, app.playerActions())
+        }
+        if (host.quiet) MenuRow("Turn sound back on", icon = Icon.Volume, note = "This applet is muted") { host.unmute() }
+        else if (host.activity.usesWebView()) MenuRow("Mute this applet", icon = Icon.Volume, note = "Pauses this phone and turns its sound off") { host.mute() }
+    }
+    if (hidden) {
+        Group("On Spotify")
+        val on = app.hidden == true
+        SwitchRow("Private session", on, "Nobody sees what you play while it’s on", Icon.Hidden) { app.privacy(!on) }
+    }
+    if (account.isNotEmpty()) {
+        if (!hidden) Group("On Spotify")
+        for ((name, icon, note) in account) MenuRow(name, icon = icon, note = note, trailing = { Glyph(Icon.Out, colors.muted, size = 18.dp) }) {
+            if (!app.member) app.needAccount("Log in to change this", "These settings belong to your Spotify account.")
+            else over.ask("Open $name on Spotify?", "Spotify keeps these on its own settings page. Opening it can pause what’s playing.", "Open Spotify") {
+                app.visit(if (name == "Profile and account" && app.site.profile.isNotEmpty()) app.site.profile else "/settings", name)
+            }
+        }
+    }
+    if (phone) {
+        Group("On this phone")
+        MenuRow("Storage", icon = Icon.Folder, chevron = true) { app.open(STORAGE, "Storage") }
+        MenuRow("Moksha Settings", icon = Icon.Settings, note = "Browser and developer tools", chevron = true) { MokshaSettings.show(host.activity) }
+        MenuRow("About", icon = Icon.Info, chevron = true) { app.open(ABOUT, "About") }
+        if (!host.activity.usesWebView()) Text("This browser can’t play protected songs. Choose Android System WebView in Moksha Settings, then log in again.",
+            Modifier.padding(Gutter), small())
+    }
+    if (!look && !sound && !hidden && account.isEmpty() && !phone) Text("No setting matches “${term.trim()}”.", Modifier.padding(Gutter), small())
+    if (app.member && term.isBlank()) MenuRow("Log out", icon = Icon.Leave, danger = true, line = false) {
+        over.ask("Log out of Spotify?", "Spotify’s own menu does this. Open it, choose your picture, then Log out. What’s playing stops.", "Open Spotify") { app.visit("/", "Spotify") }
+    }
+}
+
+@Composable internal fun StorageScreen(app: App) = Page(app, "Storage") {
+    val art = LocalArtwork.current
+    val context = LocalContext.current
+    var bytes by remember { mutableIntStateOf(art.bytes) }
+    var recent by remember { mutableIntStateOf(app.search.recent.size) }
+    MenuRow("Covers", icon = Icon.Disc, note = Formatter.formatShortFileSize(context, bytes.toLong()), trailing = {
+        Button("Clear", look = Look.Outline, enabled = bytes > 0, height = 44.dp) {
+            app.over.ask("Clear covers?", "They load again when you’re online.", "Clear") {
+                val freed = art.clear()
+                bytes = art.bytes
+                app.over.say("Cleared " + Formatter.formatShortFileSize(context, freed.toLong()))
+            }
+        }
+    })
+    MenuRow("Recent searches", icon = Icon.Clock, note = if (recent == 0) "None" else "$recent kept until you leave", trailing = {
+        Button("Clear", look = Look.Outline, enabled = recent > 0, height = 44.dp) {
+            app.search.forget(); recent = 0; app.over.say("Recent searches cleared")
+        }
+    })
+    Text("Spotify doesn’t let this applet store songs, so none are listed here.", Modifier.padding(Gutter), small())
+}
+
+@Composable internal fun AboutScreen(app: App) = Page(app, "About") {
+    val context = LocalContext.current
+    val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() }
+    Column(Modifier.padding(horizontal = Gutter, vertical = 20.dp)) {
+        Box(Modifier.size(64.dp).background(colors.tile, CircleShape), Alignment.Center) { Glyph(Icon.Disc, colors.accent, size = 32.dp) }
+        Title("Spotify applet", Modifier.padding(top = 14.dp))
+        Note("Version ${version ?: "in development"}, built on Moksha")
+    }
+    MenuRow("Reads", icon = Icon.Globe, value = "open.spotify.com")
+    MenuRow("Open the original site", icon = Icon.Out) { app.visit("/", "Spotify") }
+    Text("Made independently. Not from Spotify.", Modifier.padding(Gutter), small())
+}
+
+internal fun android.app.Activity.usesWebView() = MokshaSettings.engine(this) == BrowserEngine.WEBVIEW

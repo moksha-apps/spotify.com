@@ -8,9 +8,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -29,11 +26,8 @@ internal fun Welcome(canOpen: Boolean, login: () -> Unit, explore: () -> Unit, s
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Box(Modifier.fillMaxWidth()) {
                 Waves(Modifier.fillMaxWidth().height(330.dp))
-                Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)
-                    .size(48.dp).background(colors.tile, CircleShape)
-                    .clickable(role = Role.Button, onClick = settings)
-                    .semantics { contentDescription = "Moksha Settings" }, Alignment.Center) {
-                    Glyph("Settings", colors.ink)
+                Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp).background(colors.tile, CircleShape)) {
+                    IconButton(Icon.Settings, "Moksha Settings", action = settings)
                 }
             }
             Column(Modifier.padding(horizontal = 20.dp)) {
@@ -47,16 +41,9 @@ internal fun Welcome(canOpen: Boolean, login: () -> Unit, explore: () -> Unit, s
         Column(Modifier.fillMaxWidth().background(colors.footer)) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(colors.line))
             Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp)) {
-                Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(colors.accent, colors.shape)
-                    .clickable(enabled = canOpen, role = Role.Button, onClick = login)
-                    .padding(vertical = 14.dp), Alignment.Center) {
-                    Text(if (canOpen) "Log in" else "Opening Spotify…",
-                        style = TextStyle(colors.onAccent, 16.sp, FontWeight.Bold))
-                }
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .clickable(role = Role.Button, onClick = explore).padding(vertical = 12.dp), Alignment.Center) {
-                    Text("Look around first", style = TextStyle(colors.accent, 15.sp, FontWeight.Bold))
-                }
+                Button(if (canOpen) "Log in" else "Opening Spotify…", Modifier.fillMaxWidth(), Look.Primary,
+                    enabled = canOpen, height = 52.dp, action = login)
+                Button("Look around first", Modifier.fillMaxWidth(), Look.Quiet, action = explore)
             }
         }
     }

@@ -1,0 +1,69 @@
+package applet
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+/** What plays next, in Spotify's own order. A row moves only after Spotify has moved it. */
+@Composable internal fun QueueScreen(app: App) {
+    val rows = app.site.queue
+    val options = app.actions.options
+    val clear = options.firstOrNull { it.path == "/queue" && it.label == "Clear queue" }
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("Queue", { app.back() }, cross = true) {
+            if (clear != null) Link("Clear", Modifier.padding(horizontal = 12.dp)) { app.actions.choose(clear) }
+        }
+        LazyColumn(Modifier.weight(1f), state = app.site.view("/queue").scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (rows.isEmpty()) item("wait") {
+                if (app.member) Waiting(app, "/queue") { RowBones(6) }
+                else Empty("Nothing is queued", "Log in to see what Spotify plays next.", action = "Log in") { app.host.login() }
+            }
+            for ((group, items) in rows.groupBy { it.queueGroup }) {
+                item("g-$group") { Label(group, Modifier.padding(start = Gutter, top = 18.dp, bottom = 6.dp), colors.muted) }
+                items(keyed(items), key = { group + it.first }, contentType = { "row" }) { (_, item) ->
+                    val here = options.filter { it.path == item.path }
+                    val now = group.equals("Now playing", true)
+                    MediaRow(item.title, item.creator, Modifier.animateItem(fadeInSpec = null), item.art, explicit = item.explicit,
+                        current = now, playing = app.player.now?.playing == true, enabled = !item.unavailable,
+                        trailing = {
+                            here.firstOrNull { it.label == "Move up" }?.let { IconButton(Icon.Up, "Move ${item.title} up", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it) } }
+                            here.firstOrNull { it.label == "Move down" }?.let { IconButton(Icon.Down, "Move ${item.title} down", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it) } }
+                        },
+                        menu = { app.menu(item, "/queue") }) { if (!now) app.play("/queue", item.path) }
+                }
+            }
+            if (rows.isNotEmpty()) item("foot") { ListFoot(app, "/queue", rows.size) }
+        }
+    }
+}
+
+/** Making things happens on Spotify, so each row says what opens and what is still up to the person. */
+@Composable internal fun CreateScreen(app: App) {
+    Column(Modifier.fillMaxSize()) {
+        RootHeader("Create") { AccountButton(app) }
+        LazyColumn(Modifier.weight(1f)) {
+            item {
+                Column {
+                    if (!app.member) Text("Log in to make playlists. You can still search and look around.", Modifier.padding(Gutter), small())
+                    MenuRow("Playlist", icon = Icon.Note, note = "Collect songs and episodes", chevron = true) {
+                        make(app, "a playlist", "Choose Create, then Playlist. Spotify makes the list as soon as you do, and you can name it there.")
+                    }
+                    MenuRow("Blend", icon = Icon.People, note = "Mix your taste with a friend’s", chevron = true) {
+                        make(app, "a Blend", "Choose Create, then Blend. Check the invitation before you send it.")
+                    }
+                    MenuRow("Folder", icon = Icon.Folder, note = "Keep playlists together", chevron = true) {
+                        make(app, "a folder", "Choose Create, then Folder. Nothing is made until you choose it.")
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun make(app: App, what: String, note: String) {
+    if (!app.member) app.needAccount("Log in to make $what", "Playlists and folders are kept in your Spotify library.")
+    else app.over.ask("Make $what on Spotify", "$note Opening Your Library there can pause what’s playing.", "Open Spotify") { app.visit("/collection", "Your Library") }
+}

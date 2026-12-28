@@ -1,0 +1,210 @@
+package applet
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.launch
+
+/** One screen as the shell sees it: a tab's root, or the place on top of it. */
+private data class Scene(val tab: Tab, val place: Place?, val depth: Int)
+
+private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(depth - 1), depth)
+
+/** The whole signed-in applet: screens, tabs, the player and everything that opens over them. */
+@Composable internal fun Shell(app: App) {
+    val door = rememberPlayerDoor()
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    CompositionLocalProvider(LocalApp provides app, LocalOverlay provides app.over, LocalPlayer provides app.player) {
+        Work(app)
+        Box(Modifier.fillMaxSize().background(colors.page)) {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
+                Notices(app)
+                Scenes(app, Modifier.weight(1f))
+                MessageHost(app.over)
+                if (!typing) Below(app, door)
+            }
+            FullPlayer(app.player, door, app.playerActions(door::raise, door::lower))
+            CoverPage(app)
+            Overlays(app.over)
+        }
+    }
+}
+
+/** The mini player and the tabs. Settings hide both, and the queue keeps only the player. */
+@Composable private fun Below(app: App, door: PlayerDoor) {
+    val path = app.trail.top?.path
+    val player = path !in setOf(SETTINGS, STORAGE, ABOUT)
+    val tabs = player && path != "/queue"
+    val size = Motion.state<IntSize>()
+    AnimatedVisibility(player, enter = expandVertically(size, Alignment.Top), exit = shrinkVertically(size, Alignment.Top)) {
+        MiniPlayer(app.player, door, app.host.visited, app.playerActions(door::raise, door::lower))
+    }
+    AnimatedVisibility(tabs, enter = expandVertically(size, Alignment.Top), exit = shrinkVertically(size, Alignment.Top)) { TabBar(app) }
+    val floor by animateColorAsState(if (tabs) colors.bar else if (player) Night.page else colors.page, Motion.state(), label = "floor")
+    Spacer(Modifier.fillMaxWidth().background(floor).windowInsetsBottomHeight(WindowInsets.navigationBars))
+}
+
+@Composable private fun Work(app: App) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(app) {
+        launch { app.site.run() }
+        launch { app.actions.watch() }
+        launch { app.player.run(lifecycle) }
+    }
+    SideEffect { app.player.muted = app.host.quiet }
+    val path = app.actions.subject ?: app.trail.path
+    val account = app.site.account
+    LaunchedEffect(path, account) {
+        if (path != null && path.startsWith("/") && (account == Account.Member || path in setOf("/", "/search", "/concerts") || path.startsWith("/genre/")))
+            app.site.want(path)
+    }
+    val privacy = app.actions.of(SETTINGS).firstOrNull { it.label.endsWith("private session") }?.label
+    LaunchedEffect(privacy, account) {
+        if (account != Account.Member) app.hidden = null
+        else if (privacy != null) app.hidden = privacy.startsWith("End")
+    }
+    // A place opened from a bare link learns its album from Spotify's own page when that is quicker.
+    val place = app.trail.top
+    val album = app.site.album
+    LaunchedEffect(place, album) {
+        if (place != null && album != null && place.kind == "album" && album.id == place.id && place.album == null) {
+            place.album = album
+            if (place.title.isEmpty()) place.title = album.title
+            place.failed = false
+        }
+    }
+}
+
+/** At most one line, the most urgent first. Each says what is wrong and what can be done. */
+@Composable private fun Notices(app: App) {
+    val site = app.site
+    when {
+        site.offline -> Banner("You’re offline. Showing what was here last.", Icon.Offline, "Retry") { site.reload() }
+        site.account == Account.Expired -> Banner("Spotify signed you out.", Icon.Person, "Log in") { app.host.login() }
+        app.actions.unresolved -> Banner("A change may not have reached Spotify.", Icon.Warning, "Check") { app.actions.review() }
+        site.broken -> Banner("This page stopped updating.", Icon.Warning, "Retry") { site.reload() }
+        site.notice == "cookies" -> Banner("Spotify is asking about cookies.", Icon.Info, "Answer") { app.host.website() }
+        site.notice == "offer" -> Banner("Spotify is showing an offer.", Icon.Info, "See it") { app.host.website() }
+        app.hidden == true -> Banner("Private session. Nobody sees what you play.", Icon.Hidden, "End") { app.privacy(false) }
+        else -> Banner(null)
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable private fun Scenes(app: App, modifier: Modifier) {
+    val trail = app.trail
+    val now = trail.scene()
+    val seek = remember { SeekableTransitionState(now) }
+    val scope = rememberCoroutineScope()
+    val still = reducedMotion()
+    LaunchedEffect(now) { if (seek.targetState != now || seek.currentState != now) seek.animateTo(now) }
+    BackGesture(trail.stack.isNotEmpty() || trail.tab != Tab.Home,
+        progress = { amount -> if (!still && trail.stack.isNotEmpty()) scope.launch { seek.seekTo(amount * .5f, trail.scene(trail.stack.size - 1)) } },
+        cancel = { scope.launch { seek.animateTo(trail.scene()) } }) { app.back() }
+    val transition = rememberTransition(seek, label = "screens")
+    SharedTransitionLayout(modifier.fillMaxWidth()) {
+        transition.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = {
+            val from = initialState; val to = targetState
+            when {
+                from.tab != to.tab -> Motion.tab(to.tab.ordinal > from.tab.ordinal, still)
+                to.depth > from.depth -> Motion.push(still)
+                else -> Motion.pop(still)
+            }
+        }) { scene ->
+            CompositionLocalProvider(LocalMorph provides Morph(this@SharedTransitionLayout, this)) {
+                Box(Modifier.fillMaxSize().background(colors.page)) { Screen(app, scene) }
+            }
+        }
+    }
+}
+
+@Composable private fun Screen(app: App, scene: Scene) {
+    val place = scene.place
+    if (place == null) when (scene.tab) {
+        Tab.Home -> HomeScreen(app)
+        Tab.Search -> SearchScreen(app)
+        Tab.Library -> LibraryScreen(app)
+        Tab.Create -> CreateScreen(app)
+    } else when {
+        place.path == "/" -> ShelfScreen(app, place)
+        place.path == "/queue" -> QueueScreen(app)
+        place.path == SETTINGS -> SettingsScreen(app)
+        place.path == STORAGE -> StorageScreen(app)
+        place.path == ABOUT -> AboutScreen(app)
+        !place.public -> ListScreen(app, place)
+        place.kind == "album" -> AlbumScreen(app, place)
+        place.kind == "artist" -> ArtistScreen(app, place)
+        place.kind == "episode" -> EpisodeScreen(app, place)
+        else -> ShowScreen(app, place)
+    }
+}
+
+/** The selected mark is one line that glides between the four tabs. */
+@Composable private fun TabBar(app: App) {
+    val now = app.trail.tab
+    val at = animateFloatAsState(now.ordinal.toFloat(), Motion.follow(), label = "tab")
+    val line = colors.line
+    val mark = colors.accent
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Row(Modifier.fillMaxWidth().background(colors.bar).drawBehind {
+        val wide = size.width / Tab.entries.size
+        drawRect(line, size = Size(size.width, 1.dp.toPx()))
+        val x = wide * at.value
+        drawRect(mark, Offset(if (rtl) size.width - x - wide else x, 0f), Size(wide, 2.dp.toPx()))
+    }) {
+        for (tab in Tab.entries) {
+            val on = tab == now
+            val tint by animateColorAsState(if (on) colors.accent else colors.muted, Motion.state(), label = "tint")
+            Column(Modifier.weight(1f).semantics { selected = on }.press(role = Role.Tab) { app.choose(tab) }
+                .heightIn(min = 56.dp).padding(top = 8.dp, bottom = 6.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                Glyph(tab.icon, tint, wash = on)
+                Text(tab.label, Modifier.padding(top = 2.dp), TextStyle(tint, 11.sp, if (on) FontWeight.Bold else FontWeight.Medium), maxLines = 1)
+            }
+        }
+    }
+}
+
+/** A cover at full width on the night page. */
+@Composable private fun CoverPage(app: App) {
+    val wanted = app.cover
+    var kept by remember { mutableStateOf(wanted) }
+    if (wanted != null) kept = wanted
+    val still = reducedMotion()
+    AnimatedVisibility(wanted != null, enter = fadeIn(tween(Motion.STATE)) + if (still) EnterTransition.None else scaleIn(tween(Motion.PAGE_IN, easing = Motion.Settle), .92f),
+        exit = fadeOut(tween(Motion.STATE)) + if (still) ExitTransition.None else scaleOut(tween(Motion.STATE), .95f)) {
+        val (art, title, byline) = kept ?: return@AnimatedVisibility
+        val pull = remember { mutableFloatStateOf(0f) }
+        BackGesture(wanted != null, { pull.floatValue = it }, { pull.floatValue = 0f }) { app.cover = null }
+        Column(Modifier.fillMaxSize().graphicsLayer { val s = 1f - .1f * pull.floatValue; scaleX = s; scaleY = s }
+            .background(Night.page).safeDrawingPadding()) {
+            IconButton(Icon.Close, "Close", Modifier.padding(4.dp), tint = Night.text) { app.cover = null }
+            Spacer(Modifier.weight(1f))
+            Picture(art, Modifier.fillMaxWidth().aspectRatio(1f), name = title, large = true)
+            Column(Modifier.padding(Gutter)) {
+                Text(title, style = TextStyle(Night.text, 22.sp, FontWeight.Bold, lineHeight = 28.sp))
+                if (byline.isNotEmpty()) Text(byline, style = body(Night.muted))
+            }
+            Spacer(Modifier.weight(1f))
+        }
+    }
+}

@@ -1,0 +1,133 @@
+package applet
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
+
+private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "Pop", "Hip-Hop", "Rock", "Indie",
+    "Jazz", "Classical", "Focus", "Chill", "Sleep", "Workout")
+
+@Composable internal fun SearchScreen(app: App) {
+    val search = app.search
+    val keys = LocalFocusManager.current
+    val focus = remember { FocusRequester() }
+    val open = search.focused || search.query.isNotEmpty()
+    fun leave() { keys.clearFocus(true); search.focused = false; search.clear() }
+    BackHandler(open) { leave() }
+    Column(Modifier.fillMaxSize()) {
+        if (!open) RootHeader("Search") { AccountButton(app) }
+        Row(Modifier.fillMaxWidth().padding(start = if (open) 4.dp else Gutter, end = Gutter, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (open) IconButton(Icon.Back, "Leave search", action = ::leave)
+            Field(search.query, search.kind.hint, Modifier.weight(1f), focus = focus, limit = 90,
+                submit = { keys.clearFocus(true); search.submit() }, focused = { if (it) search.focused = true }, update = search::type)
+        }
+        when {
+            search.asked.isNotEmpty() -> Results(app)
+            open -> Typing(app) { keys.clearFocus(true) }
+            else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = 24.dp)) {
+                item { Title("Browse all", Modifier.padding(top = 10.dp, bottom = 12.dp), 18) }
+                item { CategoryGrid(topics) { search.submit(it, if (it == "Podcasts") SearchKind.Shows else SearchKind.All) } }
+                item {
+                    Column(Modifier.padding(top = 20.dp)) {
+                        MenuRow("Concerts near you", icon = Icon.Calendar, chevron = true) { app.open("/concerts", "Concerts") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun ColumnScope.Typing(app: App, done: () -> Unit) {
+    val search = app.search
+    LazyColumn(Modifier.weight(1f)) {
+        if (search.recent.isNotEmpty()) item("title") { SectionTitle("Recent searches", action = "Clear") { search.forget() } }
+        items(search.recent, key = { it }) { term ->
+            MenuRow(term, Modifier.animateItem(), Icon.Clock, trailing = {
+                IconButton(Icon.Close, "Remove $term", tint = colors.muted, size = 18.dp) { search.forget(term) }
+            }) { done(); search.submit(term) }
+        }
+        item("note") {
+            Column {
+                if (search.recent.isEmpty()) Text("Search for songs, artists, podcasts, books or people. Recent searches stay until you leave the applet.",
+                    Modifier.padding(Gutter), small())
+                SwitchRow("Suggest while I type", search.suggest, "Sends each pause in your typing to Spotify.") { on ->
+                    if (!on) search.suggest = false
+                    else app.over.ask("Suggest while you type?", "Spotify receives what you’ve typed each time you pause, before you press Search.", "Turn on") { search.suggest = true }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun ColumnScope.Results(app: App) {
+    val search = app.search
+    val kinds = SearchKind.entries
+    Tabs(kinds.map { it.label }, search.kind.label) { label -> search.choose(kinds.first { it.label == label }) }
+    LazyColumn(Modifier.weight(1f), state = search.scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
+        val hits = search.hits
+        when {
+            search.loading && hits.isEmpty() -> item("wait") {
+                Column {
+                    RowBones(6)
+                    Text(search.status, Modifier.padding(horizontal = Gutter, vertical = 8.dp), small())
+                    if (search.alternative) Box(Modifier.padding(horizontal = Gutter)) { Link("Try Spotify’s other layout") { search.retry(mobile = true) } }
+                }
+            }
+            search.failed -> item("failed") {
+                Column {
+                    Empty("Search didn’t load", if (search.checking) "Reading the results you opened on Spotify…"
+                        else if (search.missed) "The applet couldn’t read the results on Spotify’s page. You can use them there."
+                        else "Spotify’s results didn’t arrive. What’s playing keeps going.",
+                        action = "Try again", second = "Search on Spotify",
+                        other = { app.host.website(PlayerPage.Search(search.asked, search.kind), "Search") }) { search.retry() }
+                    if (search.available.isNotEmpty()) Text("Spotify shows these there: " + search.available.joinToString { it.label } + ".",
+                        Modifier.padding(horizontal = 28.dp), small())
+                }
+            }
+            search.none -> item("none") {
+                Empty("Nothing for “${search.asked}”", "Check the spelling, or try fewer words.", action = if (search.kind == SearchKind.All) "" else "Search everything") { search.choose(SearchKind.All) }
+            }
+            search.kind == SearchKind.Albums || search.kind == SearchKind.Playlists -> items(app, hits.map { it.item() }, "Grid", null)
+            search.kind != SearchKind.All -> items(app, hits.map { it.item() }, "List", null)
+            hits.isEmpty() -> Unit
+            else -> {
+                item("top") { TopResult(app, hits.first().item()) }
+                for ((group, rows) in hits.drop(1).groupBy { it.group }) {
+                    item("t-$group") { SectionTitle(group, action = "See all", open = kindOf(group)?.let { { search.choose(it) } }) }
+                    items(rows.distinctBy { it.path }.take(5), key = { "$group${it.path}" }, contentType = { "row" }) { ItemRow(app, it.item(), null) }
+                }
+            }
+        }
+        if (hits.isNotEmpty()) item("foot") {
+            Box(Modifier.padding(Gutter)) { Link("See more on Spotify") { app.host.website(PlayerPage.Search(search.asked, search.kind), "Search") } }
+        }
+    }
+}
+
+private fun kindOf(group: String) = when (group) {
+    "Songs" -> SearchKind.Songs; "Artists" -> SearchKind.Artists; "Albums" -> SearchKind.Albums
+    "Playlists" -> SearchKind.Playlists; "Shows" -> SearchKind.Shows; "Books" -> SearchKind.Books
+    "Episodes" -> SearchKind.Episodes; "Profiles" -> SearchKind.Profiles; else -> null
+}
+
+@Composable private fun TopResult(app: App, item: Item) {
+    Column(Modifier.padding(horizontal = Gutter)) {
+        Title("Top result", Modifier.padding(top = 14.dp, bottom = 10.dp), 18)
+        Row(Modifier.fillMaxWidth().touched(app, item, "top").press("Open", sink = true, long = { app.menu(item) }) { app.open(item) }.background(colors.tile, colors.shape).padding(12.dp),
+            Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            Cover(item.art, 84.dp, Modifier.morphFrom(app, item, "top"), name = item.title, round = item.person)
+            Column(Modifier.weight(1f)) {
+                Label(named(item.kind), color = colors.red)
+                Title(item.title, Modifier.padding(top = 4.dp), 18)
+                if (item.creator.isNotBlank() && item.creator != named(item.kind)) Text(item.creator, style = small(), maxLines = 1)
+            }
+            if (item.kind == "track") Glyph(Icon.Play, colors.accent)
+        }
+    }
+}

@@ -1,0 +1,171 @@
+package applet
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+private val openToGuests = setOf("genre", "concerts")
+
+/** A playlist, saved songs, a profile, a folder or any other list Spotify has on a page of its own. */
+@Composable internal fun ListScreen(app: App, place: Place) {
+    val path = place.path
+    val site = app.site
+    val view = site.view(path)
+    val rows = site.page(path).rows
+    val first = rows?.firstOrNull()
+    val title = first?.heading?.ifBlank { null } ?: place.title.ifBlank { "On Spotify" }
+    val person = place.kind == "user"
+    val playable = place.kind in setOf("playlist", "collection")
+    val titled by remember { derivedStateOf { view.scroll.firstVisibleItemIndex > 0 } }
+    val picked = remember(path) { Picked() }
+    val locked = !app.member && site.account != Account.Checking && place.kind !in openToGuests
+    if (picked.on) BackHandler(true, picked::clear)
+    Column(Modifier.fillMaxSize()) {
+        val plain = !playable && !person
+        PageHeader(if (picked.on) "${picked.paths.size} selected" else if (titled || plain) title else "",
+            { if (picked.on) picked.clear() else app.back() }, cross = picked.on, line = titled || plain) {
+            if (rows != null && !picked.on) IconButton(Icon.Search, "Find in this list", chosen = view.searching) {
+                view.searching = !view.searching; view.term = ""
+            }
+        }
+        if (locked) return@Column Empty("Log in to open this", "Spotify shows this list to signed-in listeners.",
+            action = "Log in", second = "See it on Spotify", other = { app.visit(path) }) { app.host.login() }
+        if (view.searching) Field(view.term, "Name, artist or album", Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { view.term = it }
+        val all = rows.orEmpty()
+        val shown = remember(all, view.term, view.kind, view.order, view.place, view.date) { arrange(all, view) }
+        LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
+            if (!plain) item("head") { ListHead(app, place, title, first, all, picked, person, playable) }
+            if (first != null) item("tools") {
+                Column {
+                    if (first.kind == "concert") ConcertTools(app, all, view)
+                    val kinds = remember(all) { kinds(all) }
+                    if (kinds.isNotEmpty()) Choices(listOf("All") + kinds, view.kind.ifEmpty { "All" }, Gutter) {
+                        view.kind = if (it == "All" || it == view.kind) "" else it
+                    }
+                    if (first.kind != "concert") SortBar(app, all, view, grids = !playable)
+                }
+            }
+            val now = shown.indexOfFirst { app.sounding(it.path) || it.current }
+            if (now > 8 && playable) item("now") {
+                Box(Modifier.padding(horizontal = Gutter)) { Link("Show what’s playing") { view.scroll.requestScrollToItem(now + 2) } }
+            }
+            items(app, shown, if (playable) "List" else view.layout, path.takeIf { playable }, picked)
+            if (rows == null) item("wait") { Waiting(app, path) }
+            else if (shown.isEmpty()) item("none") {
+                Empty("Nothing matches", "No loaded item fits this search or filter.", action = "Clear filters") {
+                    view.term = ""; view.kind = ""; view.place = ""; view.date = ""
+                }
+            } else item("foot") { ListFoot(app, path, all.size) }
+        }
+        if (picked.on) BatchBar(app, picked)
+    }
+}
+
+@Composable private fun ListHead(app: App, place: Place, title: String, first: Item?, rows: List<Item>, picked: Picked, person: Boolean, playable: Boolean) {
+    val art = first?.cover?.ifBlank { null } ?: place.art
+    if (person) return Column(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 14.dp)) {
+        Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            Cover(art, 92.dp, Modifier.morph(place.path), name = title, round = true)
+            Column(Modifier.weight(1f)) {
+                Label("Profile", color = colors.red)
+                Title(title, Modifier.padding(top = 4.dp))
+                if (!first?.details.isNullOrBlank()) Note(first.details)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            val saved = app.actions.saved(place.path)
+            if (saved != null) Button(if (saved) "Following" else "Follow", look = Look.Outline, height = 44.dp) { app.actions.toggle(place.path, saved) }
+            if (place.path.count { it == '/' } == 2) {
+                Button("Following", look = Look.Quiet, height = 44.dp) { app.open(place.path + "/following", "Following") }
+                Button("Followers", look = Look.Quiet, height = 44.dp) { app.open(place.path + "/followers", "Followers") }
+            }
+        }
+    }
+    val kind = if (place.kind == "playlist") "Playlist" else "Your library"
+    CollectionHead(title, first?.byline.orEmpty(), first?.details.orEmpty(), art, kind, place.path,
+        icon = when (place.path) { "/collection/tracks" -> Icon.Heart; "/collection/episodes" -> Icon.Podcast; else -> null })
+    val saved = app.actions.saved(place.path)
+    val rename = app.actions.options.firstOrNull { it.rename }
+    Tools(Modifier.padding(start = 4.dp), {
+        if (saved != null) SaveMark(saved, if (saved) "Remove $title" else "Save $title", colors.ink, colors.accent, 24.dp, true) { app.actions.toggle(place.path, saved) }
+        ShareButton(place.kind, place.id, title)
+        if (rename != null) IconButton(Icon.Pencil, "Rename") { app.actions.rename(rename) }
+        if (rows.isNotEmpty() && app.member) IconButton(Icon.Select, "Select several") { picked.on = true }
+        if (place.kind == "playlist") IconButton(Icon.More, "More for $title") {
+            app.menu(Item(title, place.kind, place.path, art = art, creator = first?.byline.orEmpty()))
+        }
+    }) {
+        if (playable) {
+            val playing = app.player.now?.playing == true && rows.any { app.sounding(it.path) }
+            PlayButton(playing, if (playing) "Pause" else "Play $title", waiting = app.loading(place.path)) {
+                if (playing) app.player.send("Pause") else app.play(place.path)
+            }
+        }
+    }
+}
+
+/** The top of a collection: its cover on the left, what it is and who made it beside it. */
+@Composable internal fun CollectionHead(title: String, owner: String, details: String, art: String, eyebrow: String,
+    path: String? = null, icon: Icon? = null, cover: (() -> Unit)? = null, open: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 12.dp), Arrangement.spacedBy(16.dp), Alignment.Bottom) {
+        Box(if (cover == null) Modifier else Modifier.press("See the whole cover", action = cover)) {
+            if (icon != null && art.isEmpty()) Box(Modifier.size(144.dp).background(colors.accent, colors.shape), Alignment.Center) {
+                Glyph(icon, colors.onAccent, size = 56.dp)
+            } else Cover(art, 144.dp, Modifier.morph(path), name = title, large = true)
+        }
+        Column(Modifier.weight(1f)) {
+            Label(eyebrow, color = colors.red)
+            Title(title, Modifier.padding(vertical = 6.dp))
+            if (owner.isNotEmpty()) Box(if (open == null) Modifier else Modifier.press("Open", action = open).heightIn(min = 44.dp), Alignment.CenterStart) {
+                Text(owner, style = body(colors.accent, FontWeight.Bold), maxLines = 2)
+            }
+            if (details.isNotEmpty()) Text(details, style = small(), maxLines = 3)
+        }
+    }
+}
+
+@Composable private fun ConcertTools(app: App, rows: List<Item>, view: ListView) {
+    Column(Modifier.padding(vertical = 8.dp)) {
+        Row(Modifier.padding(horizontal = Gutter), Arrangement.spacedBy(8.dp)) {
+            Chip(view.place.ifEmpty { "Any place" }, view.place.isNotEmpty(), icon = Icon.Place) {
+                app.over.open("City or venue") {
+                    Column(Modifier.padding(Gutter), Arrangement.spacedBy(12.dp)) {
+                        Field(view.place, "City or venue", submit = app.over::close) { view.place = it }
+                        Button("Show concerts", Modifier.fillMaxWidth(), action = app.over::close)
+                    }
+                }
+            }
+            Chip(if (view.date.isEmpty()) "Any date" else shortDate(view.date), view.date.isNotEmpty(), icon = Icon.Calendar) {
+                val dates = rows.map { it.date }.filter { it.isNotBlank() }.distinct().sorted()
+                app.over.open("Date") {
+                    RadioRow("Any date", view.date.isEmpty()) { view.date = ""; app.over.close() }
+                    for (day in dates) RadioRow(shortDate(day), view.date == day) { view.date = day; app.over.close() }
+                }
+            }
+        }
+    }
+}
+
+/** The changes Spotify offers for every chosen row. */
+@Composable private fun BatchBar(app: App, picked: Picked) {
+    val actions = app.actions
+    val (done, total) = actions.chosen
+    Column(Modifier.fillMaxWidth().background(colors.bar).hairline(colors.hairline, top = true).padding(horizontal = Gutter, vertical = 8.dp)) {
+        if (total > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("$done of $total confirmed", Modifier.weight(1f), body())
+            Button("Stop", look = Look.Quiet, height = 44.dp) { actions.stopBatch() }
+        } else {
+            val labels = batchLabels.filter { label -> picked.paths.isNotEmpty() && picked.paths.all { path -> actions.of(path).any { it.label == label } } }
+            if (labels.isEmpty()) Text(if (picked.paths.isEmpty()) "Choose up to 20 rows." else "Spotify offers no change that fits all of these.",
+                Modifier.heightIn(min = 44.dp).padding(vertical = 10.dp), small())
+            else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(labels) { label -> Button(label, look = Look.Outline, height = 44.dp) { actions.batch(label, picked.paths, picked::clear) } }
+            }
+        }
+    }
+}

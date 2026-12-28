@@ -1,0 +1,215 @@
+package applet
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** Loads a place when it is shown, and again if leaving cut it short. */
+@Composable internal fun Loads(app: App, place: Place) {
+    LaunchedEffect(place, place.filled, place.loading) { if (!place.filled && !place.loading) app.catalog.show(place) }
+}
+
+@Composable internal fun Failed(app: App, place: Place, title: String) = Column {
+    Empty(title, place.reason.ifEmpty { "What’s playing keeps going." }, art = "peaks",
+        action = "Try again", second = "See it on Spotify", other = { app.visit(place.path) }) { app.catalog.show(place, again = true) }
+    if (place.alternate) Box(Modifier.padding(horizontal = 28.dp)) {
+        Link("Try Spotify’s other layout") { place.desktop = true; app.catalog.show(place, again = true) }
+    }
+}
+
+@Composable internal fun SaveButton(app: App, path: String, title: String, tint: Color = colors.ink) {
+    val saved = app.actions.saved(path)
+    if (saved != null) SaveMark(saved, if (saved) "Remove $title from your library" else "Save $title", tint, colors.accent, 24.dp, true) { app.actions.toggle(path, saved) }
+}
+
+@Composable internal fun FollowButton(app: App, path: String) {
+    val following = app.actions.saved(path) ?: return
+    Button(if (following) "Following" else "Follow", look = Look.Outline, height = 44.dp) { app.actions.toggle(path, following) }
+}
+
+@Composable internal fun AlbumScreen(app: App, place: Place) {
+    Loads(app, place)
+    val album = place.album
+    val state = place.view
+    val scroll = place.scroll
+    val titled by remember { derivedStateOf { scroll.firstVisibleItemIndex > 0 } }
+    var finding by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        PageHeader(if (titled) place.title else "", { app.back() }, line = titled) {
+            if (album != null) IconButton(Icon.Search, "Find in this album", chosen = finding) { finding = !finding; state.query = "" }
+        }
+        if (finding) Field(state.query, "Song or artist", Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { state.query = it }
+        if (place.failed && album == null) return@Column Failed(app, place, "This album didn’t load")
+        val ordered = remember(album?.tracks, state.order) {
+            val rows = album?.tracks.orEmpty().withIndex().toList()
+            when (state.order) {
+                "Title" -> rows.sortedBy { it.value.name.lowercase() }
+                "Artist" -> rows.sortedBy { it.value.artists.lowercase() }
+                "Duration" -> rows.sortedBy { row -> row.value.duration.ifEmpty { null }?.split(":")?.fold(0) { sum, x -> sum * 60 + (x.toIntOrNull() ?: 0) } ?: Int.MAX_VALUE }
+                else -> rows
+            }
+        }
+        val matches = remember(ordered, state.query) {
+            val term = state.query.trim()
+            ordered.filter { (_, track) -> track.name.contains(term, true) || track.artists.contains(term, true) }
+        }
+        val selected = remember(ordered, matches, app.site.track, album?.clipped) {
+            albumSelection(ordered, matches, app.site.track, album?.clipped == true) { it.id }
+        }
+        LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
+            item("head") {
+                Column {
+                    val artist = album?.tracks?.firstOrNull()?.credits?.firstOrNull { it.name == album.artist }
+                    val art = album?.art?.ifBlank { null } ?: place.art
+                    CollectionHead(place.title.ifEmpty { "Album" }, album?.artist ?: place.byline,
+                        album?.let { if (it.clipped) "First ${it.tracks.size} songs" else songs(it.tracks.size) }.orEmpty(), art, "Album", place.path,
+                        cover = if (art.isEmpty()) null else ({ app.cover = Triple(art, place.title, album?.artist ?: place.byline) }),
+                        open = artist?.let { { app.open("/artist/" + it.id, it.name) } })
+                    Tools(Modifier.padding(start = 4.dp), {
+                        SaveButton(app, place.path, place.title)
+                        ShareButton("album", place.id, place.title)
+                        IconButton(Icon.More, "More for ${place.title}") {
+                            app.menu(Item(place.title, "album", place.path, art = art, creator = album?.artist ?: place.byline))
+                        }
+                    }) {
+                        val playing = selected != null && app.player.now?.playing == true
+                        PlayButton(playing, if (playing) "Pause" else "Play ${place.title}", waiting = app.loading(place.path)) {
+                            if (playing) app.player.send("Pause") else app.play(place.path)
+                        }
+                    }
+                }
+            }
+            if (album == null) { item("wait") { RowBones(8, 0.dp) }; return@LazyColumn }
+            item("tools") {
+                Row(Modifier.padding(horizontal = Gutter), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    val options = listOfNotNull("Track order", "Title", "Artist", "Duration".takeIf { album.tracks.any { it.duration.isNotBlank() } })
+                    Chip(state.order, false, icon = Icon.Sort, trailing = Icon.Down) { app.over.pick("Sort by", options, state.order) { state.order = it } }
+                    if (selected != null && (selected.clearFilter || selected.position > 8)) Link("Show what’s playing") {
+                        if (selected.clearFilter) state.query = ""
+                        // The cover and the sort chip are the first two items.
+                        scroll.requestScrollToItem(2 + selected.position)
+                    }
+                }
+            }
+            items(matches, key = { (index, track) -> "$index-${track.id}" }, contentType = { "row" }) { (index, track) ->
+                val path = "/track/" + track.id
+                val item = Item(track.name, "track", path, art = album.art, creator = track.artists, duration = track.duration,
+                    explicit = track.explicit, unavailable = track.unavailable)
+                MediaRow(track.name, track.artists, Modifier.animateItem(fadeInSpec = null), art = null, number = track.number.ifBlank { (index + 1).toString() },
+                    explicit = track.explicit, current = selected?.original == index, playing = app.player.now?.playing == true,
+                    enabled = !track.unavailable, saved = app.actions.saved(path) == true,
+                    trailing = { if (track.duration.isNotBlank()) Text(track.duration, style = mono()) },
+                    menu = { app.menu(item, place.path, track.credits) }) { app.open(item, place.path) }
+            }
+            item("foot") {
+                if (matches.isEmpty()) Empty("Nothing matches", "No loaded song fits this search.", action = "Clear search") { state.query = "" }
+                else if (album.clipped) ListFoot(app, place.path, album.tracks.size, "songs loaded")
+            }
+        }
+    }
+}
+
+internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
+
+@Composable internal fun ArtistScreen(app: App, place: Place) {
+    Loads(app, place)
+    val artist = place.artist
+    val scroll = place.scroll
+    val titled by remember { derivedStateOf { scroll.firstVisibleItemIndex > 0 } }
+    val path = place.path
+    // A picture appears only once Spotify's own page has shown one for this person.
+    val art = place.art.ifBlank { app.site.page(path).rows?.firstOrNull()?.cover.orEmpty() }
+    Column(Modifier.fillMaxSize()) {
+        PageHeader(if (titled || art.isEmpty()) place.title else "", { app.back() }, line = titled)
+        if (place.failed && artist == null) return@Column Failed(app, place, "This artist didn’t load")
+        LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
+            item("head") {
+                Column {
+                    if (art.isNotEmpty()) Box(Modifier.fillMaxWidth().height(300.dp).background(Night.page)) {
+                        Picture(art, Modifier.fillMaxSize().drawWithContent {
+                            drawContent()
+                            drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to Color.Transparent, 1f to Color(0xe6231a1d)))
+                        }, name = place.title, large = true)
+                        Text(place.title, Modifier.align(Alignment.BottomStart).padding(Gutter),
+                            TextStyle(Color.White, 34.sp, FontWeight.Bold, lineHeight = 40.sp), maxLines = 3)
+                    } else Column(Modifier.padding(horizontal = Gutter, vertical = 12.dp)) {
+                        Label("Artist", color = colors.red)
+                        Text(place.title, Modifier.padding(top = 4.dp), TextStyle(colors.ink, 34.sp, FontWeight.Bold, lineHeight = 40.sp))
+                    }
+                    Tools(Modifier.padding(start = Gutter, top = 12.dp), {
+                        FollowButton(app, path)
+                        ShareButton("artist", place.id, place.title)
+                        IconButton(Icon.More, "More for ${place.title}") { app.menu(Item(place.title, "artist", path, art = art)) }
+                    }) {
+                        PlayButton(false, "Play ${place.title}", waiting = app.loading(path)) { app.play(path) }
+                    }
+                }
+            }
+            if (artist == null) { item("wait") { RowBones(6) }; return@LazyColumn }
+            if (artist.popular.isNotEmpty()) {
+                item("popular") { SectionTitle("Popular") }
+                itemsIndexed(if (place.songs) artist.popular else artist.popular.take(5), key = { _, track -> "p-" + track.id }) { index, track ->
+                    val item = Item(track.name, "track", "/track/" + track.id, creator = place.title)
+                    ItemRow(app, item, null, number = (index + 1).toString())
+                }
+                if (artist.popular.size > 5) item("songs") {
+                    Link(if (place.songs) "See fewer" else "See more", Modifier.padding(horizontal = Gutter)) { place.songs = !place.songs }
+                }
+            }
+            if (artist.albums.isNotEmpty()) item("albums") {
+                Column {
+                    SectionTitle("Discography", action = if (place.every) "Show fewer" else "See all") { place.every = !place.every }
+                    if (!place.every) LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(artist.albums, key = { it.id }) { hit -> Card(app, hit.item(), 144.dp, note = false) }
+                    }
+                }
+            }
+            if (artist.albums.isNotEmpty() && place.every) {
+                items(app, artist.albums.map { it.item() }, "Grid", null)
+                item("more") { Link("Full discography on Spotify", Modifier.padding(horizontal = Gutter)) { app.visit(path) } }
+            }
+            if (artist.bio.isNotBlank()) item("bio") {
+                Column(Modifier.padding(horizontal = Gutter)) {
+                    Title("About", Modifier.padding(top = 26.dp, bottom = 8.dp), 18)
+                    More(artist.bio)
+                }
+            }
+            people(app, "Appears with", artist.appearances)
+            people(app, "Fans also like", artist.related)
+            if (artist.popular.isEmpty() && artist.albums.isEmpty()) item("none") {
+                Empty("Nothing listed here", "Spotify’s page for this artist showed no songs or releases.", action = "See it on Spotify") { app.visit(path) }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.people(app: App, title: String, rows: List<Credit>) {
+    if (rows.isEmpty()) return
+    item(title) {
+        Column {
+            SectionTitle(title)
+            LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(rows, key = { it.id }) { Card(app, Item(it.name, "artist", "/artist/" + it.id), 116.dp, note = false) }
+            }
+        }
+    }
+}
+
+internal fun Hit.item() = Item(title, type, path, art = art, creator = byline)
+
+/** Long text, cut to a few lines until asked for. */
+@Composable internal fun More(text: String, lines: Int = 4) {
+    var all by remember(text) { mutableStateOf(false) }
+    Text(text, style = body(colors.muted), maxLines = if (all) Int.MAX_VALUE else lines)
+    if (text.length > 180) Link(if (all) "Show less" else "Show more") { all = !all }
+}

@@ -1,0 +1,98 @@
+package applet
+
+import android.net.Uri
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.*
+
+internal sealed class PlayerPage(val path: String) {
+    class Destination(path: String) : PlayerPage(path.also {
+        require(it in setOf("/", "/search", "/collection", "/content-feed", "/recently-played", "/settings", "/concerts", "/queue"))
+    })
+    class Entry(path: String) : PlayerPage(path.also { require(collectionPath.matches(it)) })
+    class Chapter(id: String, seconds: Int) : PlayerPage("/episode/" +
+        id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) } + "?t=" + seconds.also { require(it in 0..86399) })
+    class Artist(id: String) : PlayerPage("/artist/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
+    class Song(id: String) : PlayerPage("/track/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
+    class Release(id: String) : PlayerPage("/album/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
+    class Profile(id: String) : PlayerPage("/user/" + id.also {
+        require(it.matches(Regex("[A-Za-z0-9_.-]{1,80}")) && it != "." && it != "..")
+    })
+    class Search(val term: String, val kind: SearchKind, val keepPlayer: Boolean = false) : PlayerPage("/search/" + (if (kind == SearchKind.All || kind.mixedFallback) "" else kind.path + "/") + Uri.encode(term.also {
+        require(it.isNotBlank() && it != "." && it != ".." && it.length <= 90)
+    })) {
+        val mobilePath = "/search/" + (if (kind.mixedFallback) "all" else kind.path) + "/" + Uri.encode(term)
+        val desktopPath = "/search/" + Uri.encode(term) + if (kind.desktop.isEmpty()) "" else "/" + kind.desktop
+    }
+}
+
+internal val spotifyId = Regex("[A-Za-z0-9]{22}")
+
+/** One opened screen. It keeps its scroll, filter and loaded details while it is in the stack. */
+internal class Place(val path: String, title: String = "", art: String = "", byline: String = "") {
+    var title by mutableStateOf(title)
+    var art by mutableStateOf(art)
+    var byline by mutableStateOf(byline)
+    val kind = path.removePrefix("/").substringBefore('/')
+    val id = path.substringAfterLast('/')
+    val scroll = LazyListState()
+    val view = AlbumViewState()
+
+    var album by mutableStateOf<Album?>(null)
+    var artist by mutableStateOf<Discography?>(null)
+    var show by mutableStateOf<Show?>(null)
+    var notes by mutableStateOf<Notes?>(null)
+    var loading by mutableStateOf(false)
+    var failed by mutableStateOf(false)
+    /** Why Spotify's page could not be read, when the page itself says so. */
+    var reason by mutableStateOf("")
+    var book by mutableStateOf(kind == "author")
+    /** Another layout of the same page may list what this one hides. */
+    var alternate by mutableStateOf(false)
+    var desktop = false
+    /** The artist page lists every loaded release instead of a shelf of them. */
+    var every by mutableStateOf(false)
+    /** The artist page shows all its popular songs, not only the first five. */
+    var songs by mutableStateOf(false)
+
+    /** These have public details, which load without touching the player. */
+    val public get() = kind in setOf("album", "artist", "show", "episode", "author") && spotifyId.matches(id)
+    val filled get() = album != null || artist != null || show != null || notes != null
+}
+
+internal enum class Tab(val label: String, val icon: Icon) {
+    Home("Home", Icon.Home), Search("Search", Icon.Search), Library("Library", Icon.Library), Create("Create", Icon.Plus);
+
+    /** The Spotify page this tab reads, if it needs one. */
+    val path get() = when (this) { Home -> "/"; Library -> "/collection"; else -> null }
+}
+
+/** Each tab keeps its own stack, so leaving and coming back lands on the same screen. */
+internal class Trail {
+    var tab by mutableStateOf(Tab.Home); private set
+    private val stacks = Tab.entries.associateWith { mutableStateListOf<Place>() }
+
+    val stack: List<Place> get() = stacks.getValue(tab)
+    val top get() = stack.lastOrNull()
+    val under get() = stack.getOrNull(stack.size - 2)
+    val path get() = top?.path ?: tab.path
+
+    fun open(place: Place) {
+        if (top?.path == place.path) return
+        stacks.getValue(tab).add(place)
+    }
+
+    fun back(): Boolean {
+        if (stack.isEmpty()) {
+            if (tab == Tab.Home) return false
+            choose(Tab.Home)
+            return true
+        }
+        stacks.getValue(tab).removeAt(stack.lastIndex)
+        return true
+    }
+
+    fun choose(next: Tab) { tab = next }
+
+    fun root() { stacks.getValue(tab).clear() }
+    fun clear() { stacks.values.forEach { it.clear() } }
+}

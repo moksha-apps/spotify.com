@@ -1,0 +1,318 @@
+package applet
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/** What the player needs from the activity around it. */
+internal class PlayerActions(
+    val remaining: Int, val timer: (Int) -> Unit, val quiet: Boolean, val unmute: () -> Unit,
+    val site: () -> Unit, val queue: (() -> Unit)?, val about: (TransportState) -> Unit,
+)
+
+/** How far the full player is open, from 0 (a bar above the tabs) to 1. One value moves everything. */
+internal class PlayerDoor(private val scope: CoroutineScope) {
+    val open = Animatable(0f)
+    var tall by mutableIntStateOf(1)
+    var small by mutableStateOf(Rect.Zero)
+    var large by mutableStateOf(Rect.Zero)
+    val shut by derivedStateOf { open.value == 0f }
+    val full by derivedStateOf { open.value > .5f }
+    val between by derivedStateOf { open.value > 0f && open.value < 1f }
+
+    fun raise() { scope.launch { open.animateTo(1f, Motion.follow()) } }
+    fun lower() { scope.launch { open.animateTo(0f, Motion.follow()) } }
+    fun drag(by: Float) { scope.launch { open.snapTo((open.value - by / tall).coerceIn(0f, 1f)) } }
+    fun set(value: Float) { scope.launch { open.snapTo(value) } }
+    fun release(speed: Float) {
+        val up = if (kotlin.math.abs(speed) > 900f) speed < 0 else open.value > .5f
+        scope.launch { open.animateTo(if (up) 1f else 0f, Motion.follow(), initialVelocity = -speed / tall) }
+    }
+}
+
+@Composable internal fun rememberPlayerDoor(): PlayerDoor {
+    val scope = rememberCoroutineScope()
+    return remember { PlayerDoor(scope) }
+}
+
+@Composable private fun Modifier.pull(door: PlayerDoor) = draggable(rememberDraggableState { door.drag(it) },
+    Orientation.Vertical, onDragStopped = { door.release(it) })
+
+/** The night bar above the tabs. It is the same surface that becomes the full player. */
+@Composable internal fun MiniPlayer(player: Player, door: PlayerDoor, visited: Boolean, actions: PlayerActions) {
+    val now = player.now
+    val elsewhere = now == null && player.devices.output != Output.Unspecified
+    if (now == null && !elsewhere && !visited && !player.unknown) return
+    Column(Modifier.fillMaxWidth().background(Night.page)) {
+        val moved = animateFloatAsState(if (now == null) 0f else now.at / now.length.toFloat(),
+            tween(if (now?.playing == true) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
+        if (now != null) Canvas(Modifier.fillMaxWidth().height(3.dp)) {
+            drawRect(Night.line); drawRect(Night.accent, size = Size(size.width * moved.value, size.height))
+        }
+        val note = when {
+            player.uncertain || player.unknown -> "Check the last change in Spotify"
+            actions.quiet -> "Sound is off for this applet"
+            now == null -> player.devices.output.detail
+            actions.remaining > 0 -> "Stops in ${actions.remaining} min"
+            now.byline.isNotEmpty() -> now.byline
+            else -> "${now.elapsed} of ${now.duration}"
+        }
+        Row(Modifier.fillMaxWidth().then(if (now == null) Modifier else Modifier.pull(door))
+            .press(if (now == null) "Open the Spotify player" else "Open the player", sink = false) {
+                if (now == null) actions.site() else door.raise()
+            }.heightIn(min = 61.dp).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (now != null) Box(Modifier.size(44.dp).onGloballyPositioned { if (door.shut) door.small = it.boundsInRoot() }
+                .graphicsLayer { alpha = if (door.shut) 1f else 0f }) { Cover(now.cover, 44.dp, name = now.title) }
+            else Glyph(if (elsewhere) Icon.Speaker else Icon.Note, Night.accent, Modifier.padding(horizontal = 10.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                AnimatedContent(now?.title?.ifBlank { "Now playing" } ?: player.devices.output.title,
+                    transitionSpec = { Motion.swap() }, label = "title") {
+                    Text(it, style = TextStyle(Night.text, 14.sp, FontWeight.Bold, lineHeight = 18.sp), maxLines = 1)
+                }
+                Text(note, style = small(Night.muted), maxLines = 1)
+            }
+            when {
+                player.unknown -> IconButton(Icon.Close, "Dismiss", tint = Night.muted) { player.dismiss() }
+                now != null && now.playing -> IconButton(Icon.Pause, "Pause", tint = Night.text, enabled = player.can("Pause")) { player.send("Pause") }
+                now != null && (now.resume || player.pending) -> IconButton(Icon.Play, "Play", tint = Night.text,
+                    enabled = player.can("Play")) { player.send("Play") }
+                else -> IconButton(Icon.Out, "Open the Spotify player", tint = Night.text, action = actions.site)
+            }
+        }
+    }
+}
+
+/** The full player. It slides out of the bar, and the cover travels between the two. */
+@Composable internal fun FullPlayer(player: Player, door: PlayerDoor, actions: PlayerActions) {
+    val latest = player.now
+    var kept by remember { mutableStateOf(latest) }
+    if (latest != null) kept = latest
+    LaunchedEffect(latest == null) { if (latest == null && !door.shut) door.lower() }
+    val still = reducedMotion()
+    Box(Modifier.fillMaxSize().onSizeChanged { door.tall = it.height.coerceAtLeast(1) }) {
+        val now = kept
+        if (door.shut || now == null) return@Box
+        BackGesture(true, { if (!still) door.set(1f - it * .25f) }, door::raise, door::lower)
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            if (still) alpha = door.open.value else translationY = size.height * (1f - door.open.value)
+        }.background(Night.page).pointerInput(Unit) { detectTapGestures { } }
+            .semantics { paneTitle = "Player" }) { NightPage(player, now, door, actions) }
+        // While the page moves, one floating copy of the cover stands in for both.
+        if (door.between && !still && door.small != Rect.Zero && door.large != Rect.Zero) {
+            val density = LocalDensity.current
+            Box(Modifier.graphicsLayer {
+                val at = lerp(door.small, door.large, door.open.value)
+                translationX = at.left; translationY = at.top
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = at.width / door.large.width; scaleY = scaleX
+            }) { Cover(now.cover, with(density) { door.large.width.toDp() }, name = now.title, large = true) }
+        }
+    }
+}
+
+@Composable private fun NightPage(player: Player, now: TransportState, door: PlayerDoor, actions: PlayerActions) {
+    val over = LocalOverlay.current
+    var scrub by remember(now.generation) { mutableStateOf<Float?>(null) }
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+        val short = maxHeight < 640.dp
+        val side = minOf(maxWidth - 48.dp, maxOf(maxHeight - 356.dp, maxHeight * .36f), 420.dp)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth().pull(door).heightIn(min = 56.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(Icon.Down, "Close the player", tint = Night.text, action = door::lower)
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (now.episode) "Playing an episode" else "Playing a song", style = small(Night.muted))
+                    Text(player.devices.output.title.takeIf { player.devices.output == Output.Here } ?: "On this phone",
+                        style = small(Night.text, FontWeight.Bold))
+                }
+                IconButton(Icon.More, "More for ${now.title}", tint = Night.text) { actions.about(now) }
+            }
+            Box(Modifier.pull(door).padding(top = 8.dp).size(side).onGloballyPositioned {
+                if (door.open.value == 1f || door.large == Rect.Zero) door.large = it.boundsInRoot()
+                    .let { at -> at.translate(0f, -(1f - door.open.value) * door.tall) }
+            }, contentAlignment = Alignment.Center) {
+                Box(Modifier.graphicsLayer { alpha = if (door.between && door.small != Rect.Zero) 0f else if (scrub != null) .12f else 1f }) {
+                    AnimatedContent(now.cover to now.title, transitionSpec = { Motion.swap() }, label = "cover") { (art, name) ->
+                        Cover(art, side, name = name, large = true)
+                    }
+                }
+                scrub?.let { at ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(clock((at * now.length).toInt()), style = TextStyle(Night.text, 44.sp, fontFamily = Mono))
+                        Text("of ${now.duration}", style = mono(Night.muted))
+                    }
+                }
+            }
+            Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(horizontal = 24.dp)) {
+                AnimatedContent(now.title to now.byline, Modifier.padding(top = 20.dp), transitionSpec = { Motion.swap() }, label = "song") { (title, by) ->
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(title.ifBlank { "Now playing" }, Modifier.semantics { heading() },
+                            TextStyle(Night.text, 22.sp, FontWeight.Bold, lineHeight = 28.sp), maxLines = 2)
+                        if (by.isNotEmpty()) Text(by, Modifier.padding(top = 2.dp), body(Night.muted), maxLines = 1)
+                    }
+                }
+                if (actions.remaining > 0) Row(Modifier.padding(top = 10.dp).press("Change the sleep timer") { sleepSheet(over, actions) },
+                    Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    Glyph(Icon.Moon, Night.accent, size = 16.dp)
+                    Text("Stops in ${actions.remaining} min", style = mono(Night.accent))
+                }
+                Timeline(now, player.can("Seek"), scrub, { scrub = it }) { player.send("Seek:$it") }
+                Controls(player, now)
+                Trouble(player, actions)
+            }
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().widthIn(max = 460.dp).padding(horizontal = 12.dp).padding(top = 12.dp, bottom = 4.dp)
+                .hairline(Night.line, true).padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).press("Choose where it plays") { deviceSheet(over, player, actions) }
+                    .heightIn(min = 48.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Glyph(if (player.devices.output == Output.Here) Icon.Phone else Icon.Device, Night.accent, size = 20.dp)
+                    Text(if (player.devices.output == Output.Here) "This phone" else "Devices", style = small(Night.accent, FontWeight.Bold), maxLines = 1)
+                }
+                if (now.episode && now.speeds.isNotEmpty()) Box(Modifier.semantics { contentDescription = "Speed, ${now.rate} times" }
+                    .press(null, player.can("Speed")) { speedSheet(over, player) }.size(48.dp), contentAlignment = Alignment.Center) {
+                    Text("${now.rate}×", style = TextStyle(Night.text, 14.sp, FontWeight.Bold))
+                }
+                IconButton(Icon.Moon, "Sleep timer", tint = if (actions.remaining > 0) Night.accent else Night.text, size = 22.dp) { sleepSheet(over, actions) }
+                ShareButton(if (now.episode) "episode" else "track", now.item, now.title, Night.text)
+                actions.queue?.let { IconButton(Icon.Queue, "Queue", tint = Night.text, size = 22.dp, action = it) }
+            }
+        }
+    }
+}
+
+/** A bar with a square handle. It follows the finger and only asks the site to move on release. */
+@Composable private fun Timeline(now: TransportState, enabled: Boolean, scrub: Float?, drag: (Float?) -> Unit, seek: (Int) -> Unit) {
+    val moved = animateFloatAsState(now.at / now.length.toFloat(),
+        tween(if (now.playing) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
+    val held by rememberUpdatedState(scrub)
+    val length by rememberUpdatedState(now.length)
+    val haptic = LocalHapticFeedback.current
+    val grow = animateFloatAsState(if (scrub == null) 1f else 1.5f, Motion.state(), label = "handle")
+    fun commit(at: Float) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); seek((at * length).toInt().coerceIn(0, length - 1)) }
+    Column(Modifier.padding(top = 14.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(44.dp).semantics {
+            contentDescription = "Position"; stateDescription = "${now.elapsed} of ${now.duration}"
+            progressBarRangeInfo = ProgressBarRangeInfo(now.at.toFloat(), 0f..now.length.toFloat())
+            if (enabled) setProgress { seek(it.toInt()); true }
+        }.then(if (!enabled) Modifier else Modifier.pointerInput(now.generation) {
+            detectTapGestures { commit((it.x / size.width).coerceIn(0f, 1f)) }
+        }.pointerInput(now.generation) {
+            detectHorizontalDragGestures({ drag((it.x / size.width).coerceIn(0f, 1f)) },
+                { held?.let(::commit); drag(null) }, { drag(null) }) { change, by ->
+                change.consume(); drag(((held ?: 0f) + by / size.width).coerceIn(0f, 1f))
+            }
+        })) {
+            val at = scrub ?: moved.value
+            val line = 4.dp.toPx(); val y = size.height / 2; val knob = 12.dp.toPx() * grow.value
+            drawRect(Night.line, Offset(0f, y - line / 2), Size(size.width, line))
+            drawRect(Night.accent, Offset(0f, y - line / 2), Size(size.width * at, line))
+            if (enabled) drawRect(Color.White, Offset((size.width * at - knob / 2).coerceIn(0f, size.width - knob), y - knob / 2), Size(knob, knob))
+        }
+        Row(Modifier.fillMaxWidth()) {
+            Text(scrub?.let { clock((it * now.length).toInt()) } ?: now.elapsed, Modifier.weight(1f), mono(Night.muted))
+            Text(now.duration, style = mono(Night.muted))
+        }
+    }
+}
+
+@Composable private fun Controls(player: Player, now: TransportState) {
+    fun on(label: String) = label.contains("Disable", true) || label.contains("off", true)
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        val shuffled = on(now.shuffle)
+        // The site names what a press will do, so "Turn off" means it is on now.
+        if (now.shuffle.isNotBlank()) IconButton(Icon.Shuffle, now.shuffle, tint = if (shuffled) Night.accent else Night.text,
+            enabled = player.can("Shuffle"), chosen = shuffled) { player.send("Shuffle") } else Spacer(Modifier.size(48.dp))
+        IconButton(if (now.rewind > 0) Icon.Rewind15 else Icon.Previous, if (now.rewind > 0) "Back ${now.rewind} seconds" else "Previous",
+            tint = Night.text, size = 30.dp, target = 56.dp, enabled = player.can("Previous"),
+            seconds = now.rewind.takeIf { it > 0 }?.toString()) { player.send("Previous") }
+        PlayButton(now.playing, if (now.playing) "Pause" else "Play", 72.dp, Night.accent, Night.onAccent) {
+            player.send(if (now.playing) "Pause" else "Play")
+        }
+        IconButton(if (now.forward > 0) Icon.Forward15 else Icon.Next, if (now.forward > 0) "Forward ${now.forward} seconds" else "Next",
+            tint = Night.text, size = 30.dp, target = 56.dp, enabled = player.can("Next"),
+            seconds = now.forward.takeIf { it > 0 }?.toString()) { player.send("Next") }
+        val repeats = now.repeat.isNotBlank() && !now.repeat.matches(Regex("(?i)(enable|turn on) repeat( all)?|repeat all"))
+        if (now.repeat.isNotBlank()) IconButton(if (repeats && !on(now.repeat)) Icon.Repeat else if (repeats) Icon.RepeatOne else Icon.Repeat,
+            now.repeat, tint = if (repeats) Night.accent else Night.text, enabled = player.can("Repeat"), chosen = repeats) { player.send("Repeat") }
+        else Spacer(Modifier.size(48.dp))
+    }
+}
+
+/** Says why the controls are off, with the way forward. Silent when all is well. */
+@Composable private fun Trouble(player: Player, actions: PlayerActions) {
+    val now = player.now
+    val (text, action) = when {
+        actions.quiet -> "Sound is off for this applet." to "Turn on"
+        player.uncertain -> "Spotify hasn’t confirmed the last change. Check it on the original page." to "See original"
+        now != null && !now.playing && !now.resume && !player.pending -> "Paused. Start it again on the original page." to "See original"
+        else -> return
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp).border(1.dp, Night.line, colors.shape).padding(start = 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f).padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }, small(Night.text))
+        Box(Modifier.press(null, action = if (actions.quiet) actions.unmute else actions.site).heightIn(min = 48.dp)
+            .padding(horizontal = 14.dp), contentAlignment = Alignment.Center) { Text(action, style = small(Night.accent, FontWeight.Bold)) }
+    }
+}
+
+internal fun speedSheet(over: Overlay, player: Player) = over.open("Speed") {
+    val now = player.now
+    if (now == null) Note("Nothing is playing.", Modifier.padding(Gutter))
+    else for (speed in now.speeds.sortedBy { it.toDoubleOrNull() ?: 0.0 })
+        RadioRow("$speed×", speed == now.rate) { if (speed != now.rate) player.send("Speed:$speed"); over.close() }
+}
+
+internal fun sleepSheet(over: Overlay, actions: PlayerActions) = over.open("Sleep timer") {
+    if (actions.remaining > 0) MenuRow("Turn off", icon = Icon.Close, note = "Stops in ${actions.remaining} min") { actions.timer(0); over.close() }
+    for (minutes in listOf(5, 15, 30, 45, 60)) MenuRow(if (minutes == 60) "1 hour" else "$minutes minutes") {
+        actions.timer(minutes); over.close(); over.say("Playback stops in $minutes minutes", "Undo") { actions.timer(0) }
+    }
+    Text("It pauses this phone only. Leaving the applet cancels the timer and pauses playback.",
+        Modifier.padding(Gutter), small())
+}
+
+internal fun deviceSheet(over: Overlay, player: Player, actions: PlayerActions) = over.open("Play on") {
+    val output = player.devices.output
+    MenuRow(if (output == Output.Here) "This phone" else output.title, icon = if (output == Output.Here) Icon.Phone else Icon.Speaker,
+        note = output.detail, trailing = { if (output.allowsClock && player.now?.playing == true) Playing(true, colors.accent) })
+    if (player.devices.hint.isNotEmpty()) Text(player.devices.hint, Modifier.padding(Gutter), small())
+    MenuRow("Choose a device on Spotify’s page", icon = Icon.Out, line = false) { over.close(); actions.site() }
+}

@@ -1,0 +1,145 @@
+package applet
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+/** A podcast, an audiobook or an author. Spotify uses one kind of page for all three. */
+@Composable internal fun ShowScreen(app: App, place: Place) {
+    Loads(app, place)
+    val show = place.show
+    val book = show?.book
+    val view = app.site.view(place.path)
+    val scroll = place.scroll
+    val author = place.kind == "author"
+    val titled by remember { derivedStateOf { scroll.firstVisibleItemIndex > 0 } }
+    // A signed-in page also carries dates, lengths and how far each part was heard.
+    val live = app.site.page(place.path).rows.orEmpty().filter { it.kind == "episode" || it.kind == "chapter" }
+    Column(Modifier.fillMaxSize()) {
+        PageHeader(if (titled) place.title else "", { app.back() }, line = titled) {
+            if (show != null) IconButton(Icon.Search, "Find in this list", chosen = view.searching) { view.searching = !view.searching; view.term = "" }
+        }
+        if (view.searching) Field(view.term, if (author) "Find a book" else if (place.book) "Find a chapter" else "Find an episode",
+            Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { view.term = it }
+        if (place.failed && show == null && live.isEmpty()) return@Column Failed(app, place, if (place.book) "This book didn’t load" else "This show didn’t load")
+        val rows = remember(show, live, view.term, view.order) {
+            val all = live.ifEmpty {
+                book?.rows?.map { Item(it.title, it.path.split('/')[1], it.path, section = if (author) "Audiobooks" else "", chapter = !author, art = place.art) }
+                    ?: show?.episodes.orEmpty().map { Item(it.title, "episode", "/episode/" + it.id, art = place.art) }
+            }
+            arrange(all, view).let { if (view.order == "Oldest first") it.reversed() else it }
+        }
+        LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
+            item("head") {
+                Column {
+                    if (place.book && !author) Column(Modifier.fillMaxWidth().padding(Gutter), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Cover(place.art, 190.dp, Modifier.morph(place.path), name = place.title, large = true)
+                        Title(place.title.ifEmpty { "Audiobook" }, Modifier.padding(top = 16.dp))
+                        for (credit in book?.authors.orEmpty()) Link(credit.title) { app.open(credit.path, credit.title) }
+                    } else CollectionHead(place.title.ifEmpty { if (author) "Author" else "Podcast" }, place.byline, "", place.art, if (author) "Author" else "Podcast", place.path)
+                    if (!author) Tools(Modifier.padding(start = if (place.book) 4.dp else Gutter), {
+                        if (place.book) SaveButton(app, place.path, place.title) else FollowButton(app, place.path)
+                        ShareButton("show", place.id, place.title)
+                        IconButton(Icon.More, "More for ${place.title}") {
+                            app.menu(Item(place.title, "show", place.path, art = place.art, section = if (place.book) "Audiobook" else ""))
+                        }
+                    }) {
+                        val next = live.firstOrNull { val heard = it.heard; heard != null && heard > 0f && heard < 1f }
+                        if (next != null) Button("Continue", icon = Icon.Play, busy = app.loading(next.path)) { app.play(place.path, next.path) }
+                        else PlayButton(false, "Play ${place.title}", waiting = app.loading(place.path)) { app.play(place.path) }
+                    }
+                    if (!show?.rating.isNullOrBlank()) Row(Modifier.padding(horizontal = Gutter, vertical = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                        Glyph(Icon.StarFull, colors.accent, size = 18.dp); Text(show.rating, style = small(colors.ink))
+                    }
+                    if (!show?.description.isNullOrBlank()) Column(Modifier.padding(horizontal = Gutter, vertical = 6.dp)) { More(show.description, 3) }
+                    if (book?.sample?.isNotEmpty() == true) Text("Spotify lists a ${book.sample}. The full book may not be in your plan.",
+                        Modifier.padding(horizontal = Gutter, vertical = 6.dp), small())
+                }
+            }
+            if (rows.isEmpty() && show == null) { item("wait") { RowBones(6) }; return@LazyColumn }
+            item("tools") {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 8.dp), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+                    Title(if (author) "Audiobooks" else if (place.book) "Chapters" else "Episodes", size = 18)
+                    if (!author) Chip(view.order.ifEmpty { SITE_ORDER }, false, icon = Icon.Sort, trailing = Icon.Down) {
+                        app.over.pick("Sort by", listOf(SITE_ORDER, "Oldest first", "Name"), view.order.ifEmpty { SITE_ORDER }) { view.order = it }
+                    }
+                }
+            }
+            items(keyed(rows), key = { it.first }, contentType = { "row" }) { (_, row) ->
+                // The page already names the show, so each episode says when it came out and how long it is.
+                val item = if (row.kind != "episode") row else row.copy(creator = listOf(shortDate(row.date), row.duration).filter { it.isNotBlank() }.joinToString(" · "))
+                ItemRow(app, item, place.path.takeIf { !author }, Modifier.animateItem(fadeInSpec = null), compact = place.book && !author,
+                    trailing = if (item.kind != "episode") null else ({
+                        IconButton(if (app.sounding(item.path)) Icon.Pause else Icon.Play, "Play ${item.title}", tint = colors.accent) { app.play(place.path, item.path) }
+                    }))
+            }
+            item("foot") {
+                if (rows.isEmpty()) Empty("Nothing matches", "Try another word, or see the full list on Spotify.", action = "See it on Spotify") { app.visit(place.path) }
+                else ListFoot(app, place.path, rows.size)
+            }
+        }
+    }
+}
+
+@Composable internal fun EpisodeScreen(app: App, place: Place) {
+    Loads(app, place)
+    val notes = place.notes
+    var tab by remember(place) { mutableStateOf("Description") }
+    val titled by remember { derivedStateOf { place.scroll.firstVisibleItemIndex > 0 } }
+    val playing = app.sounding(place.path) || (app.player.now?.playing == true && app.player.now?.title == place.title)
+    Column(Modifier.fillMaxSize()) {
+        PageHeader(if (titled) place.title else "", { app.back() }, line = titled)
+        if (place.failed && notes == null) return@Column Failed(app, place, "This episode didn’t load")
+        LazyColumn(Modifier.weight(1f), state = place.scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
+            item("head") {
+                Column(Modifier.padding(horizontal = Gutter)) {
+                    Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                        Cover(place.art, 104.dp, Modifier.morph(place.path), name = place.title, large = true)
+                        Column(Modifier.weight(1f)) {
+                            Label("Episode", color = colors.red)
+                            Title(place.title.ifEmpty { "Episode" }, Modifier.padding(vertical = 4.dp), 18)
+                            if (place.byline.isNotEmpty()) Text(place.byline, style = small(colors.accent), maxLines = 1)
+                            if (!notes?.meta.isNullOrEmpty()) Text(notes.meta, style = mono())
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(if (playing) "Pause" else "Play", icon = if (playing) Icon.Pause else Icon.Play, busy = app.loading(place.path)) {
+                            if (playing) app.player.send("Pause") else app.play(place.path)
+                        }
+                        SaveButton(app, place.path, place.title)
+                        ShareButton("episode", place.id, place.title)
+                        IconButton(Icon.More, "More for ${place.title}") { app.menu(Item(place.title, "episode", place.path, art = place.art, creator = place.byline)) }
+                    }
+                }
+            }
+            if (notes == null) { item("wait") { RowBones(4, 0.dp) }; return@LazyColumn }
+            val tabs = listOfNotNull("Description", "Chapters".takeIf { notes.chapters.isNotEmpty() }, "Transcript".takeIf { notes.transcript.isNotEmpty() })
+            if (tabs.size > 1) item("tabs") { Tabs(tabs, tab) { tab = it } }
+            when (tab) {
+                "Description" -> item("text") {
+                    Column(Modifier.padding(Gutter)) {
+                        if (notes.summary.isBlank()) Note("Spotify shows no description for this episode.") else More(notes.summary, 12)
+                    }
+                }
+                else -> items(if (tab == "Chapters") notes.chapters else notes.transcript, key = { "$tab-${it.seconds}" }) { cue ->
+                    MenuRow(cue.label, value = clock(cue.seconds)) { seek(app, place, cue, playing) }
+                }
+            }
+            item("foot") {
+                Box(Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { Link("See transcript and comments on Spotify") { app.visit(place.path) } }
+            }
+        }
+    }
+}
+
+/** Moves the player when this episode is on it. Otherwise Spotify's page opens at that moment. */
+private fun seek(app: App, place: Place, cue: Cue, playing: Boolean) {
+    if (playing && app.player.can("Seek:${cue.seconds}")) app.player.send("Seek:${cue.seconds}")
+    else app.over.ask("Open at ${clock(cue.seconds)}?", "Spotify’s own page opens at this moment. It stops what’s playing now.", "Open") {
+        app.host.website(PlayerPage.Chapter(place.id, cue.seconds), place.title)
+    }
+}

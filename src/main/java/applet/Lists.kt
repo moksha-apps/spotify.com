@@ -1,0 +1,158 @@
+package applet
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+internal const val SITE_ORDER = "Spotify’s order"
+internal val layouts = listOf("List", "Compact", "Grid", "Small grid")
+
+internal fun orders(rows: List<Item>) = listOfNotNull(SITE_ORDER, "Name",
+    "Creator".takeIf { rows.any { it.creator.isNotBlank() } },
+    "Album".takeIf { rows.any { it.album.isNotBlank() } },
+    "Date added".takeIf { rows.any { it.date.isNotBlank() } },
+    "Duration".takeIf { rows.any { it.duration.isNotBlank() } })
+
+private fun Item.group() = when {
+    !chapter || progress.isBlank() -> ""
+    progress == "Completed" || progress == "100%" -> "Finished"
+    progress == "0%" -> "Not started"
+    else -> "In progress"
+}
+
+/** The filters this list can use, named as they read on a chip. */
+internal fun kinds(rows: List<Item>): List<String> {
+    if (rows.any { it.chapter }) return rows.map { it.group() }.filter { it.isNotEmpty() }.distinct()
+    val names = rows.map { plural(it.kind, it.book) }.distinct()
+    return (if (names.size > 1) names else emptyList()) +
+        listOfNotNull("Collaborators".takeIf { rows.any { it.kind == "user" && it.creator == "Collaborator" } })
+}
+
+internal fun plural(kind: String, book: Boolean = false) = when {
+    book -> "Audiobooks"
+    kind == "show" -> "Podcasts"
+    kind == "track" -> "Songs"
+    kind == "user" -> "Profiles"
+    kind == "collection" -> "Playlists"
+    else -> named(kind) + "s"
+}
+
+internal fun arrange(rows: List<Item>, view: ListView): List<Item> {
+    val term = view.term.trim()
+    val kept = rows.filter {
+        val kind = view.kind
+        (kind.isEmpty() || plural(it.kind, it.book) == kind || it.group() == kind ||
+            (kind == "Collaborators" && it.kind == "user" && it.creator == "Collaborator")) &&
+            (view.mine.isEmpty() || it.owned == (view.mine == "By you")) &&
+            (view.place.isBlank() || it.venue.contains(view.place.trim(), true)) &&
+            (view.date.isEmpty() || it.date == view.date) &&
+            (term.isEmpty() || it.title.contains(term, true) || it.creator.contains(term, true) || it.album.contains(term, true))
+    }
+    return when (view.order) {
+        "Name" -> kept.sortedBy { it.title.lowercase() }
+        "Creator" -> kept.sortedBy { it.creator.lowercase() }
+        "Album" -> kept.sortedBy { it.album.lowercase() }
+        "Date added" -> kept.sortedByDescending { it.date }
+        "Duration" -> kept.sortedBy { it.length }
+        else -> kept
+    }
+}
+
+/** A list may hold the same song twice, so each row's key also counts its copies. */
+internal fun keyed(rows: List<Item>): List<Pair<String, Item>> {
+    val seen = HashMap<String, Int>()
+    return rows.map { item ->
+        val name = item.path.ifEmpty { item.title }
+        val copy = seen.merge(name, 1, Int::plus)
+        "$name#$copy" to item
+    }
+}
+
+/** Rows chosen for one change. */
+internal class Picked {
+    var on by mutableStateOf(false)
+    var paths by mutableStateOf(emptyList<String>())
+    fun toggle(path: String) { paths = if (path in paths) paths - path else if (paths.size < 20) paths + path else paths }
+    fun clear() { on = false; paths = emptyList() }
+}
+
+/** One loaded row, wherever it appears. A tap plays or opens it, a long press or the dots open its menu. */
+@Composable internal fun ItemRow(app: App, item: Item, from: String?, modifier: Modifier = Modifier, compact: Boolean = false,
+    number: String? = null, picked: Picked? = null, trailing: (@Composable RowScope.() -> Unit)? = null) {
+    val current = app.sounding(item.path) || item.current
+    val choosing = picked?.on == true
+    val spot = "row" + item.section
+    MediaRow(item.title, item.note, modifier.touched(app, item, spot), travel = Modifier.morphFrom(app, item, spot), art = if (compact || number != null) null else item.art, round = item.person,
+        number = number, explicit = item.explicit, current = current, playing = app.player.now?.playing == true,
+        enabled = !item.unavailable, line = compact, saved = app.actions.saved(item.path) == true,
+        progress = item.heard?.takeIf { it > 0f && it < 1f },
+        lead = if (choosing) ({ Box(Modifier.size(50.dp), Alignment.Center) { CheckMark(item.path in picked.paths) } }) else null,
+        trailing = trailing ?: if (item.duration.isEmpty()) null else ({ Text(item.duration, Modifier.padding(horizontal = 4.dp), mono()) }),
+        menu = if (choosing || item.path.isEmpty()) null else ({ app.menu(item, from) }),
+        open = if (item.path.isEmpty()) null else ({ if (choosing) picked.toggle(item.path) else app.open(item, from) }))
+}
+
+/** A cover with its name under it, for shelves and grids. */
+@Composable internal fun Card(app: App, item: Item, size: Dp, modifier: Modifier = Modifier, note: Boolean = true) {
+    val spot = "card" + item.section
+    Column(modifier.width(size).touched(app, item, spot).press("Open", sink = true, long = { app.menu(item) }) { app.open(item) },
+        horizontalAlignment = if (item.person) Alignment.CenterHorizontally else Alignment.Start) {
+        Cover(item.art, size, Modifier.morphFrom(app, item, spot), name = item.title, round = item.person, large = size > 160.dp)
+        Text(item.title, Modifier.padding(top = 8.dp), body(weight = FontWeight.Medium), maxLines = 2)
+        if (note) Text(item.creator.ifBlank { named(item.kind) }, style = small(), maxLines = 1)
+    }
+}
+
+internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, from: String?, picked: Picked? = null) {
+    if (layout == "Grid" || layout == "Small grid") {
+        val columns = if (layout == "Grid") 2 else 3
+        items(keyed(rows).chunked(columns), key = { it.first().first }) { group ->
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp)) {
+                val side = (maxWidth - 12.dp * (columns - 1)) / columns
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for ((_, item) in group) Card(app, item, side, note = columns == 2)
+                }
+            }
+        }
+    } else items(keyed(rows), key = { it.first }, contentType = { "row" }) { (_, item) ->
+        ItemRow(app, item, from, Modifier.animateItem(fadeInSpec = null), layout == "Compact", picked = picked)
+    }
+}
+
+/** What stands where a list should be: still loading, blocked by playback, or not readable. */
+@Composable internal fun Waiting(app: App, path: String, bones: @Composable () -> Unit = { RowBones() }) {
+    val page = app.site.page(path)
+    when {
+        app.site.offline -> Empty("You’re offline", "This loads when you’re connected again.", art = "sleep", action = "Try again") { app.site.want(path, true) }
+        page.held -> Empty("Spotify kept its page open", "Opening this list would stop what’s playing. You can wait until the music ends.",
+            action = "Open it anyway") { app.site.want(path, true) }
+        page.stuck || app.site.broken -> Empty("This didn’t load", "Spotify opened the page, but the applet found no list it can read. What’s playing keeps going.",
+            action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.reload(); app.site.want(path, false) }
+        else -> bones()
+    }
+}
+
+/** The order, layout and filter controls above a list. */
+@Composable internal fun SortBar(app: App, rows: List<Item>, view: ListView, grids: Boolean = true) {
+    Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Chip(view.order.ifEmpty { SITE_ORDER }, false, icon = Icon.Sort, trailing = Icon.Down) {
+            app.over.pick("Sort by", orders(rows), view.order.ifEmpty { SITE_ORDER }) { view.order = it; view.scroll.requestScrollToItem(0) }
+        }
+        Spacer(Modifier.weight(1f))
+        if (grids) IconButton(when (view.layout) { "Compact" -> Icon.Lines; "Grid" -> Icon.Grid; "Small grid" -> Icon.SmallGrid; else -> Icon.List },
+            "Layout: ${view.layout}", size = 22.dp) { app.over.pick("Layout", layouts, view.layout) { view.layout = it } }
+    }
+}
+
+/** Only the rows Spotify has drawn are here. The rest of a long list is on its page. */
+@Composable internal fun ListFoot(app: App, path: String, count: Int, noun: String = "loaded") {
+    Column(Modifier.fillMaxWidth().padding(Gutter)) {
+        Text("$count $noun", style = mono())
+        Link("See the full list on Spotify") { app.visit(path) }
+    }
+}
