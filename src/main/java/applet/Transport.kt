@@ -69,28 +69,39 @@ private fun TransportState.confirms(action: String, before: TransportState): Boo
         before.elapsed !in setOf("0:00", "0:01", "0:02")
 }
 
-internal suspend fun Session.localPlayerReady() = readTransport()?.label == "Pause"
+private data class PlayerSnapshot(val devices: DeviceControls = DeviceControls(), val player: TransportState? = null) {
+    val summary get() = when {
+        player?.label == "Pause" -> "The player and browser clocks match. Check sound on the device."
+        devices.output == Output.Unspecified -> "Local playback is unconfirmed. Check for a paused item, ad or protected media prompt in Spotify."
+        else -> devices.output.detail
+    }
+}
 
-private suspend fun Session.readTransport(): TransportState? {
-    val result = transport(JSONObject())
-    if (!result.has("generation")) return null
-    return TransportState(
+internal val LocalPlayerSummary = compositionLocalOf { "" }
+
+private suspend fun Session.readTransport(): PlayerSnapshot {
+    val result = withTimeoutOrNull(2500) { transport(JSONObject()) } ?: return PlayerSnapshot()
+    val output = Output.from(result.optString("output"))
+    val devices = DeviceControls(output, result.optBoolean("picker"), result.optBoolean("volume"))
+    if (!output.allowsClock || !result.has("generation")) return PlayerSnapshot(devices)
+    return PlayerSnapshot(devices, TransportState(
         result.getString("generation"), result.getString("item"), result.getString("label"),
         result.getString("elapsed"), result.getString("duration"),
         result.optInt("forward"), result.optInt("rewind"),
         result.optString("title"), result.optString("cover"), result.optString("rate"),
         result.optJSONArray("speeds")?.let { list -> List(list.length()) { list.getString(it) } }.orEmpty(),
         result.getBoolean("next"), result.getBoolean("back"),
-        result.optString("shuffleLabel"), result.optString("repeatLabel"), result.optBoolean("canSeek"), result.optBoolean("episode"))
+        result.optString("shuffleLabel"), result.optString("repeatLabel"), result.optBoolean("canSeek"), result.optBoolean("episode")))
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @Composable internal fun Transport(
     client: Session, lifecycle: Lifecycle, quiet: Boolean, remaining: Int,
-    timer: (Int) -> Unit, open: () -> Unit,
+    timer: (Int) -> Unit, report: (String) -> Unit, open: () -> Unit,
 ) {
     var expanded by remember(client) { mutableStateOf(false) }
-    var state by remember(client) { mutableStateOf<TransportState?>(null) }
+    var snapshot by remember(client) { mutableStateOf(PlayerSnapshot()) }
+    SideEffect { report(snapshot.summary) }
     var uncertain by remember(client) { mutableStateOf(false) }
     var unknown by remember(client) { mutableStateOf(false) }
     var pending by remember(client) { mutableStateOf(false) }
@@ -103,14 +114,18 @@ private suspend fun Session.readTransport(): TransportState? {
             var emptyReads = 0
             val requests = kotlinx.coroutines.channels.Channel<Pair<String, TransportState>>(1)
             sendCommand = { action, expected ->
-                if ((!muted || action == "Pause") && expected == state && !pending && requests.trySend(action to expected).isSuccess) pending = true
+                if ((!muted || action == "Pause") && expected == snapshot.player && !pending && requests.trySend(action to expected).isSuccess) pending = true
             }
             try {
-                state = try { client.readTransport() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                snapshot = try { client.readTransport() } catch (e: CancellationException) { throw e } catch (_: Exception) { PlayerSnapshot() }
                 while (isActive) {
                     val request = kotlinx.coroutines.selects.select<Pair<String, TransportState>?> {
                         requests.onReceive { it }
-                        onTimeout(if (state != null) 1000L else if (emptyReads < 3) 1500L else 6000L) { null }
+                        onTimeout(when {
+                            snapshot.player != null -> 1000L
+                            snapshot.devices.output != Output.Unspecified || emptyReads < 3 -> 1500L
+                            else -> 6000L
+                        }) { null }
                     }
                     try {
                         if (request != null) {
@@ -137,7 +152,8 @@ private suspend fun Session.readTransport(): TransportState? {
                                 uncertain = true
                             }
                         }
-                        val result = client.readTransport()
+                        snapshot = client.readTransport()
+                        val result = snapshot.player
                         if (request == null && rejected && result != null) {
                             uncertain = false
                             rejected = false
@@ -149,7 +165,6 @@ private suspend fun Session.readTransport(): TransportState? {
                             if (!uncertain) awaiting = null
                         }
                         emptyReads = if (result == null) emptyReads + 1 else 0
-                        state = result
                         if (request != null) pending = false
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -159,7 +174,7 @@ private suspend fun Session.readTransport(): TransportState? {
                             pending = false
                         }
                         emptyReads++
-                        state = null
+                        snapshot = PlayerSnapshot()
                     }
                     if (emptyReads >= 3 && (uncertain || awaiting != null)) {
                         // Never treat a later player as confirmation of an earlier command.
@@ -171,7 +186,7 @@ private suspend fun Session.readTransport(): TransportState? {
                 }
             } finally {
                 sendCommand = null
-                state = null
+                snapshot = PlayerSnapshot()
                 pending = false
                 requests.close()
             }
@@ -186,11 +201,13 @@ private suspend fun Session.readTransport(): TransportState? {
         }
     }
     if (uncertain) Text("Check playback in Spotify.", style = TextStyle(colors.ink, 14.sp))
-    val current = state?.takeIf { it.label == "Pause" }
+    val current = snapshot.player?.takeIf { it.label == "Pause" }
+    val devices = snapshot.devices
+    if (remaining > 0 && !devices.output.allowsClock) LaunchedEffect(devices.output) { timer(0) }
     if (!expanded && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0) return
     Row(Modifier.fillMaxWidth().background(colors.tile).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
-            Link(if (current == null) "Spotify player" else current.title.ifBlank { current.elapsed + " / " + current.duration }) { expanded = true }
+            Link(if (current == null) devices.output.title else current.title.ifBlank { current.elapsed + " / " + current.duration }) { expanded = true }
         }
         if (remaining > 0) Link("Cancel " + remaining + "m") { timer(0) }
         if (current != null && !pending && !uncertain) Link("Pause") { sendCommand?.invoke("Pause", current) }
@@ -200,9 +217,9 @@ private suspend fun Session.readTransport(): TransportState? {
     Dialog(onDismissRequest = { expanded = false }) {
         Column(Modifier.fillMaxWidth().background(colors.bar, colors.shape)
             .verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Title("Now playing")
+            Title(if (current == null) devices.output.title else "Now playing")
             if (current == null) {
-                Note("Local playback is unconfirmed. Check for a paused item, ad, device transfer or protected media prompt in Spotify.")
+                Note(snapshot.summary)
             } else {
                 if (current.cover.isNotBlank()) Cover(current.cover, 148.dp)
                 if (current.title.isNotBlank()) Title(current.title, size = 18)
@@ -261,7 +278,8 @@ private suspend fun Session.readTransport(): TransportState? {
                 }
             }
             if (uncertain) Note("Check the last change in Spotify before trying again.")
-            Note("Spotify handles playback, speed, chapters, lyrics, queue and device selection when available.")
+            if (devices.hint.isNotEmpty()) Note(devices.hint)
+            if (current == null && !devices.output.allowsClock) Note("Local controls are off. Opening Spotify won’t retry a transfer.")
             Link("Open Spotify player") { expanded = false; open() }
             Link("Close") { expanded = false }
         }

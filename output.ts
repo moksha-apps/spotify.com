@@ -1,0 +1,101 @@
+// Resolve the route from the player or its device picker. Device names
+// are private. Compare them only within this read, never return or retain them.
+const pickerPanel = ':is([data-testid="connect-device-picker"],[data-testid="connect-device-list"],' +
+  '[role="dialog"][aria-label="Connect to a device"])';
+const panel = ':is([data-testid="npv-container"],[data-testid="now-playing-bar"],' +
+  '[data-testid="floating-now-playing-bar"],' + pickerPanel + ')';
+const status = '[data-testid="connect-bar"],' + pickerPanel + ' [aria-current="true"],' +
+  panel + ' :is([data-testid="active-device"],' +
+  '[data-testid="connect-status"],[data-testid="cast-status"],[data-testid="transfer-error"],' +
+  '[data-testid="connect-button"],[data-testid="control-button-connect-device"],' +
+  '[data-testid="npv-connect-button"],[data-testid="cast-button"])';
+const notices = pickerPanel + ' :is([role="alert"],[role="status"])';
+const controls = panel + ' :is(button,[role="button"],input[type="range"],[role="slider"])';
+const disabled = '[disabled],[aria-disabled="true"]';
+const owners = new WeakMap<Element, string>();
+
+export function visible(node: Element) {
+  if (!node.getClientRects().length || node.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
+  const style = node.ownerDocument?.defaultView?.getComputedStyle(node);
+  return !style || (style.visibility === 'visible' && style.opacity !== '0');
+}
+
+// A retained node after a same-document account switch may still describe
+// the last account. Wait for a replacement rather than rebinding it.
+export function belongsTo(node: Element, owner: string) {
+  if (!owners.has(node)) owners.set(node, owner);
+  return owners.get(node) === owner;
+}
+
+function classify(label: string, node: Element) {
+  if (/^(?:Playback transfer failed|Transfer failed|Could(?:n['’]t| not) (?:transfer playback|connect to .{1,100})|Failed to transfer playback)[.!]?$/i.test(label))
+    return 'failed';
+  if (/^(?:Playback transfer|Transfer|Connection) timed out[.!]?$/i.test(label)) return 'timeout';
+  if (/^(?:Transferring playback|Connecting(?: to .{1,100})?)(?:…|\.{3})?$/i.test(label)) return 'pending';
+  if (/^This (?:device|web browser|computer)$/i.test(label)) return 'here';
+  if (/^(Listening|Playing) on This (device|web browser|computer)$/i.test(label)) return 'unknown';
+  if (/^(?:Casting to|Connected via (?:Google )?Cast to) .{1,100}$/i.test(label)) return 'cast';
+  if (/^Spotify Connect[,:] (?:Listening|Playing) on .{1,100}$/i.test(label)) return 'connect';
+  if (/^(?:Listening|Playing) on .{1,100}$/i.test(label)) {
+    if (node.matches('[data-testid="connect-bar"],[data-testid="connect-status"]')) return 'connect';
+    if (node.matches('[data-testid="cast-status"]')) return 'cast';
+    return 'remote';
+  }
+  if (/^(?:Connect to a device|Select a device|Choose a device|Connect|Cast|Devices available|No other devices (?:found|available))$/i.test(label))
+    return '';
+  return 'unknown';
+}
+
+export function outputState(doc: Document, media: HTMLMediaElement[], owner: string) {
+  const signals = doc.querySelectorAll<HTMLElement>(status + ',' + notices);
+  if (signals.length > 32) return { output: 'unknown' };
+  let output = '';
+  let destination = '';
+  let failure = '';
+  for (const node of signals) {
+    if (!visible(node)) continue;
+    // A button can say "Connect to a device" while its visible text
+    // identifies the active output. Do not let one mask the other.
+    const labels = [node.getAttribute('aria-label')?.trim(), node.innerText?.trim()];
+    if (!labels.some(Boolean)) return { output: 'unknown' };
+    for (const label of labels) {
+      if (!label) continue;
+      const kind = classify(label, node);
+      if (!kind) continue;
+      if (owner && !belongsTo(node, owner)) return { output: 'unknown' };
+      if (kind === 'failed' || kind === 'timeout') {
+        if (failure && failure !== kind) return { output: 'unknown' };
+        failure = kind;
+        continue;
+      }
+      if (kind === 'unknown' || (output && (kind !== output || destination !== label)))
+        return { output: 'unknown' };
+      destination = label;
+      output = kind;
+    }
+  }
+  const routes = media.filter(item => !item.ended && item.remote && item.remote.state !== 'disconnected');
+  if (routes.length > 1) return { output: 'unknown' };
+  if (routes.length) {
+    const remote = routes[0].remote.state === 'connected' ? 'remote' : 'pending';
+    if (output && !(remote === 'remote' && output === 'cast') && remote !== output)
+      return { output: 'unknown' };
+    output ||= remote;
+  }
+  if (failure) output = failure;
+  let picker = 0;
+  let volume = 0;
+  if (!owner) return { output };
+  const buttons = doc.querySelectorAll<HTMLElement>(controls);
+  if (buttons.length > 80) return { output };
+  for (const node of buttons) {
+    const label = node.getAttribute('aria-label')?.trim() ?? '';
+    const isPicker = /^(Connect to a device|Cast|Select a device|Choose a device)$/i.test(label) &&
+      node.matches('button,[role="button"]');
+    const isVolume = /^(Volume|Volume control)$/i.test(label) && node.matches('input[type="range"],[role="slider"]');
+    if ((!isPicker && !isVolume) || !visible(node) || node.closest(disabled) || !belongsTo(node, owner)) continue;
+    if (isPicker) picker++;
+    if (isVolume) volume++;
+  }
+  return { output, picker: picker === 1, volume: volume === 1 };
+}

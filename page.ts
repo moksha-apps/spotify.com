@@ -1,7 +1,8 @@
 import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './details';
 import { actionReader } from './actions';
 import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
-import { pauseLocal, playback } from './playback';
+import { playerReader } from './playback';
+import * as output from './output';
 import { currentOwner, currentTrack, landing, listPreview, visibleCollection } from './collection';
 import { definePageModule, feed, value, list, startAgent } from '@moksha/page';
 
@@ -355,6 +356,7 @@ function results(body: Element, returning = false) {
 }
 
 const actions = actionReader(currentOwner);
+const { playback, pauseLocal } = playerReader(currentOwner, output);
 
 function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track') {
   const publicHome = mode === 'guest';

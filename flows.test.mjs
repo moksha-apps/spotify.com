@@ -2,7 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { currentOwner, currentTrack, visibleCollection } from './collection.ts';
 import { linkedResults, rememberLinks } from './search.ts';
-import { pauseLocal, playback } from './playback.ts';
+import { playerReader } from './playback.ts';
+import * as output from './output.ts';
+
+const { playback, pauseLocal } = playerReader(currentOwner, output);
 
 const origin = 'https://open.spotify.com';
 const id = 'A'.repeat(22);
@@ -87,13 +90,24 @@ function player() {
   const item = node({ pathname: '/episode/' + id });
   const toggle = node({ getAttribute: () => media.paused ? 'Play' : 'Pause', click: () => events.push('toggle') });
   const slider = node({ min: '0', max: '120', valueAsNumber: 10, dispatchEvent: e => events.push(e.type) });
-  const root = {
-    querySelector: s => s.includes('metadata') ? item : s.includes('npv-play-button') ? toggle : null,
-    querySelectorAll: s => s.includes('time-labels') ? [{ textContent: '0:10' }, { textContent: '2:00' }] : s.includes('range') ? [slider] : [],
+  const root = node({
+    querySelectorAll: s => s.includes('time-labels') ? [{ textContent: '0:10' }, { textContent: '2:00' }] :
+      s.includes('metadata') ? [item] : s.includes('npv-play-button') ? [toggle] : s.includes('range') ? [slider] : [],
+  });
+  const profile = node({ pathname: '/user/fixture' });
+  const view = { signals: [], controls: [], profiles: [profile], clocks: [media], roots: [root] };
+  const doc = {
+    location: { origin }, querySelector: () => null,
+    querySelectorAll: s => {
+      if (s === 'audio,video') return view.clocks;
+      if (s.includes('user-widget-link')) return view.profiles;
+      if (s.includes('connect-bar')) return view.signals;
+      if (s.includes('role="slider"')) return view.controls;
+      if (s === '[data-testid="npv-container"]') return view.roots;
+      return [];
+    },
   };
-  return { media, slider, events, item, doc: {
-    location: { origin }, querySelectorAll: () => [media], querySelector: () => root,
-  } };
+  return { media, slider, events, item, doc, view, profile, root };
 }
 
 test('only a matching local clock permits a bounded seek', () => {
@@ -112,19 +126,186 @@ test('only a matching local clock permits a bounded seek', () => {
 });
 
 test('remote playback, paused handoff and replaced items cannot receive old commands', () => {
-  const { doc, media, item, events } = player();
+  const { doc, media, item, events, view } = player();
   const { generation } = playback({}, doc);
   media.remote.state = 'connected';
-  assert.deepEqual(playback({}, doc), {});
+  assert.equal(playback({}, doc).output, 'remote');
   assert.equal(pauseLocal(doc).observed, 0);
   assert.equal(media.paused, false);
   media.remote.state = 'disconnected';
+  assert.equal(pauseLocal(doc).observed, 0);
+  view.signals = [device('This device')];
+  assert.ok(playback({}, doc).generation);
   assert.deepEqual(pauseLocal(doc), { observed: 1, paused: true });
   assert.deepEqual(playback({ action: 'Play', generation }, doc), {});
   media.paused = false;
   item.pathname = '/track/' + 'B'.repeat(22);
   assert.deepEqual(playback({ action: 'Pause', generation }, doc), {});
   assert.deepEqual(events, []);
+});
+
+function device(label, overrides = {}) {
+  return node({ getAttribute: key => key === 'aria-label' ? label : null,
+    click: () => assert.fail('unexpected device action'), ...overrides });
+}
+
+test('device status works without a clock and never exports names or dispatches a remote action', () => {
+  const { doc, view, media, events } = player();
+  const picker = device('Connect to a device', { matches: s => s.startsWith('button') });
+  const volume = device('Volume', { matches: s => s.includes('slider') });
+  view.controls = [picker, volume];
+  for (const [label, output] of [
+    ['Spotify Connect, Listening on Fixture speaker', 'connect'], ['Playing on Fixture', 'remote'], ['Casting to Fixture television', 'cast'],
+    ['Connecting to Fixture speaker…', 'pending'], ['Playback transfer failed', 'failed'],
+    ['Transfer timed out', 'timeout'], ['Unrecognized destination', 'unknown'],
+  ]) {
+    const { generation } = playback({}, doc);
+    assert.ok(generation);
+    view.signals = [device(label)];
+    assert.deepEqual(playback({ action: 'Pause', generation }, doc), {});
+    const state = playback({}, doc);
+    assert.equal(state.output, output);
+    assert.equal(state.generation, undefined);
+    assert.ok(!JSON.stringify(state).includes('Fixture'));
+    assert.equal(pauseLocal(doc).observed, 0);
+    assert.equal(media.paused, false);
+    view.clocks = [];
+    assert.equal(playback({}, doc).output, output);
+    view.signals = [];
+    view.clocks = [media];
+    assert.deepEqual(playback({ action: 'Pause', generation }, doc), {});
+    assert.equal(playback({}, doc).output, 'unknown');
+    view.signals = [device('This device')];
+  }
+  assert.deepEqual(events, []);
+});
+
+test('only unique enabled and labeled Spotify controls allow a device or volume hint', () => {
+  const { doc, view } = player();
+  const picker = device('Connect to a device', { matches: s => s.startsWith('button') });
+  const volume = device('Volume', { matches: s => s.includes('slider') });
+  view.clocks = [];
+  view.signals = [device('Casting to Fixture')];
+  view.controls = [picker, volume];
+  assert.deepEqual(playback({}, doc), { output: 'cast', picker: true, volume: true });
+  view.controls = [picker, picker, volume, volume];
+  assert.deepEqual(playback({}, doc), { output: 'cast', picker: false, volume: false });
+  view.controls = [{ ...picker, closest: () => ({}) }, { ...volume, getClientRects: () => [] },
+    device('Playback position', { matches: () => true }), device('Volume', { matches: () => false })];
+  assert.deepEqual(playback({}, doc), { output: 'cast', picker: false, volume: false });
+});
+
+test('contradictory signals, retained account nodes, loss of proof and disconnect hide output details', () => {
+  const { doc, view, profile } = player();
+  const { generation } = playback({}, doc);
+  const a = device('Spotify Connect, Playing on Fixture A');
+  view.signals = [a, device('Spotify Connect, Playing on Fixture B')];
+  assert.deepEqual(playback({}, doc), { output: 'unknown' });
+  view.signals = [a, device('Casting to Fixture B', { getClientRects: () => [] })];
+  assert.equal(playback({}, doc).output, 'connect');
+  profile.pathname = '/user/second';
+  assert.deepEqual(playback({}, doc), { output: 'unknown' });
+  view.signals = [];
+  assert.deepEqual(playback({}, doc), {});
+  assert.deepEqual(playback({ action: 'Pause', generation }, doc), {});
+  view.signals = [device('Casting to Fixture C')];
+  assert.equal(playback({}, doc).output, 'cast');
+  doc.hidden = true;
+  assert.deepEqual(playback({}, doc), {});
+  doc.hidden = false;
+  doc.defaultView = { navigator: { onLine: false } };
+  assert.deepEqual(playback({}, doc), {});
+  view.profiles = [];
+  doc.defaultView.navigator.onLine = true;
+  assert.deepEqual(playback({}, doc), {});
+});
+
+test('a device label alone cannot unlock transport and local controls expire on clock or account changes', () => {
+  const { doc, view, events, media, root } = player();
+  view.signals = [device('This device')];
+  const { generation } = playback({}, doc);
+  assert.ok(generation);
+  media.currentTime = 55;
+  assert.deepEqual(playback({}, doc), { output: 'here', picker: false, volume: false });
+  assert.equal(pauseLocal(doc).observed, 0);
+  media.currentTime = 10;
+  assert.deepEqual(playback({ action: 'Pause', generation }, doc), {});
+  view.roots = [root, root];
+  assert.equal(playback({}, doc).generation, undefined);
+  view.roots = [root];
+  view.clocks = [{ ...media }];
+  const current = playback({}, doc);
+  assert.ok(current.generation);
+  assert.deepEqual(playback({ action: 'Pause', generation }, doc), {});
+  view.profiles = [];
+  assert.deepEqual(playback({ action: 'Pause', generation: current.generation }, doc), {});
+  view.profiles = [node({ pathname: '/user/fixture' })];
+  assert.notEqual(playback({}, doc).generation, current.generation);
+  assert.deepEqual(events, []);
+});
+
+test('browser remote state never implies Cast, transfer success or local playback', () => {
+  const { doc, view, media } = player();
+  media.remote.state = 'connecting';
+  assert.equal(playback({}, doc).output, 'pending');
+  media.remote.state = 'connected';
+  assert.equal(playback({}, doc).output, 'remote');
+  view.signals = [device('This device')];
+  assert.deepEqual(playback({}, doc), { output: 'unknown' });
+  view.signals = [device('Casting to Fixture')];
+  assert.equal(playback({}, doc).output, 'cast');
+  view.signals = [device('Transfer failed')];
+  assert.equal(playback({}, doc).output, 'failed');
+  view.signals = [];
+  media.remote.state = 'disconnected';
+  assert.equal(playback({}, doc).output, 'unknown');
+  view.clocks = [{ ...media }];
+  assert.ok(playback({}, doc).generation);
+});
+
+test('the device picker cannot obscure a visible output or reconcile conflicting labels', () => {
+  const { doc, view } = player();
+  view.signals = [device('Connect to a device', { innerText: 'Listening on Fixture speaker',
+    matches: s => s.includes('connect-bar') })];
+  assert.equal(playback({}, doc).output, 'connect');
+  view.signals = [device('This device', { innerText: 'Casting to Fixture television' })];
+  assert.deepEqual(playback({}, doc), { output: 'unknown' });
+  view.signals = [device('Transfer failed'), device('Transfer timed out')];
+  assert.deepEqual(playback({}, doc), { output: 'unknown' });
+  view.signals = [device('Transfer failed'), device('Playing on Fixture')];
+  assert.equal(playback({}, doc).output, 'failed');
+  view.signals = [device('No other devices found')];
+  assert.equal(playback({}, doc).output, 'unknown');
+});
+
+test('a switched account cannot pause the retained local clock', () => {
+  const { doc, profile, media } = player();
+  const { generation } = playback({}, doc);
+  profile.pathname = '/user/replacement';
+  assert.deepEqual(playback({ action: 'Pause', generation }, doc), {});
+  assert.equal(playback({ action: 'stopLocal' }, doc).observed, 0);
+  assert.equal(media.paused, false);
+});
+
+test('a proof change during the device read discards the entire result', () => {
+  const { doc, profile, view } = player();
+  view.signals = [device('Casting to Fixture', { getClientRects() {
+    profile.pathname = '/user/other';
+    return [{}];
+  } })];
+  assert.deepEqual(playback({}, doc), {});
+});
+
+test('a hidden player can pause only the unique matching local clock', () => {
+  const { doc, media, view } = player();
+  doc.hidden = true;
+  view.profiles = [];
+  assert.deepEqual(playback({}, doc), {});
+  assert.deepEqual(pauseLocal(doc), { observed: 1, paused: true });
+  media.paused = false;
+  view.signals = [device('Casting to Fixture')];
+  assert.equal(pauseLocal(doc).observed, 0);
+  assert.equal(media.paused, false);
 });
 
 test('guest shelves disappear when an account widget replaces the login marker', () => {
@@ -136,11 +317,11 @@ test('guest shelves disappear when an account widget replaces the login marker',
 });
 
 test('a mismatched clock or ambiguous local audio hides transport', () => {
-  const { doc, media } = player();
+  const { doc, media, view } = player();
   media.currentTime = 45;
   assert.deepEqual(playback({}, doc), {});
   media.currentTime = 10;
-  doc.querySelectorAll = () => [media, { ...media }];
+  view.clocks = [media, { ...media }];
   assert.deepEqual(playback({}, doc), {});
 });
 
@@ -268,9 +449,9 @@ test('queue groups separate now playing, additions and source continuation', () 
 });
 
 test('speed only changes through a unique visible episode option at the original local rate', () => {
-  const { media, doc, item } = player();
+  const { media, doc, item, view } = player();
   media.playbackRate = 1;
-  const root = doc.querySelector();
+  const root = doc.querySelectorAll('[data-testid="npv-container"]')[0];
   const query = root.querySelectorAll;
   let clicks = 0;
   const button = node({ textContent: '1.5×', click: () => { clicks++; media.playbackRate = 1.5; } });
@@ -285,6 +466,9 @@ test('speed only changes through a unique visible episode option at the original
   media.remote.state = 'connected';
   assert.deepEqual(playback(request, doc), {});
   media.remote.state = 'disconnected';
+  assert.deepEqual(playback(request, doc), {});
+  view.signals = [device('This device')];
+  request.generation = playback({}, doc).generation;
   assert.deepEqual(playback(request, doc), { dispatched: true });
   assert.equal(playback({}, doc).rate, '1.5');
   assert.deepEqual(playback(request, doc), {});
@@ -295,7 +479,7 @@ test('speed only changes through a unique visible episode option at the original
 
 test('shuffle and repeat reject ambiguous names and stale desired state', () => {
   const { doc } = player();
-  const root = doc.querySelector();
+  const root = doc.querySelectorAll('[data-testid="npv-container"]')[0];
   const query = root.querySelectorAll;
   let shuffle = 'Enable shuffle';
   let repeat = 'Enable repeat one';

@@ -206,17 +206,11 @@ internal class CollectionFilters {
 }
 
 @Composable private fun Setup(
-    session: Session, verified: Boolean, library: Boolean, expired: Boolean,
+    verified: Boolean, library: Boolean, expired: Boolean,
     close: () -> Unit, refresh: () -> Unit, visit: (PlayerPage?) -> Unit,
 ) {
-    var player by remember { mutableStateOf("Checking local playback…") }
+    val player = LocalPlayerSummary.current.ifBlank { "Open Spotify to check the player and output device." }
     var decision by remember(verified) { mutableStateOf("") }
-    LaunchedEffect(session) {
-        val playing = try { withTimeoutOrNull(3500) { session.localPlayerReady() } }
-            catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-        player = if (playing == true) "Local playback detected."
-            else "Local playback hasn’t been confirmed. Check the player and output device in Spotify."
-    }
     if (decision.isNotEmpty()) {
         val logout = decision == "Sign out"
         ConfirmVisit(decision, if (logout) "Select Log out in Spotify’s profile menu to finish. This can stop playback and hide your library on this profile."
@@ -456,7 +450,7 @@ internal class CollectionFilters {
                 else attempt++
             }
         }
-        if (setup) Setup(session, verified != null, entries.any { it.source == "library" }, expired,
+        if (setup) Setup(verified != null, entries.any { it.source == "library" }, expired,
             { setup = false }, { attempt++ }, open)
         if (first != null) Row(Modifier.horizontalScroll(rememberScrollState())) {
             if (home && profile != null) Link("Profile and following") { profilePrompt = true }

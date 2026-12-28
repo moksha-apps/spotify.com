@@ -1,6 +1,6 @@
 # Spotify tasks
 
-The [specification](SPEC.md) defines the target. The [applet overview](README.md) explains how to try it. The implementation notes describe the code at `03f0f90`. Checkmarks record only the host checks and device observations below.
+The [specification](SPEC.md) defines the target. The [applet overview](README.md) explains how to try it. The implementation notes describe the code. Checkmarks record only the host checks and device observations below.
 
 ## In the applet
 
@@ -8,7 +8,7 @@ Available content and controls depend on the current Spotify page. Private lists
 
 ### Entry, Home and Search
 
-- Welcome puts Log in, Look around first and Moksha Settings below a scrollable wave illustration. It uses three weights of Zen Maru Gothic and IBM Plex Mono for small labels. Log in waits for the browser. Startup failure offers Reconnect and browser settings.
+- On first use, Welcome draws the waves offline. Moksha Settings sits over the artwork. The introduction scrolls above a fixed footer with Log in and Look around first. Log in waits for the browser. Startup failure offers Reconnect and browser settings. An existing profile skips the new choice unless a decision is still pending.
 - The bottom bar has Home, Search, Library and Create. Setup checks account identity, Library rows and a matching player clock separately. The applet explains cookie choices, offers, session expiry and optional protected playback.
 - Guest Home and Browse all use illustrated two-column grids. Podcasts on Home selects Podcasts & Shows. Browse all starts an All search and includes public genre links when available.
 - Home takes up to six links from Home or Quick access. It keeps shelves in site order and offers See all and filters for Music, Podcasts and Audiobooks. More opens shortcuts to Spotify Home, What's new, Recents, Browse and Concerts.
@@ -38,8 +38,10 @@ Available content and controls depend on the current Spotify page. Private lists
 - The episode reader accepts up to 48 searchable transcript links of up to 160 characters each and up to 100 linked chapters within a shared size limit. On return it reads the Transcript or Chapters panel the user selected in Spotify for the same episode. Opening a timestamp requires confirmation.
 - The book reader accepts up to 32 linked books or 100 chapters per page within the size limit. After the user expands a list in Spotify, the reader checks the title, address and earlier rows before accepting more chapters. It offers title filtering, up to six return points and confirmation before opening a chapter. A sample, preview or trailer label requires a single enabled header control.
 - Library reads a labeled chapter progress bar on the verified account's open book page. Completed requires a separate completion label. Spotify stores the position.
-- The player bar expands to show available artwork and controls. Native transport requires an identified item and a single matching media clock. Controls include pause, seek, labeled skips, shuffle, repeat, episode speeds and a cancellable episode sleep timer. The applet explains unconfirmed commands and offers the Spotify player.
-- Moksha is the default theme. The applet saves the theme choice, including Classic dark, and text size on the device. Settings include search, the applet version and a confirmation before clearing the in-memory cover cache. The result reports freed bytes.
+- The player bar and Setup share the latest foreground reading. The expanded player offers artwork, pause, seek, labeled skips, shuffle, repeat, episode speeds and a cancellable episode sleep timer. Native transport requires current account proof, one visible player item and one matching local media clock. Matching clocks cannot confirm audible output.
+- The player checks visible English labels in Spotify’s player and device picker for Connect, Cast, a pending connection, failure or timeout. A browser remote connection alone leaves the protocol unspecified. The applet shows only the status. Device names stay on the page.
+- A remote, uncertain or failed connection blocks native transport and cancels the applet timer when observed. A retained media clock stays blocked after the label disappears. Recovery needs a replacement clock or a fresh This device indication with a matching clock. The applet discards stale commands and offers the Spotify player for review.
+- Moksha is the default theme. The applet saves the theme choice, including Classic dark, and text size on the device. Both themes use bundled Zen Maru Gothic in three weights for text and IBM Plex Mono for section labels. Android supplies missing glyphs. Searchable settings include the applet version, a confirmation before clearing the in-memory cover cache and a count of freed bytes.
 
 ## What Spotify handles
 
@@ -47,15 +49,17 @@ Available content and controls depend on the current Spotify page. Private lists
 - Create explains Playlist, Blend and Folder, then asks before opening Your Library. Choosing Playlist on Spotify can create a list immediately. Invitations and folder moves stay on the site.
 - Spotify's menus handle radio, credits, reporting, recent item removal and playlist selection where available. The applet opens the event on Spotify for ticket sellers. A listing alone cannot establish availability.
 - Spotify controls access, playback, resume, purchases, lyrics and device selection. The applet uses WebView for protected media and browser mute. GeckoView has a separate browser session.
+- The applet points to the device menu or volume slider only when it finds a unique enabled control with a matching label. Open Spotify player returns to the same page. The user chooses a device or changes volume there. The applet never retries a transfer.
 - Searchable settings point to Spotify for account, privacy, audio and notification preferences. Device appearance, text size, browser settings and cover clearing stay in the applet.
 
 ## Recorded host checks
 
-- [x] ✅ All 74 Node tests passed. Synthetic cases included account changes, stale rows, duplicate occurrences, commands and receipts, events, search routes and filters, player identity and media clocks.
+- [x] ✅ All 83 Node tests passed. Synthetic cases included account changes, stale rows, duplicate occurrences, commands and receipts, events, search routes and filters, player identity and media clocks.
+- [x] ✅ Synthetic player checks covered Connect and Cast labels, conflicting outputs, pending and failed transfers, timeouts, hidden or duplicate controls and loss of account proof. Remote results omitted device names. Old commands failed after transfer, and a hidden player skipped remote pause.
 - [x] ✅ Transcript fixtures accepted a chapter and a line at the same time and rejected other episodes, ambiguous sections and repeated or decreasing times. Tests covered selected panels, expanded chapter lists and size limits. Book fixtures distinguished a full bar from completion and rejected stale links and conflicting progress.
-- [x] ✅ JVM checks passed for album order, filtered positions, duplicate recordings, incomplete lists, category matching and the first-visit decision for existing profiles, pending choices and startup failures.
+- [x] ✅ JVM checks passed for album order, filtered positions, duplicate recordings, incomplete lists, category matching and the first-visit decision for existing profiles, pending choices and startup failures. Output checks covered the status codes that block transport and the separate hints for device and volume controls.
 - [x] ✅ Strict TypeScript checks, applet preparation, applet checks and the default Dev build passed. Lint reported 13 warnings and no errors.
-- [x] ✅ The Dev APK signature verified. Its DEX contained `LicenseNoticesKt`. The browser trust file, both Reader scripts, four fonts and two font notices matched the source bytes.
+- [x] ✅ The Dev APK signature verified. Its DEX contained `LicenseNoticesKt`. The browser trust file, applet script, platform Reader in `res/raw/moksha_reader.js`, four fonts and two font notices matched their respective sources.
 - [x] ✅ Android Studio's host render of the [Search preview](docs/screenshots/search.png) at `03f0f90` matched the README image byte for byte. The preview uses sample data. The four new filters lie beyond the visible part of the horizontal row.
 
 ## Samsung startup at `03f0f90`
@@ -93,8 +97,8 @@ The build was debuggable and network conditions varied. This run measured startu
 - [ ] Handle repeated recordings only when Spotify identifies the active occurrence. Keep the active row visible through collection filtering and playback changes. Add advance saves for upcoming releases.
 - [ ] Support show hiding and reporting, follow prompts and episode alert consent. Distinguish unavailable transcripts from unreadable ones. Support transcripts without usable timestamp links where Spotify permits it.
 - [ ] Support pagination beyond the current chapter window, button-only chapters and author pages without a named Audiobooks section. Verify the book and chapter before navigation.
-- [ ] Add player save, lyrics, song background and allowance messaging. Check the monthly lyrics limit. Require current local output before offering native resume or Android media controls. Retire stale controls on transfer, ads, backgrounding, profile switches and proof loss.
-- [ ] Identify Connect and Cast output, volume and transfer failure. Explain timeouts without treating a remote clock as local audio. Extend spoken controls to supported book chapters.
+- [ ] Add player save, lyrics, song background and allowance messaging. Check the monthly lyrics limit. Require current local output before offering native resume or Android media controls. Detect ad breaks even when Spotify keeps the previous item visible.
+- [ ] Map additional output labels and layouts only after observing them in Spotify. Keep unknown destinations unconfirmed. Extend spoken controls to supported book chapters.
 - [ ] Distinguish missing playlists, offline lists, empty pages and changed layouts. Give separate recovery steps for denied or unsupported protected audio, startup failure, ads and unavailable tracks.
 
 ### Profiles and preferences
@@ -136,7 +140,9 @@ The build was debuggable and network conditions varied. This run measured startu
 
 ### Playback and performance
 
-- [ ] Verify 30 seconds of audible local playback and two transitions over ten minutes of navigation. Compare pause and seek with the actual output. Verify that a Connect mirror cannot receive local controls.
+- [ ] Verify 30 seconds of audible local playback and two transitions over ten minutes of navigation. Compare pause and seek with the actual output.
+- [ ] Compare the player bar, expanded player and Setup with Spotify’s active device on Connect and Cast. Confirm that a mirrored clock cannot enable local controls. Check picker and volume hints against visible enabled controls. Confirm that opening Spotify preserves the page and leaves the choice to the user.
+- [ ] Observe a pending transfer, failure and timeout on a controlled account. Check the timer, lost proof, a retained clock, return to this device and a profile change. Verify that no command repeats and that device names stay out of the applet and diagnostics.
 - [ ] Check 15-second skips, episode speed, shuffle, repeat, timer expiry and cancellation, automatic advance and device transfer. Verify the player bar across tabs, ads, interruptions, mute and explicit restore, backgrounding, headset use and the lock screen.
 - [ ] Repeat the same cold launch and scrolling journey before and after the changes under comparable conditions. Record first display, time to first live content and janky frames separately. The single Samsung run has no matched baseline. Check blank frames on first launch and reconnect.
 - [ ] Repeat the [filtered album baseline](docs/verification.md#filter-return-and-frame-baseline) and [second frame run](docs/verification.md#album-covers-and-player-visits-on-android-11). Separate opening and closing the player. Isolate sheet animation and browser drawing before attributing the higher counts on `0e31c89`.

@@ -438,14 +438,14 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    @Composable private fun PlayerControls() {
+    @Composable private fun PlayerControls(report: (String) -> Unit) {
         if (ready && resumed && (visited || needsSoundCheck) && !websiteVisible && !busy) session?.let { client ->
             if (needsSoundCheck) {
                 Text(if (muted) "Browser muted · playback may continue" else "Check sound in Spotify",
                     style = TextStyle(secondary, 15.sp))
                 Button("Restore browser sound") { restoreSound(client) }
             }
-            Transport(client, lifecycle, needsSoundCheck, remaining, ::setTimer) { visit() }
+            Transport(client, lifecycle, needsSoundCheck, remaining, ::setTimer, report) { visit() }
         }
     }
 
@@ -504,10 +504,11 @@ class MainActivity : ComponentActivity() {
                 ItemActions(activeClient, actionTarget, { actionTarget = null }, ::visit)
             } else if (actionTarget != null) SideEffect { actionTarget = null }
             val foreground = activeClient.takeIf { ready && resumed && !busy && !websiteVisible && visited }
-            CompositionLocalProvider(LocalPlayerSession provides foreground) {
+            var playerSummary by remember(foreground) { mutableStateOf("") }
+            CompositionLocalProvider(LocalPlayerSession provides foreground, LocalPlayerSummary provides playerSummary) {
                 Box(Modifier.weight(1f)) { Accounts() }
             }
-            if (ready && !websiteVisible && resumed) PlayerControls()
+            if (ready && !websiteVisible && resumed) PlayerControls { playerSummary = it }
             if (ready && !keyboard) {
                 Row(Modifier.fillMaxWidth().background(colors.bar)) {
                     for (tab in listOf("Home", "Search", "Library", "Create")) {
