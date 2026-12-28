@@ -39,7 +39,17 @@ internal data class TransportState(
     val playing get() = label == "Pause"
     val at get() = seconds(elapsed)
     val length get() = seconds(duration).coerceAtLeast(1)
+    // The site names what a press will do, so "Turn off" means it is on now.
+    val shuffled get() = turnsOff(shuffle)
+    /** 0 for no repeat, 1 for the whole list, 2 for this one. */
+    val repeats get() = when {
+        repeat.isBlank() || repeat.matches(Regex("(?i)(enable|turn on) repeat( all)?|repeat all")) -> 0
+        turnsOff(repeat) -> 2
+        else -> 1
+    }
 }
+
+private fun turnsOff(label: String) = label.contains("Disable", true) || label.contains("off", true)
 
 internal fun seconds(value: String) = value.split(":").fold(0) { total, part -> 60 * total + part.toInt() }
 
@@ -88,6 +98,8 @@ internal class Player(private val client: Session) {
     /** The player disappeared before the last change could be checked. */
     var unknown by mutableStateOf(false); private set
     var muted by mutableStateOf(false)
+    /** Tells the person what a shuffle or repeat press did, once the site agrees. */
+    var said: (String) -> Unit = {}
 
     val pending get() = asked != null
     val now: TransportState? get() = confirmed?.let { state ->
@@ -174,6 +186,10 @@ internal class Player(private val client: Session) {
                     // A replacement item retires the command without confirming or replaying it.
                     uncertain = result == null || (result.generation == expected.generation && !result.confirms(action, expected))
                     if (!uncertain) awaiting = null
+                    if (result != null && result.generation == expected.generation && result.confirms(action, expected)) when (action) {
+                        "Shuffle" -> said(if (result.shuffled) "Shuffle on" else "Shuffle off")
+                        "Repeat" -> said(when (result.repeats) { 0 -> "Repeat off"; 1 -> "Repeating everything"; else -> "Repeating this one" })
+                    }
                 }
                 emptyReads = if (result == null) emptyReads + 1 else 0
                 if (request != null) asked = null

@@ -113,7 +113,12 @@ import androidx.compose.ui.unit.sp
             }
             item("foot") {
                 if (matches.isEmpty()) Empty("Nothing matches", "No loaded song fits this search.", action = "Clear search") { state.query = "" }
-                else if (album.clipped) ListFoot(app, place.path, album.tracks.size, "songs loaded")
+                else Column {
+                    if (album.clipped) ListFoot(app, place.path, album.tracks.size, "songs loaded")
+                    album.tracks.firstOrNull()?.credits?.firstOrNull { it.name == album.artist }?.let { by ->
+                        MenuRow("More by ${by.name}", Modifier.padding(top = 12.dp), Icon.Disc, chevron = true, line = false) { app.open("/artist/" + by.id, by.name) }
+                    }
+                }
             }
         }
     }
@@ -127,6 +132,7 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
     val scroll = place.scroll
     val titled by remember { derivedStateOf { scroll.firstVisibleItemIndex > 0 } }
     val path = place.path
+    val look = remember(place) { ListView().apply { layout = "Grid" } }
     // A picture appears only once Spotify's own page has shown one for this person.
     val art = place.art.ifBlank { app.site.page(path).rows?.firstOrNull()?.cover.orEmpty() }
     Column(Modifier.fillMaxSize()) {
@@ -175,7 +181,11 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
                 }
             }
             if (artist.albums.isNotEmpty() && place.every) {
-                items(app, artist.albums.map { it.item() }, "Grid", null)
+                item("how") {
+                    val releases = remember(artist) { artist.albums.map { it.item() } }
+                    SortBar(app, releases, look)
+                }
+                items(app, arrange(artist.albums.map { it.item() }, look), look.layout, null)
                 item("more") { Link("Full discography on Spotify", Modifier.padding(horizontal = Gutter)) { app.visit(path) } }
             }
             if (artist.bio.isNotBlank()) item("bio") {

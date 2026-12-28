@@ -12,10 +12,10 @@ import androidx.compose.ui.unit.dp
 internal const val SITE_ORDER = "Spotify’s order"
 internal val layouts = listOf("List", "Compact", "Grid", "Small grid")
 
-internal fun orders(rows: List<Item>) = listOfNotNull(SITE_ORDER, "Name",
+internal fun orders(rows: List<Item>) = listOfNotNull(SITE_ORDER, "Alphabetical",
     "Creator".takeIf { rows.any { it.creator.isNotBlank() } },
     "Album".takeIf { rows.any { it.album.isNotBlank() } },
-    "Date added".takeIf { rows.any { it.date.isNotBlank() } },
+    "Recently added".takeIf { rows.any { it.date.isNotBlank() } },
     "Duration".takeIf { rows.any { it.duration.isNotBlank() } })
 
 private fun Item.group() = when {
@@ -54,10 +54,10 @@ internal fun arrange(rows: List<Item>, view: ListView): List<Item> {
             (term.isEmpty() || it.title.contains(term, true) || it.creator.contains(term, true) || it.album.contains(term, true))
     }
     return when (view.order) {
-        "Name" -> kept.sortedBy { it.title.lowercase() }
+        "Alphabetical" -> kept.sortedBy { it.title.lowercase() }
         "Creator" -> kept.sortedBy { it.creator.lowercase() }
         "Album" -> kept.sortedBy { it.album.lowercase() }
-        "Date added" -> kept.sortedByDescending { it.date }
+        "Recently added" -> kept.sortedByDescending { it.date }
         "Duration" -> kept.sortedBy { it.length }
         else -> kept
     }
@@ -124,6 +124,16 @@ internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, fro
     }
 }
 
+/** Lists that are empty for a new listener. Spotify draws no row in them, so the words allow for both causes. */
+private val unfilled = mapOf(
+    "/collection/tracks" to Triple("No songs to show yet", "Songs you like are kept here.", "Find songs to like"),
+    "/collection/episodes" to Triple("No episodes to show yet", "Episodes you save are kept here.", "Find a podcast"),
+    "/recently-played" to Triple("Nothing played to show yet", "What you play turns up here.", "Find something to play"),
+    "/content-feed" to Triple("Nothing new to show", "New music and episodes from people you follow turn up here.", "Find someone to follow"),
+    "/queue" to Triple("Your queue looks empty", "Add songs from their menu, or start a playlist.", "Find something to play"),
+    "/collection" to Triple("Your library looks empty", "Playlists, albums and podcasts you save are kept here.", "Find something to save"),
+)
+
 /** What stands where a list should be: still loading, blocked by playback, or not readable. */
 @Composable internal fun Waiting(app: App, path: String, bones: @Composable () -> Unit = { RowBones() }) {
     val page = app.site.page(path)
@@ -131,6 +141,11 @@ internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, fro
         app.site.offline -> Empty("You’re offline", "This loads when you’re connected again.", art = "sleep", action = "Try again") { app.site.want(path, true) }
         page.held -> Empty("Spotify kept its page open", "Opening this list would stop what’s playing. You can wait until the music ends.",
             action = "Open it anyway") { app.site.want(path, true) }
+        page.stuck && path in unfilled -> unfilled.getValue(path).let { (title, note, action) ->
+            Empty(title, "Spotify showed no rows here. $note", art = "chill", action = action, second = "Try again", other = { app.site.want(path, true) }) { app.choose(Tab.Search) }
+        }
+        page.stuck && path.startsWith("/playlist/") -> Empty("This playlist didn’t load", "It may be private or gone, or Spotify’s page may have changed. What’s playing keeps going.",
+            action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.want(path, true) }
         page.stuck || app.site.broken -> Empty("This didn’t load", "Spotify opened the page, but the applet found no list it can read. What’s playing keeps going.",
             action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.reload(); app.site.want(path, false) }
         else -> bones()
@@ -138,14 +153,15 @@ internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, fro
 }
 
 /** The order, layout and filter controls above a list. */
-@Composable internal fun SortBar(app: App, rows: List<Item>, view: ListView, grids: Boolean = true) {
+@Composable internal fun SortBar(app: App, rows: List<Item>, view: ListView, grids: Boolean = true,
+    layout: String = view.layout, choose: (String) -> Unit = { view.layout = it }) {
     Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Chip(view.order.ifEmpty { SITE_ORDER }, false, icon = Icon.Sort, trailing = Icon.Down) {
             app.over.pick("Sort by", orders(rows), view.order.ifEmpty { SITE_ORDER }) { view.order = it; view.scroll.requestScrollToItem(0) }
         }
         Spacer(Modifier.weight(1f))
-        if (grids) IconButton(when (view.layout) { "Compact" -> Icon.Lines; "Grid" -> Icon.Grid; "Small grid" -> Icon.SmallGrid; else -> Icon.List },
-            "Layout: ${view.layout}", size = 22.dp) { app.over.pick("Layout", layouts, view.layout) { view.layout = it } }
+        if (grids) IconButton(when (layout) { "Compact" -> Icon.Lines; "Grid" -> Icon.Grid; "Small grid" -> Icon.SmallGrid; else -> Icon.List },
+            "Layout: $layout", size = 22.dp) { app.over.pick("Layout", layouts, layout, choose) }
     }
 }
 

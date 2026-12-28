@@ -56,8 +56,12 @@ internal object Motion {
     private fun cut(): ContentTransform = fadeIn(tween(PRESS)) togetherWith fadeOut(tween(PRESS))
 }
 
-/** Android's "Remove animations" setting. Movement becomes a short fade. */
+/** The applet's own switch in Settings. */
+internal val LocalStill = staticCompositionLocalOf { false }
+
+/** On with that switch or Android's "Remove animations". Movement becomes a short fade. */
 @Composable internal fun reducedMotion(): Boolean {
+    if (LocalStill.current) return true
     val resolver = LocalContext.current.contentResolver
     return remember { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
 }

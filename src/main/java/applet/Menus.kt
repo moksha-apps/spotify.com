@@ -48,7 +48,8 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
             Text(item.note.ifEmpty { named(item.kind) }, style = small(), maxLines = 1)
         }
     }
-    if (item.kind == "track" || item.kind == "episode" || item.kind == "chapter")
+    if (item.unavailable) MenuRow("Not available here", icon = Icon.Info) { over.close(); app.open(item) }
+    else if (item.kind == "track" || item.kind == "episode" || item.kind == "chapter")
         MenuRow("Play", icon = Icon.Play) { over.close(); play(from ?: item.path, item.path.takeIf { from != null }) }
     for (option in options) MenuRow(option.label, icon = icon(option.label)) {
         over.close()
@@ -72,7 +73,7 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
     if (item.albumLink.isNotEmpty() && collectionPath.matches(item.albumLink)) MenuRow("Go to album", icon = Icon.Disc) {
         over.close(); app.open(item.albumLink, item.album, item.art)
     }
-    if (shareable(item.path)) MenuRow("Share", icon = Icon.Share) { over.close(); share(item.path) }
+    if (shareable(item.path)) MenuRow("Share", icon = Icon.Share) { share(item.path, item.title) }
     MenuRow("See it on Spotify", icon = Icon.Out, line = false) { over.close(); visit(item.path, item.title) }
 }
 

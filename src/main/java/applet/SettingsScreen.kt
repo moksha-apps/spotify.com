@@ -59,9 +59,9 @@ private val topics = listOf(
     Triple("Playback", Icon.Play, "Autoplay, crossfade, explicit content"),
     Triple("Audio quality", Icon.Volume, "Streaming quality, volume, equalizer"),
     Triple("Notifications", Icon.Bell, "New music, episodes, concerts"),
-    Triple("Language and display", Icon.Globe, "Language, compact library, moving covers"),
+    Triple("Language and display", Icon.Globe, "Language, what your library shows"),
 )
-private val sizes = listOf("System size" to 1f, "Larger" to 1.15f, "Largest" to 1.3f)
+private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.15f, "Largest" to 1.3f)
 
 @Composable internal fun SettingsScreen(app: App) = Page(app, "Settings") {
     val host = app.host
@@ -71,7 +71,7 @@ private val sizes = listOf("System size" to 1f, "Larger" to 1.15f, "Largest" to 
     Field(term, "Find a setting", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it }
     val account = topics.filter { shows(it.first, it.third) }
     val hidden = shows("Private session", "Privacy") && app.hidden != null
-    val look = shows("Appearance", "Theme", "Dark", "Text size")
+    val look = shows("Appearance", "Theme", "Dark", "Text size", "Compact library", "Reduce motion", "Display")
     val sound = shows("Sound", "Mute", "Audio", "Sleep timer")
     val phone = shows("Storage", "Covers", "Moksha Settings", "Browser", "About", "Version")
 
@@ -85,9 +85,13 @@ private val sizes = listOf("System size" to 1f, "Larger" to 1.15f, "Largest" to 
             over.pick("Text size", sizes.map { it.first }, size) { name -> host.textScale = sizes.first { it.first == name }.second }
         }
     }
+    if (look) {
+        SwitchRow("Compact library", host.layout == "Compact", "Names only, no covers", Icon.Lines) { host.layout = if (it) "Compact" else "List" }
+        SwitchRow("Reduce motion", host.still, "Pages fade instead of moving", Icon.Hidden) { host.still = it }
+    }
     if (sound) {
         if (!look) Group("This applet")
-        MenuRow("Sleep timer", icon = Icon.Moon, value = if (host.remaining > 0) "${host.remaining} min" else "Off", chevron = true) {
+        MenuRow("Sleep timer", icon = Icon.Moon, value = host.stops.replaceFirstChar { it.uppercase() }.ifEmpty { "Off" }, chevron = true) {
             sleepSheet(over, app.playerActions())
         }
         if (host.quiet) MenuRow("Turn sound back on", icon = Icon.Volume, note = "This applet is muted") { host.unmute() }
@@ -137,7 +141,7 @@ private val sizes = listOf("System size" to 1f, "Larger" to 1.15f, "Largest" to 
     })
     MenuRow("Recent searches", icon = Icon.Clock, note = if (recent == 0) "None" else "$recent kept until you leave", trailing = {
         Button("Clear", look = Look.Outline, enabled = recent > 0, height = 44.dp) {
-            app.search.forget(); recent = 0; app.over.say("Recent searches cleared")
+            app.forgetSearches { recent = 0 }
         }
     })
     Text("Spotify doesn’t let this applet store songs, so none are listed here.", Modifier.padding(Gutter), small())

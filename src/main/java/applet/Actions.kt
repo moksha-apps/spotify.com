@@ -203,6 +203,8 @@ internal class Actions(
     private var round by mutableIntStateOf(0)
     private var stopping = false
     private var holds = 0
+    /** Opens the queue, for the message after something joins it. */
+    var queue: () -> Unit = {}
 
     val unresolved get() = changes.owner != null && changes.blocked && !changes.working && changes.message.isNotBlank()
 
@@ -316,7 +318,8 @@ internal class Actions(
         if (now == null) { over.say("Spotify changed this page. Try again."); return false }
         val done = hold { changes.reconcile(now, name = name) }
         val last = changes.undo?.takeIf { done && it.path == option.path }
-        if (last == null) over.say(changes.message, if (done || !changes.review) "" else "Check") { review() }
+        if (done && option.label == "Add to queue") over.say(changes.message, "View", queue)
+        else if (last == null) over.say(changes.message, if (done || !changes.review) "" else "Check") { review() }
         else over.say(changes.message, "Undo") {
             scope.launch {
                 hold {

@@ -1,10 +1,7 @@
 package applet
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import androidx.compose.runtime.*
-import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.*
 
 /** What the screens need from the activity. */
@@ -13,13 +10,19 @@ internal interface Host {
     /** Spotify's own page has been shown at least once, so it can be left open for a person's own steps. */
     val visited: Boolean
     val quiet: Boolean
-    val remaining: Int
+    /** When the sleep timer stops playback, such as "in 12 min", or nothing while it is off. */
+    val stops: String
     val profiles: Int
     val profile: Int
     var appearance: Theme
     var textScale: Float
+    /** How the library was last laid out. */
+    var layout: String
+    /** The person asked this applet to keep still, on top of Android's own setting. */
+    var still: Boolean
     fun website(page: PlayerPage? = null, title: String = "Spotify")
     fun login()
+    /** Stops playback after [minutes], at the [END] of what is playing, or never when 0. */
     fun timer(minutes: Int)
     fun mute()
     fun unmute()
@@ -43,6 +46,11 @@ internal class App(
     /** Whether Spotify's private session is on, once its settings page has said so. */
     var hidden by mutableStateOf<Boolean?>(null)
 
+    init {
+        actions.queue = { open("/queue", "Queue") }
+        player.said = over::say
+    }
+
     val member get() = site.account == Account.Member
 
     fun open(path: String, title: String = "", art: String = "", byline: String = "") {
@@ -53,7 +61,12 @@ internal class App(
     /** Opens a row, or plays it when it is something to hear. [from] is the list it sits in. */
     fun open(item: Item, from: String? = null) = when {
         item.path.isEmpty() -> Unit
-        item.unavailable -> over.say("Spotify doesn’t offer this here")
+        item.unavailable -> over.ask("“${item.title}” isn’t available", "Spotify doesn’t offer it here now. Another release of it may still play.",
+            "Find another version", "Close") {
+            trail.choose(Tab.Search)
+            trail.root()
+            search.submit(listOf(item.title, item.creator).filter { it.isNotBlank() }.joinToString(" "), SearchKind.Songs)
+        }
         item.kind == "track" || item.kind == "chapter" -> play(from ?: item.path, item.path.takeIf { from != null })
         else -> open(item.path, item.title, item.art, item.creator)
     }
@@ -87,29 +100,14 @@ internal class App(
     fun needAccount(title: String, note: String) = over.ask(title, note, "Log in", "Not now") { host.login() }
 
     fun visit(path: String, title: String = "Spotify") = host.website(pageFor(path), title)
-
-    fun share(path: String) {
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://open.spotify.com$path")
-        try { host.activity.startActivity(Intent.createChooser(send, null)) }
-        catch (_: ActivityNotFoundException) { over.say("Sharing is unavailable") }
-    }
 }
-
-private val shareable = setOf("album", "track", "artist", "episode", "show", "playlist", "user")
-internal fun shareable(path: String) = collectionPath.matches(path) && path.removePrefix("/").substringBefore('/') in shareable &&
-    path.count { it == '/' } == 2
 
 private val destinations = setOf("/", "/search", "/collection", "/content-feed", "/recently-played", "/settings", "/concerts", "/queue")
 internal fun pageFor(path: String): PlayerPage = if (path in destinations) PlayerPage.Destination(path) else PlayerPage.Entry(path)
 
 internal val LocalApp = staticCompositionLocalOf<App> { error("No session") }
 
-@Composable internal fun ShareButton(kind: String, id: String, title: String, tint: Color = colors.ink) {
-    val app = LocalApp.current
-    if (shareable("/$kind/$id")) IconButton(Icon.Share, "Share $title", tint = tint) { app.share("/$kind/$id") }
-}
-
-internal fun App.playerActions(raise: () -> Unit = {}, lower: () -> Unit = {}): PlayerActions = PlayerActions(host.remaining, host::timer, host.quiet, host::unmute,
+internal fun App.playerActions(raise: () -> Unit = {}, lower: () -> Unit = {}): PlayerActions = PlayerActions(host.stops, host::timer, host.quiet, host::unmute,
     site = { host.website() }, queue = { lower(); open("/queue", "Queue") },
     about = { now ->
         val id = site.track

@@ -1,5 +1,6 @@
 package applet
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
@@ -25,7 +26,7 @@ import androidx.compose.ui.unit.dp
         if (view.searching) Field(view.term, if (author) "Find a book" else if (place.book) "Find a chapter" else "Find an episode",
             Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { view.term = it }
         if (place.failed && show == null && live.isEmpty()) return@Column Failed(app, place, if (place.book) "This book didn’t load" else "This show didn’t load")
-        val rows = remember(show, live, view.term, view.order) {
+        val rows = remember(show, live, view.term, view.kind, view.order) {
             val all = live.ifEmpty {
                 book?.rows?.map { Item(it.title, it.path.split('/')[1], it.path, section = if (author) "Audiobooks" else "", chapter = !author, art = place.art) }
                     ?: show?.episodes.orEmpty().map { Item(it.title, "episode", "/episode/" + it.id, art = place.art) }
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.dp
                         Title(place.title.ifEmpty { "Audiobook" }, Modifier.padding(top = 16.dp))
                         for (credit in book?.authors.orEmpty()) Link(credit.title) { app.open(credit.path, credit.title) }
                     } else CollectionHead(place.title.ifEmpty { if (author) "Author" else "Podcast" }, place.byline, "", place.art, if (author) "Author" else "Podcast", place.path)
+                    val next = live.firstOrNull { val heard = it.heard; heard != null && heard > 0f && heard < 1f }
                     if (!author) Tools(Modifier.padding(start = if (place.book) 4.dp else Gutter), {
                         if (place.book) SaveButton(app, place.path, place.title) else FollowButton(app, place.path)
                         ShareButton("show", place.id, place.title)
@@ -47,16 +49,19 @@ import androidx.compose.ui.unit.dp
                             app.menu(Item(place.title, "show", place.path, art = place.art, section = if (place.book) "Audiobook" else ""))
                         }
                     }) {
-                        val next = live.firstOrNull { val heard = it.heard; heard != null && heard > 0f && heard < 1f }
                         if (next != null) Button("Continue", icon = Icon.Play, busy = app.loading(next.path)) { app.play(place.path, next.path) }
                         else PlayButton(false, "Play ${place.title}", waiting = app.loading(place.path)) { app.play(place.path) }
                     }
+                    if (next != null) Text("${next.title} · ${next.progress} heard", Modifier.padding(horizontal = Gutter, vertical = 4.dp), small())
                     if (!show?.rating.isNullOrBlank()) Row(Modifier.padding(horizontal = Gutter, vertical = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                         Glyph(Icon.StarFull, colors.accent, size = 18.dp); Text(show.rating, style = small(colors.ink))
                     }
                     if (!show?.description.isNullOrBlank()) Column(Modifier.padding(horizontal = Gutter, vertical = 6.dp)) { More(show.description, 3) }
-                    if (book?.sample?.isNotEmpty() == true) Text("Spotify lists a ${book.sample}. The full book may not be in your plan.",
-                        Modifier.padding(horizontal = Gutter, vertical = 6.dp), small())
+                    if (book?.sample?.isNotEmpty() == true) Column(Modifier.padding(horizontal = Gutter, vertical = 10.dp)
+                        .fillMaxWidth().background(colors.tile, colors.shape).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Text("Spotify lists a ${book.sample}. The full book may not be in your plan.", style = body())
+                        Link("See the options on Spotify") { app.visit(place.path) }
+                    }
                 }
             }
             if (rows.isEmpty() && show == null) { item("wait") { RowBones(6) }; return@LazyColumn }
@@ -65,9 +70,13 @@ import androidx.compose.ui.unit.dp
                 FlowRow(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 8.dp), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
                     Title(if (author) "Audiobooks" else if (place.book) "Chapters" else "Episodes", size = 18)
                     if (!author) Chip(view.order.ifEmpty { SITE_ORDER }, false, icon = Icon.Sort, trailing = Icon.Down) {
-                        app.over.pick("Sort by", listOf(SITE_ORDER, "Oldest first", "Name"), view.order.ifEmpty { SITE_ORDER }) { view.order = it }
+                        app.over.pick("Sort by", listOf(SITE_ORDER, "Oldest first", "Alphabetical"), view.order.ifEmpty { SITE_ORDER }) { view.order = it }
                     }
                 }
+            }
+            val kinds = kinds(live)
+            if (kinds.size > 1) item("kinds") {
+                Choices(listOf("All") + kinds, view.kind.ifEmpty { "All" }, Gutter) { view.kind = if (it == "All" || it == view.kind) "" else it }
             }
             items(keyed(rows), key = { it.first }, contentType = { "row" }) { (_, row) ->
                 // The page already names the show, so each episode says when it came out and how long it is.
@@ -88,6 +97,7 @@ import androidx.compose.ui.unit.dp
 @Composable internal fun EpisodeScreen(app: App, place: Place) {
     Loads(app, place)
     val notes = place.notes
+    var term by remember(place) { mutableStateOf("") }
     var tab by remember(place) { mutableStateOf("Description") }
     val titled by remember { derivedStateOf { place.scroll.firstVisibleItemIndex > 0 } }
     val playing = app.sounding(place.path) || (app.player.now?.playing == true && app.player.now?.title == place.title)
@@ -117,7 +127,7 @@ import androidx.compose.ui.unit.dp
                 }
             }
             if (notes == null) { item("wait") { RowBones(4, 0.dp) }; return@LazyColumn }
-            val tabs = listOfNotNull("Description", "Chapters".takeIf { notes.chapters.isNotEmpty() }, "Transcript".takeIf { notes.transcript.isNotEmpty() })
+            val tabs = listOfNotNull("Description", "Chapters".takeIf { notes.chapters.isNotEmpty() }, "Transcript")
             if (tabs.size > 1) item("tabs") { Tabs(tabs, tab) { tab = it } }
             when (tab) {
                 "Description" -> item("text") {
@@ -125,7 +135,17 @@ import androidx.compose.ui.unit.dp
                         if (notes.summary.isBlank()) Note("Spotify shows no description for this episode.") else More(notes.summary, 12)
                     }
                 }
-                else -> items(if (tab == "Chapters") notes.chapters else notes.transcript, key = { "$tab-${it.seconds}" }) { cue ->
+                "Transcript" -> {
+                    if (notes.transcript.isEmpty()) item("quiet") {
+                        Note("Spotify’s page showed no transcript for this episode. It may appear there once the episode is open and playing.", Modifier.padding(Gutter))
+                    } else {
+                        item("find") { Field(term, "Find words in this transcript", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it } }
+                        val found = notes.transcript.filter { it.label.contains(term.trim(), true) }
+                        items(found, key = { "t-${it.seconds}" }) { cue -> MenuRow(cue.label, value = clock(cue.seconds)) { seek(app, place, cue, playing) } }
+                        if (found.isEmpty()) item("silent") { Text("No loaded line has “${term.trim()}”.", Modifier.padding(Gutter), small()) }
+                    }
+                }
+                else -> items(notes.chapters, key = { "c-${it.seconds}" }) { cue ->
                     MenuRow(cue.label, value = clock(cue.seconds)) { seek(app, place, cue, playing) }
                 }
             }

@@ -46,7 +46,7 @@ private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "
 @Composable private fun ColumnScope.Typing(app: App, done: () -> Unit) {
     val search = app.search
     LazyColumn(Modifier.weight(1f)) {
-        if (search.recent.isNotEmpty()) item("title") { SectionTitle("Recent searches", action = "Clear") { search.forget() } }
+        if (search.recent.isNotEmpty()) item("title") { SectionTitle("Recent searches", action = "Clear") { app.forgetSearches() } }
         items(search.recent, key = { it }) { term ->
             MenuRow(term, Modifier.animateItem(), Icon.Clock, trailing = {
                 IconButton(Icon.Close, "Remove $term", tint = colors.muted, size = 18.dp) { search.forget(term) }
@@ -63,6 +63,12 @@ private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "
             }
         }
     }
+}
+
+internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent searches?", "This list is only on this phone.", "Clear") {
+    search.forget()
+    done()
+    over.say("Recent searches cleared")
 }
 
 @Composable private fun ColumnScope.Results(app: App) {
@@ -86,6 +92,11 @@ private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "
                         else "Spotify’s results didn’t arrive. What’s playing keeps going.",
                         action = "Try again", second = "Search on Spotify",
                         other = { app.host.website(PlayerPage.Search(search.asked, search.kind), "Search") }) { search.retry() }
+                    val kept = if (app.site.offline) app.site.kept.filter { it.title.contains(search.asked, true) || it.creator.contains(search.asked, true) } else emptyList()
+                    if (kept.isNotEmpty()) {
+                        SectionTitle("From what was loaded here")
+                        for (item in kept.take(20)) ItemRow(app, item, null)
+                    }
                     if (search.available.isNotEmpty()) Text("Spotify shows these there: " + search.available.joinToString { it.label } + ".",
                         Modifier.padding(horizontal = 28.dp), small())
                 }

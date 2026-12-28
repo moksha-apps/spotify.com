@@ -3,7 +3,6 @@ package applet
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
@@ -29,10 +28,10 @@ import androidx.compose.ui.unit.dp
                     MediaRow(item.title, item.creator, Modifier.animateItem(fadeInSpec = null), item.art, explicit = item.explicit,
                         current = now, playing = app.player.now?.playing == true, enabled = !item.unavailable,
                         trailing = {
-                            here.firstOrNull { it.label == "Move up" }?.let { IconButton(Icon.Up, "Move ${item.title} up", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it) } }
-                            here.firstOrNull { it.label == "Move down" }?.let { IconButton(Icon.Down, "Move ${item.title} down", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it) } }
+                            if (!now) here.firstOrNull { it.label == "Move up" }?.let { IconButton(Icon.Up, "Move ${item.title} up", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it) } }
+                            if (!now) here.firstOrNull { it.label == "Move down" }?.let { IconButton(Icon.Down, "Move ${item.title} down", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it) } }
                         },
-                        menu = { app.menu(item, "/queue") }) { if (!now) app.play("/queue", item.path) }
+                        menu = { app.menu(item, "/queue") }) { if (item.unavailable) app.open(item) else if (!now) app.play("/queue", item.path) }
                 }
             }
             if (rows.isNotEmpty()) item("foot") { ListFoot(app, "/queue", rows.size) }

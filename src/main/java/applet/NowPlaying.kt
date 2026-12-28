@@ -41,9 +41,12 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
+/** The sleep timer choice that waits for the song or episode instead of a clock. */
+internal const val END = -1
+
 /** What the player needs from the activity around it. */
 internal class PlayerActions(
-    val remaining: Int, val timer: (Int) -> Unit, val quiet: Boolean, val unmute: () -> Unit,
+    val stops: String, val timer: (Int) -> Unit, val quiet: Boolean, val unmute: () -> Unit,
     val site: () -> Unit, val queue: (() -> Unit)?, val about: (TransportState) -> Unit,
 )
 
@@ -90,7 +93,7 @@ internal class PlayerDoor(private val scope: CoroutineScope) {
             player.uncertain || player.unknown -> "Check the last change in Spotify"
             actions.quiet -> "Sound is off for this applet"
             now == null -> player.devices.output.detail
-            actions.remaining > 0 -> "Stops in ${actions.remaining} min"
+            actions.stops.isNotEmpty() -> "Stops ${actions.stops}"
             now.byline.isNotEmpty() -> now.byline
             else -> "${now.elapsed} of ${now.duration}"
         }
@@ -189,10 +192,10 @@ internal class PlayerDoor(private val scope: CoroutineScope) {
                         if (by.isNotEmpty()) Text(by, Modifier.padding(top = 2.dp), body(Night.muted), maxLines = 1)
                     }
                 }
-                if (actions.remaining > 0) Row(Modifier.padding(top = 10.dp).press("Change the sleep timer") { sleepSheet(over, actions) },
+                if (actions.stops.isNotEmpty()) Row(Modifier.padding(top = 10.dp).press("Change the sleep timer") { sleepSheet(over, actions) },
                     Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                     Glyph(Icon.Moon, Night.accent, size = 16.dp)
-                    Text("Stops in ${actions.remaining} min", style = mono(Night.accent))
+                    Text("Stops ${actions.stops}", style = mono(Night.accent))
                 }
                 Timeline(now, player.can("Seek"), scrub, { scrub = it }) { player.send("Seek:$it") }
                 Controls(player, now)
@@ -210,7 +213,7 @@ internal class PlayerDoor(private val scope: CoroutineScope) {
                     .press(null, player.can("Speed")) { speedSheet(over, player) }.size(48.dp), contentAlignment = Alignment.Center) {
                     Text("${now.rate}×", style = TextStyle(Night.text, 14.sp, FontWeight.Bold))
                 }
-                IconButton(Icon.Moon, "Sleep timer", tint = if (actions.remaining > 0) Night.accent else Night.text, size = 22.dp) { sleepSheet(over, actions) }
+                IconButton(Icon.Moon, "Sleep timer", tint = if (actions.stops.isNotEmpty()) Night.accent else Night.text, size = 22.dp) { sleepSheet(over, actions) }
                 ShareButton(if (now.episode) "episode" else "track", now.item, now.title, Night.text)
                 actions.queue?.let { IconButton(Icon.Queue, "Queue", tint = Night.text, size = 22.dp, action = it) }
             }
@@ -254,12 +257,9 @@ internal class PlayerDoor(private val scope: CoroutineScope) {
 }
 
 @Composable private fun Controls(player: Player, now: TransportState) {
-    fun on(label: String) = label.contains("Disable", true) || label.contains("off", true)
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        val shuffled = on(now.shuffle)
-        // The site names what a press will do, so "Turn off" means it is on now.
-        if (now.shuffle.isNotBlank()) IconButton(Icon.Shuffle, now.shuffle, tint = if (shuffled) Night.accent else Night.text,
-            enabled = player.can("Shuffle"), chosen = shuffled) { player.send("Shuffle") } else Spacer(Modifier.size(48.dp))
+        if (now.shuffle.isNotBlank()) IconButton(Icon.Shuffle, now.shuffle, tint = if (now.shuffled) Night.accent else Night.text,
+            enabled = player.can("Shuffle"), chosen = now.shuffled) { player.send("Shuffle") } else Spacer(Modifier.size(48.dp))
         IconButton(if (now.rewind > 0) Icon.Rewind15 else Icon.Previous, if (now.rewind > 0) "Back ${now.rewind} seconds" else "Previous",
             tint = Night.text, size = 30.dp, target = 56.dp, enabled = player.can("Previous"),
             seconds = now.rewind.takeIf { it > 0 }?.toString()) { player.send("Previous") }
@@ -269,9 +269,8 @@ internal class PlayerDoor(private val scope: CoroutineScope) {
         IconButton(if (now.forward > 0) Icon.Forward15 else Icon.Next, if (now.forward > 0) "Forward ${now.forward} seconds" else "Next",
             tint = Night.text, size = 30.dp, target = 56.dp, enabled = player.can("Next"),
             seconds = now.forward.takeIf { it > 0 }?.toString()) { player.send("Next") }
-        val repeats = now.repeat.isNotBlank() && !now.repeat.matches(Regex("(?i)(enable|turn on) repeat( all)?|repeat all"))
-        if (now.repeat.isNotBlank()) IconButton(if (repeats && !on(now.repeat)) Icon.Repeat else if (repeats) Icon.RepeatOne else Icon.Repeat,
-            now.repeat, tint = if (repeats) Night.accent else Night.text, enabled = player.can("Repeat"), chosen = repeats) { player.send("Repeat") }
+        if (now.repeat.isNotBlank()) IconButton(if (now.repeats == 2) Icon.RepeatOne else Icon.Repeat, now.repeat,
+            tint = if (now.repeats > 0) Night.accent else Night.text, enabled = player.can("Repeat"), chosen = now.repeats > 0) { player.send("Repeat") }
         else Spacer(Modifier.size(48.dp))
     }
 }
@@ -301,9 +300,14 @@ internal fun speedSheet(over: Overlay, player: Player) = over.open("Speed") {
 }
 
 internal fun sleepSheet(over: Overlay, actions: PlayerActions) = over.open("Sleep timer") {
-    if (actions.remaining > 0) MenuRow("Turn off", icon = Icon.Close, note = "Stops in ${actions.remaining} min") { actions.timer(0); over.close() }
-    for (minutes in listOf(5, 15, 30, 45, 60)) MenuRow(if (minutes == 60) "1 hour" else "$minutes minutes") {
-        actions.timer(minutes); over.close(); over.say("Playback stops in $minutes minutes", "Undo") { actions.timer(0) }
+    val now = LocalPlayer.current?.now
+    fun set(minutes: Int, said: String) { actions.timer(minutes); over.close(); over.say(said, "Undo") { actions.timer(0) } }
+    if (actions.stops.isNotEmpty()) MenuRow("Turn off", icon = Icon.Close, note = "Stops ${actions.stops}") { actions.timer(0); over.close() }
+    for (minutes in listOf(5, 10, 15, 30, 45, 60)) MenuRow(if (minutes == 60) "1 hour" else "$minutes minutes") {
+        set(minutes, "Playback stops in " + if (minutes == 60) "1 hour" else "$minutes minutes")
+    }
+    if (now != null) MenuRow(if (now.episode) "End of episode" else "End of song") {
+        set(END, if (now.episode) "Playback stops when this episode ends" else "Playback stops when this song ends")
     }
     Text("It pauses this phone only. Leaving the applet cancels the timer and pauses playback.",
         Modifier.padding(Gutter), small())

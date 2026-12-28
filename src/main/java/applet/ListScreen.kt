@@ -83,6 +83,8 @@ private val openToGuests = setOf("genre", "concerts")
             if (place.path.count { it == '/' } == 2) {
                 Button("Following", look = Look.Quiet, height = 44.dp) { app.open(place.path + "/following", "Following") }
                 Button("Followers", look = Look.Quiet, height = 44.dp) { app.open(place.path + "/followers", "Followers") }
+                Spacer(Modifier.weight(1f))
+                ShareButton("user", place.id, title)
             }
         }
     }

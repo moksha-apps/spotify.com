@@ -28,19 +28,21 @@ import androidx.compose.ui.unit.dp
         if (view.searching) Field(view.term, "Find in your library", Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { view.term = it }
         val all = rows.orEmpty()
         LibraryChips(all, view)
-        if (all.isNotEmpty()) SortBar(app, all, view)
+        if (all.isNotEmpty()) SortBar(app, all, view, layout = app.host.layout) { app.host.layout = it }
         val shown = remember(all, view.term, view.kind, view.mine, view.order) { arrange(all, view) }
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
             if (view.kind.isEmpty() && view.term.isEmpty()) {
                 if (all.none { it.path == "/collection/tracks" }) item("liked") { Saved("Liked Songs", "Songs you liked", Icon.Heart) { app.open("/collection/tracks", "Liked Songs") } }
                 if (all.none { it.path == "/collection/episodes" }) item("episodes") { Saved("Your Episodes", "Episodes you saved", Icon.Podcast) { app.open("/collection/episodes", "Your Episodes") } }
             }
-            items(app, shown, view.layout, null)
+            items(app, shown, app.host.layout, null)
             if (rows == null) item("wait") { Waiting(app, path) }
             else if (shown.isEmpty()) item("none") {
-                Empty("Nothing matches", "No loaded item fits this search or filter.", art = "focus", action = "Clear filters") {
-                    view.term = ""; view.kind = ""; view.mine = ""
-                }
+                val term = view.term.trim()
+                fun clear() { view.term = ""; view.kind = ""; view.mine = "" }
+                if (term.isEmpty()) Empty("Nothing matches", "No loaded item fits this filter.", action = "Clear filters", act = ::clear)
+                else Empty("Nothing for “$term”", "It isn’t among the library items Spotify has loaded.", action = "Search Spotify",
+                    second = "Clear search", other = ::clear) { app.choose(Tab.Search); app.search.submit(term, SearchKind.All) }
             } else item("foot") { ListFoot(app, path, all.size) }
         }
     }

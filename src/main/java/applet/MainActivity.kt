@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.dp
 import computer.nirvana.moksha.client.SessionSignal
 import computer.nirvana.moksha.runtime.*
 import computer.nirvana.moksha.sdk.Session
@@ -38,6 +37,8 @@ class MainActivity : ComponentActivity() {
     private val webView by lazy { MokshaSettings.engine(this) == BrowserEngine.WEBVIEW }
     private var theme by mutableStateOf(Theme.Moksha)
     private var scale by mutableFloatStateOf(1f)
+    private var shape by mutableStateOf("List")
+    private var calm by mutableStateOf(false)
 
     private var session: Session? = null
     private var app by mutableStateOf<App?>(null)
@@ -54,7 +55,11 @@ class MainActivity : ComponentActivity() {
         override val activity get() = this@MainActivity
         override val visited get() = seen
         override val quiet get() = needsSoundCheck
-        override val remaining get() = minutesLeft
+        override val stops get() = when (minutesLeft) {
+            0 -> ""
+            END -> if (app?.player?.now?.episode == true) "after this episode" else "after this song"
+            else -> "in $minutesLeft min"
+        }
         override val profiles get() = count
         override val profile get() = active
         override var appearance: Theme
@@ -63,6 +68,12 @@ class MainActivity : ComponentActivity() {
         override var textScale: Float
             get() = scale
             set(value) { scale = value; prefs.edit().putFloat("textScale", value).apply() }
+        override var layout: String
+            get() = shape
+            set(value) { shape = value; prefs.edit().putString("layout", value).apply() }
+        override var still: Boolean
+            get() = calm
+            set(value) { calm = value; prefs.edit().putBoolean("still", value).apply() }
         override fun website(page: PlayerPage?, title: String) = visit(page, title)
         override fun login() = visit(null, "Log in")
         override fun timer(minutes: Int) = setTimer(minutes)
@@ -82,6 +93,8 @@ class MainActivity : ComponentActivity() {
         if (welcome && pending == null) prefs.edit().putBoolean("welcome", true).apply()
         theme = Theme.entries.firstOrNull { it.name == prefs.getString("appearance", null) } ?: Theme.Moksha
         scale = prefs.getFloat("textScale", 1f)
+        shape = prefs.getString("layout", null)?.takeIf { it in layouts } ?: "List"
+        calm = prefs.getBoolean("still", false)
         updateBars()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val root = FrameLayout(this)
@@ -182,7 +195,7 @@ class MainActivity : ComponentActivity() {
                 }
             }) {
                 val density = LocalDensity.current
-                CompositionLocalProvider(LocalArtwork provides remember { Artwork() }, LocalTheme provides theme,
+                CompositionLocalProvider(LocalArtwork provides remember { Artwork() }, LocalTheme provides theme, LocalStill provides calm,
                     LocalDensity provides Density(density.density, density.fontScale * scale)) { Root() }
             }
         }
@@ -279,6 +292,7 @@ class MainActivity : ComponentActivity() {
         timerJob?.cancel()
         minutesLeft = minutes
         val client = session ?: return
+        if (minutes == END) { timerJob = scope.launch { untilEnd(client); minutesLeft = 0; pauseOutput() }; return }
         if (minutes <= 0) return
         timerJob = scope.launch {
             val end = SystemClock.elapsedRealtime() + minutes * 60_000L
@@ -293,6 +307,22 @@ class MainActivity : ComponentActivity() {
                 delay(minOf(60_000L, left))
             }
         }
+    }
+
+    /** Returns as the current song or episode ends. Skipping to another one waits for that one instead. */
+    private suspend fun untilEnd(client: Session) {
+        var last: TransportState? = null
+        while (session === client) {
+            val now = app?.player?.now
+            if (now != null) {
+                val before = last
+                if (before != null && before.generation != now.generation && before.length - before.at <= 4) return
+                if (now.playing && now.length - now.at <= 1) return
+                last = now
+            }
+            delay(250)
+        }
+        awaitCancellation()
     }
 
     private var quietJob: Job? = null

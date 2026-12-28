@@ -40,10 +40,12 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
                 Notices(app)
                 Scenes(app, Modifier.weight(1f))
-                MessageHost(app.over)
+                if (!door.full) MessageHost(app.over)
                 if (!typing) Below(app, door)
             }
             FullPlayer(app.player, door, app.playerActions(door::raise, door::lower))
+            // The player covers the usual place for messages, so it shows them itself.
+            if (door.full) MessageHost(app.over, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 60.dp))
             CoverPage(app)
             Overlays(app.over)
         }

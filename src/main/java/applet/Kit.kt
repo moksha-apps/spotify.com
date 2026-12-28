@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -224,7 +225,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     }
 }
 
-/** Every song, album, artist, show and person in a list. */
+/** Every song, album, artist, show and person in a list. One that is not [enabled] looks faint but still says why. */
 @Composable internal fun MediaRow(
     title: String, note: String, modifier: Modifier = Modifier, art: String? = "", round: Boolean = false,
     cover: Dp = 50.dp, number: String? = null, explicit: Boolean = false, current: Boolean = false,
@@ -233,7 +234,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     trailing: (@Composable RowScope.() -> Unit)? = null, menu: (() -> Unit)? = null, open: (() -> Unit)?,
 ) {
     val fill by animateColorAsState(if (current) colors.tile else Color.Transparent, Motion.state(), label = "row")
-    val touch = if (open == null) Modifier else Modifier.press("Open", enabled, sink = false, long = menu, action = open)
+    val touch = if (open == null) Modifier else Modifier.press("Open", sink = false, long = menu, action = open)
     Row(modifier.fillMaxWidth().background(fill).then(if (line) Modifier.hairline(colors.hairline) else Modifier).then(touch)
         .heightIn(min = 60.dp).padding(start = Gutter, end = if (menu != null || trailing != null) 4.dp else Gutter),
         verticalAlignment = Alignment.CenterVertically) {
@@ -281,6 +282,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     trailing: (@Composable () -> Unit)? = null, action: (() -> Unit)? = null,
 ) {
     val ink = if (danger) colors.red else colors.ink
+    val large = LocalDensity.current.fontScale > 1.4f // Beside the title, a value would leave no room for either.
     Row(modifier.fillMaxWidth().then(if (line) Modifier.hairline(colors.hairline) else Modifier)
         .then(if (action == null) Modifier else Modifier.press(null, enabled, sink = false, action = action))
         .graphicsLayer { alpha = if (enabled) 1f else .5f }
@@ -290,8 +292,9 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
         Column(Modifier.weight(1f)) {
             Text(title, style = body(ink, FontWeight.Medium))
             if (note.isNotEmpty()) Text(note, style = small())
+            if (large && value.isNotEmpty()) Text(value, style = small())
         }
-        if (value.isNotEmpty()) Text(value, Modifier.widthIn(max = 150.dp), small().copy(textAlign = TextAlign.End), maxLines = 2)
+        if (!large && value.isNotEmpty()) Text(value, Modifier.widthIn(max = 150.dp), small().copy(textAlign = TextAlign.End), maxLines = 2)
         trailing?.invoke()
         if (chevron) Glyph(Icon.Forward, colors.muted, size = 20.dp)
     }
