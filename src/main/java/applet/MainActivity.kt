@@ -182,6 +182,7 @@ class MainActivity : ComponentActivity() {
                 profilesOpen = false
                 websiteVisible = false
                 albumJob?.cancel()
+                setTimer(0)
                 browse = null
                 session?.close()
                 session = null
@@ -310,6 +311,29 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    private var timerJob: Job? = null
+    private var remaining by mutableIntStateOf(0)
+
+    private fun setTimer(minutes: Int) {
+        timerJob?.cancel()
+        remaining = minutes
+        val client = session ?: return
+        if (minutes <= 0) return
+        timerJob = scope.launch {
+            val end = android.os.SystemClock.elapsedRealtime() + minutes * 60_000L
+            while (session === client) {
+                val left = end - android.os.SystemClock.elapsedRealtime()
+                if (left <= 0) {
+                    remaining = 0
+                    pauseOutput()
+                    return@launch
+                }
+                remaining = ((left + 59_999L) / 60_000L).toInt()
+                delay(minOf(60_000L, left))
+            }
+        }
+    }
+
     private var quietJob: Job? = null
     private var needsSoundCheck by mutableStateOf(false)
     private var muted by mutableStateOf(false)
@@ -396,6 +420,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         browse?.forgetRecent()
         browse?.stop()
+        setTimer(0)
         pauseOutput()
         super.onStop()
     }
@@ -407,7 +432,7 @@ class MainActivity : ComponentActivity() {
                     style = TextStyle(secondary, 15.sp))
                 Button("Restore browser sound") { restoreSound(client) }
             }
-            Transport(client, lifecycle, needsSoundCheck)
+            Transport(client, lifecycle, needsSoundCheck, remaining, ::setTimer) { visit() }
         }
     }
 
@@ -446,8 +471,8 @@ class MainActivity : ComponentActivity() {
                     contentAlignment = Alignment.Center) { Glyph("Settings", colors.ink) }
             }
             Box(Modifier.weight(1f)) { Accounts() }
+            if (ready && !websiteVisible && resumed) PlayerControls()
             if (ready && !keyboard) {
-                if (!websiteVisible && resumed) PlayerControls()
                 Row(Modifier.fillMaxWidth().background(colors.bar)) {
                     for (tab in listOf("Home", "Search", "Library", "Create")) {
                         val activeTab = current == tab
@@ -503,6 +528,65 @@ class MainActivity : ComponentActivity() {
             }
             Link("Explore without signing in") { selectTab("Search") }
         }
+    }
+
+    @Composable private fun Preferences() {
+        val store = LocalArtwork.current
+        var query by remember { mutableStateOf("") }
+        var clear by remember { mutableStateOf(false) }
+        var freed by remember { mutableStateOf<Int?>(null) }
+        Title("Settings", Modifier.padding(top = 20.dp, bottom = 8.dp))
+        FilterField(query, "Find a setting") { query = it }
+        val term = query.trim()
+        val topics = linkedMapOf(
+            "Profile and account" to "Name, photo, playlists, followers, plan, password and sign out",
+            "Privacy" to "Private session, listening activity, recent artists, hidden artists and blocked people",
+            "Playback" to "Autoplay, explicit content, crossfade, podcast speed and moving covers",
+            "Audio" to "Streaming quality, volume, normalization and equalizer",
+            "Notifications" to "New music, episodes, playlists and concerts",
+            "Language and display" to "Language, compact library, motion and play counts"
+        )
+        val matches = topics.filter { (name, details) -> (name + " " + details).contains(term, true) }
+        val storage = "Storage covers cache".contains(term, true)
+        val browser = "Browser debug GeckoView WebView Moksha Settings".contains(term, true)
+        val appearance = "Appearance text size theme".contains(term, true)
+        if (browser) Link("Moksha Settings") { MokshaSettings.show(this@MainActivity) }
+        if (appearance) Note("Change appearance and text size above.")
+        if (storage) {
+            Title("Device storage", Modifier.padding(top = 14.dp), 18)
+            Note("Cover cache · " + android.text.format.Formatter.formatFileSize(this@MainActivity, store.bytes.toLong()))
+            if (store.bytes > 0) Link("Clear covers") { clear = true }
+            freed?.let { Note("Cleared " + android.text.format.Formatter.formatFileSize(this@MainActivity, it.toLong()) + " of artwork from memory.") }
+            if (clear) androidx.compose.ui.window.Dialog(onDismissRequest = { clear = false }) {
+                Column(Modifier.background(colors.bar, colors.shape).padding(20.dp)) {
+                    Title("Clear cached artwork?")
+                    Note("Covers will load again when you browse. Your Spotify library and sign-in stay intact.")
+                    Link("Clear covers") { freed = store.clear(); clear = false }
+                    Link("Cancel") { clear = false }
+                }
+            }
+        }
+        if (matches.isEmpty() && !storage && !browser && !appearance) Note("No matching settings")
+        if (ready && matches.isNotEmpty()) {
+            Title("In Spotify", Modifier.padding(top = 16.dp), 18)
+            Note("Available options depend on your account and browser. Use Spotify’s profile menu to manage your account.")
+            var selected by remember { mutableStateOf<String?>(null) }
+            for ((name, description) in matches) Column(Modifier.fillMaxWidth().clickable(role = Role.Button) {
+                selected = name
+            }.padding(vertical = 12.dp)) {
+                BasicText(name, style = TextStyle(colors.accent, 16.sp, FontWeight.Bold))
+                Note(description)
+            }
+            selected?.let { name ->
+                val profile = name == "Profile and account"
+                ConfirmVisit(name, if (profile) "Use the profile menu in Spotify. Review account changes there before confirming."
+                    else "Opening Spotify Settings can stop playback. Check the available controls there.",
+                    { selected = null }) { visit(if (profile) null else PlayerPage.Destination("/settings")) }
+            }
+        }
+        @Suppress("DEPRECATION")
+        val version = remember { packageManager.getPackageInfo(packageName, 0).versionName }
+        Note("Spotify applet · " + (version ?: "Development build"))
     }
 
     @Composable private fun Accounts() {
@@ -577,7 +661,6 @@ class MainActivity : ComponentActivity() {
                 textScale = when (it) { "Larger" -> 1.15f; "Largest" -> 1.3f; else -> 1f }
                 prefs.edit().putFloat("textScale", textScale).apply()
             }
-            Link("Moksha Settings") { MokshaSettings.show(this@MainActivity) }
             if (engine == BrowserEngine.GECKO) Note("GeckoView supports browsing. For protected playback and browser mute, choose Android System WebView and sign in separately.")
             else Note("Spotify may ask to use protected media when you play. You can decline and keep browsing.")
             Spacer(Modifier.height(12.dp))
@@ -598,6 +681,7 @@ class MainActivity : ComponentActivity() {
             if (ready && albumFailed) {
                 Button("Retry album details") { session?.let(::watchAlbum) }
             }
+            Preferences()
             if (ready) Button("Back") { profilesOpen = false }
         }
     }

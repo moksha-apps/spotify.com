@@ -103,7 +103,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 9. Player and devices
 
 - [ ] Play and control music.
-- [ ] Jump to another moment.
+- [ ] ⚠️ Check seek against a local clock and one matching timeline. Reject volume sliders and transferred playback.
 - [ ] Shuffle or repeat.
 - [ ] Follow the lyrics.
 - [ ] Learn about the current song.
@@ -113,7 +113,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Play on another device.
 - [ ] Control a podcast or audiobook.
 - [ ] Change the speed.
-- [ ] Set a sleep timer.
+- [ ] ⚠️ Check the episode timer, cancellation, local pause on expiry and background handling.
 
 ## 10. Profiles and settings
 
@@ -121,7 +121,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] See your top artists and songs.
 - [ ] Follow or unfollow someone.
 - [ ] Block, unblock or report someone.
-- [ ] Find a setting.
+- [ ] ⚠️ Search device and Spotify settings. Verify account-specific controls in the visible browser.
 - [ ] Tune the sound.
 - [ ] Choose what others see.
 - [ ] Free up space.
@@ -145,7 +145,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Configure compact layout, play counts, screen wake during lyrics, motion and text size.
 - [ ] Manage artist, podcast, playlist and concert notifications and lock-screen controls.
 - [ ] Show storage used by lists and covers.
-- [ ] Confirm clearing and report the resulting space.
+- [ ] ⚠️ Verify the cover cache size, clear confirmation and resulting bytes. Check that in-flight reads do not repopulate the cleared cache.
 
 ## Recovery and decisions
 

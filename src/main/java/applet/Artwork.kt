@@ -39,11 +39,22 @@ internal class Artwork {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
 
+    private var generation = 0
+    val bytes get() = cache.size()
+
+    fun clear(): Int {
+        generation++
+        val before = bytes
+        cache.evictAll()
+        return before - bytes
+    }
+
     fun cached(id: String) = cache.get(id)
 
     suspend fun load(id: String): Bitmap? {
         if (!imageKey.matches(id)) return null
         cache.get(id)?.let { return it }
+        val started = generation
         repeat(2) { attempt ->
             try {
                 return reads.withPermit {
@@ -52,7 +63,7 @@ internal class Artwork {
                         withTimeout(10_000) { fetch(id) }
                     }
                     currentCoroutineContext().ensureActive()
-                    if (result != null) cache.put(id, result)
+                    if (result != null && started == generation) cache.put(id, result)
                     result
                 }
             } catch (_: TimeoutCancellationException) {

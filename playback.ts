@@ -68,6 +68,14 @@ export function playback(request: Request, document: Document) {
   const episode = item.pathname.includes('/episode/');
   const canAdvance = !!next && (!episode || forward > 0);
   const canReturn = !!back && (!episode || rewind > 0);
+  // Seek only through a time-labelled control whose range agrees with the
+  // active local clock. Never treat a volume slider as a timeline.
+  const sliders = root.querySelectorAll<HTMLInputElement>(
+    'input[type=range][data-testid="playback-progressbar"],[data-testid="npv-progress-bar"] input[type=range]');
+  const slider = sliders.length === 1 ? sliders[0] : null;
+  const canSeek = !!slider && !slider.disabled && !slider.closest('[aria-disabled=true],[hidden],[inert],[aria-hidden=true]') &&
+    Number(slider.min) === 0 && Math.abs(Number(slider.max) - seconds(times[1])) < 2 &&
+    Math.abs(slider.valueAsNumber - seconds(times[0])) < 2 && Number(slider.max) > 1;
   const shuffle = enabled('shuffle');
   const repeat = enabled('repeat');
   // Use only reversible, state-labelled site controls. Never replay an uncertain click.
@@ -79,6 +87,15 @@ export function playback(request: Request, document: Document) {
   const repeatLabel = mode(repeat, 'repeat');
   if (request.action) {
     if (request.generation !== generation) return {};
+    if (request.action === 'Seek' && canSeek && slider) {
+      if (!/^[0-9]{1,7}$/.test(request.expected ?? '')) return {};
+      const target = Number(request.expected);
+      if (target >= Number(slider.max)) return {};
+      slider.valueAsNumber = target;
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      slider.dispatchEvent(new Event('change', { bubbles: true }));
+      return { dispatched: true };
+    }
     const target = request.action === 'Shuffle' && shuffleLabel && request.expected === shuffleLabel ? shuffle :
       request.action === 'Repeat' && repeatLabel && request.expected === repeatLabel ? repeat :
       request.action === label ? toggle :
@@ -88,5 +105,5 @@ export function playback(request: Request, document: Document) {
     target.click();
     return { dispatched: true };
   }
-  return { generation, item: item.pathname.split("/").filter(Boolean).pop(), label, forward, rewind, shuffleLabel, repeatLabel, elapsed: times[0], duration: times[1], next: canAdvance, back: canReturn };
+  return { generation, canSeek, episode, item: item.pathname.split("/").filter(Boolean).pop(), label, forward, rewind, shuffleLabel, repeatLabel, elapsed: times[0], duration: times[1], next: canAdvance, back: canReturn };
 }

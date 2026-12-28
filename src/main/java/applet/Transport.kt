@@ -3,7 +3,9 @@ package applet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.lifecycle.Lifecycle
@@ -43,16 +45,19 @@ internal suspend fun Session.pauseLocalMedia(): LocalPause {
 private data class TransportState(
     val generation: String, val item: String, val label: String, val elapsed: String, val duration: String,
     val forward: Int, val rewind: Int,
-    val next: Boolean, val back: Boolean, val shuffle: String, val repeat: String,
+    val next: Boolean, val back: Boolean, val shuffle: String, val repeat: String, val canSeek: Boolean, val episode: Boolean,
 )
 
+private fun seconds(value: String) = value.split(":").fold(0) { total, part -> 60 * total + part.toInt() }
+
 private fun TransportState.confirms(action: String, before: TransportState): Boolean {
+    if (action.startsWith("Seek:")) return generation == before.generation &&
+        kotlin.math.abs(seconds(elapsed) - action.substringAfter(":").toInt()) <= 2
     if (action == "Play" || action == "Pause") return generation == before.generation && label != action
     if (action == "Shuffle") return generation == before.generation && shuffle.isNotBlank() && shuffle != before.shuffle
     if (action == "Repeat") return generation == before.generation && repeat.isNotBlank() && repeat != before.repeat
     val jump = if (action == "Next") before.forward else -before.rewind
     if (jump != 0) {
-        fun seconds(value: String) = value.split(":").fold(0) { total, part -> 60 * total + part.toInt() }
         val target = (seconds(before.elapsed) + jump).coerceIn(0, seconds(before.duration))
         return generation == before.generation && elapsed != before.elapsed &&
             kotlin.math.abs(seconds(elapsed) - target) <= 2
@@ -72,11 +77,15 @@ private suspend fun Session.readTransport(): TransportState? {
         result.getString("elapsed"), result.getString("duration"),
         result.optInt("forward"), result.optInt("rewind"),
         result.getBoolean("next"), result.getBoolean("back"),
-        result.optString("shuffleLabel"), result.optString("repeatLabel"))
+        result.optString("shuffleLabel"), result.optString("repeatLabel"), result.optBoolean("canSeek"), result.optBoolean("episode"))
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-@Composable internal fun Transport(client: Session, lifecycle: Lifecycle, quiet: Boolean) {
+@Composable internal fun Transport(
+    client: Session, lifecycle: Lifecycle, quiet: Boolean, remaining: Int,
+    timer: (Int) -> Unit, open: () -> Unit,
+) {
+    var expanded by remember(client) { mutableStateOf(false) }
     var state by remember(client) { mutableStateOf<TransportState?>(null) }
     var uncertain by remember(client) { mutableStateOf(false) }
     var unknown by remember(client) { mutableStateOf(false) }
@@ -93,6 +102,7 @@ private suspend fun Session.readTransport(): TransportState? {
                 if ((!muted || action == "Pause") && expected == state && !pending && requests.trySend(action to expected).isSuccess) pending = true
             }
             try {
+                state = try { client.readTransport() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                 while (isActive) {
                     val request = kotlinx.coroutines.selects.select<Pair<String, TransportState>?> {
                         requests.onReceive { it }
@@ -106,6 +116,7 @@ private suspend fun Session.readTransport(): TransportState? {
                                 continue
                             }
                             val input = JSONObject().put("action", action).put("generation", expected.generation)
+                            if (action.startsWith("Seek:")) input.put("action", "Seek").put("expected", action.substringAfter(":"))
                             if (action == "Shuffle") input.put("expected", expected.shuffle)
                             if (action == "Repeat") input.put("expected", expected.repeat)
                             if (action == "Next") input.put("expected", expected.forward.toString())
@@ -169,37 +180,75 @@ private suspend fun Session.readTransport(): TransportState? {
         }
     }
     if (uncertain) BasicText("Check playback in Spotify.", style = TextStyle(colors.ink, 14.sp))
-    val current = state ?: return
-    if (current.label != "Pause") return
-    Column(Modifier.fillMaxWidth().background(colors.tile, RoundedCornerShape(18.dp))
-        .padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        BasicText("${current.elapsed} / ${current.duration}", style = TextStyle(colors.ink, 14.sp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            for ((action, available) in listOf("Previous" to current.back, current.label to true, "Next" to current.next)) {
-                if (quiet && action != "Pause") continue
-                Box(Modifier.weight(1f).clickable(enabled = available && !pending, role = Role.Button) { sendCommand?.invoke(action, current) }
-                    .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                    val caption = when {
-                        action == "Next" && current.forward > 0 -> "+${current.forward}s"
-                        action == "Previous" && current.rewind > 0 -> "−${current.rewind}s"
-                        else -> action
-                    }
-                    BasicText(caption, style = TextStyle(if (available && !pending) colors.accent
-                        else colors.muted, 15.sp, FontWeight.Bold))
-                }
-            }
+    val current = state?.takeIf { it.label == "Pause" }
+    if (!expanded && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0) return
+    Row(Modifier.fillMaxWidth().background(colors.tile).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            Link(if (current == null) "Spotify player" else current.elapsed + " / " + current.duration) { expanded = true }
         }
-        if (!quiet && (current.shuffle.isNotBlank() || current.repeat.isNotBlank())) {
-            Row(Modifier.fillMaxWidth()) {
-                for ((action, label) in listOf("Shuffle" to current.shuffle, "Repeat" to current.repeat)) {
-                    if (label.isBlank()) continue
-                    Box(Modifier.weight(1f)
-                        .clickable(enabled = !pending, role = Role.Button) { sendCommand?.invoke(action, current) }
-                        .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                        BasicText(label, style = TextStyle(colors.ink, 14.sp))
+        if (remaining > 0) Link("Cancel " + remaining + "m") { timer(0) }
+        if (current != null && !pending && !uncertain) Link("Pause") { sendCommand?.invoke("Pause", current) }
+        else Link("Open", open)
+    }
+    if (!expanded) return
+    Dialog(onDismissRequest = { expanded = false }) {
+        Column(Modifier.fillMaxWidth().background(colors.bar, colors.shape)
+            .verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Title("Now playing")
+            if (current == null) {
+                Note("Local playback is unconfirmed. Check for a paused item, ad, device transfer or protected media prompt in Spotify.")
+            } else {
+                Note(current.elapsed + " / " + current.duration)
+                if (current.canSeek && !quiet) {
+                    var position by remember(current.generation) { mutableStateOf("") }
+                    FilterField(position, "Jump to m:ss") { position = it.take(7) }
+                    val target = position.takeIf { it.matches(Regex("[0-9]{1,4}:[0-5][0-9]")) }?.let(::seconds)
+                    if (target != null && target < seconds(current.duration) && !pending && !uncertain) {
+                        Link("Jump to " + position) { sendCommand?.invoke("Seek:" + target, current); position = "" }
+                    } else if (position.isNotEmpty()) Note("Enter minutes and seconds within this item.")
+                }
+                if (!uncertain) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        for ((action, available) in listOf("Previous" to current.back, current.label to true, "Next" to current.next)) {
+                            if (quiet && action != "Pause") continue
+                            Box(Modifier.weight(1f).clickable(enabled = available && !pending, role = Role.Button) { sendCommand?.invoke(action, current) }
+                                .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                                val caption = when {
+                                    action == "Next" && current.forward > 0 -> "+${current.forward}s"
+                                    action == "Previous" && current.rewind > 0 -> "−${current.rewind}s"
+                                    else -> action
+                                }
+                                BasicText(caption, style = TextStyle(if (available && !pending) colors.accent
+                                    else colors.muted, 15.sp, FontWeight.Bold))
+                            }
+                        }
+                    }
+                    if (!quiet && (current.shuffle.isNotBlank() || current.repeat.isNotBlank())) {
+                        Row(Modifier.fillMaxWidth()) {
+                            for ((action, label) in listOf("Shuffle" to current.shuffle, "Repeat" to current.repeat)) {
+                                if (label.isBlank()) continue
+                                Box(Modifier.weight(1f)
+                                    .clickable(enabled = !pending, role = Role.Button) { sendCommand?.invoke(action, current) }
+                                    .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                                    BasicText(label, style = TextStyle(colors.ink, 14.sp))
+                                }
+                            }
+                        }
                     }
                 }
+                if (current.episode && !quiet) {
+                    Title("Sleep timer", size = 18)
+                    if (remaining > 0) Link("Cancel timer · " + remaining + " min") { timer(0) }
+                    else Choices(listOf("5 min", "15 min", "30 min", "60 min"), "") {
+                        timer(it.substringBefore(" ").toInt())
+                    }
+                    Note("Pauses local audio only. Leaving the app cancels the timer and requests pause.")
+                }
             }
+            if (uncertain) Note("Check the last change in Spotify before trying again.")
+            Note("Spotify handles playback, speed, chapters, lyrics, queue and device selection when available.")
+            Link("Open Spotify player") { expanded = false; open() }
+            Link("Close") { expanded = false }
         }
     }
 }
