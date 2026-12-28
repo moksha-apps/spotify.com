@@ -324,3 +324,116 @@ test('folder pins need a real folder link and the opposite control', () => {
   item.labels['aria-label'] = 'Unpin folder';
   assert.ok(plan.until());
 });
+
+function editor(profile = false, combined = false, disabled = false) {
+  const f = fixture();
+  const { doc, reader } = f;
+  const previous = doc.querySelectorAll;
+  const header = previous('entity-header')[0];
+  const heading = {textContent: 'Original'};
+  const type = profile ? 'user' : 'playlist';
+  const path = profile ? '/user/owner' : playlist;
+  const uri = 'spotify:' + type + ':' + path.split('/')[2];
+  doc.location.pathname = path;
+  doc.location.href = origin + path;
+  header.getAttribute = key => key === 'data-uri' ? uri : null;
+  header.querySelector = key => key === 'h1' ? heading : null;
+  const attrs = {'data-uri': uri, 'aria-label': profile ? 'Edit profile' : 'Edit details'};
+  const input = {...element({'aria-label': 'Name'}), type: 'text', validity: {valid: true}, maxLength: 50, value: 'Original'};
+  const save = element({'aria-label': 'Save'});
+  if (disabled) save.getClientRects = () => [];
+  const dialog = {...element(attrs), matches: s => s === '[role="dialog"]', querySelectorAll: s => {
+    if (s === 'input') return [input];
+    if (s.startsWith('input,')) return combined ? [input, element()] : [input];
+    if (s.startsWith('button')) return [save];
+    return [];
+  }};
+  const open = [dialog];
+  doc.querySelectorAll = s => s === '[role="dialog"]' ? open : previous(s);
+  const request = {name: 'Updated', target: 'item', submissionId: 'one', attemptId: 'edit',
+    token: reader.options(doc)[0]?.token};
+  const plan = () => reader.plan({document: doc}, request);
+  return {...f, header, heading, request, plan, open, input, save, attrs};
+}
+
+test('name changes verify the editor, accepted text, closed dialog and updated heading', () => {
+  for (const profile of [false, true]) {
+    const f = editor(profile);
+    const plan = f.plan();
+    assert.deepEqual(plan.steps.map(s => s.op), ['fill', 'click']);
+    assert.equal(plan.steps[0].value, 'Updated');
+    assert.equal(plan.guard(f.input, 0), true);
+    assert.equal(plan.guard(f.save, 1), false);
+    f.input.value = 'Updated';
+    f.input.validity.valid = false;
+    assert.equal(plan.guard(f.save, 1), false);
+    f.input.validity.valid = true;
+    assert.equal(plan.guard(f.save, 1), true);
+    assert.equal(plan.until(), false);
+    f.open.length = 0;
+    assert.equal(plan.until(), false);
+    f.heading.textContent = 'Updated';
+    assert.equal(plan.until(), true);
+    assert.equal(f.reader.evidence(f.doc, f.request).accepted, true);
+  }
+});
+
+test('a combined edit form can only receive a draft, never a Save click', () => {
+  const f = editor(false, true);
+  assert.equal(f.reader.options(f.doc)[0].label, 'Draft playlist name');
+  const plan = f.plan();
+  assert.deepEqual(plan.steps.map(s => s.op), ['fill']);
+  assert.equal(plan.guard(f.input, 0), true);
+  f.input.value = 'Updated';
+  assert.equal(plan.guard(f.save, 1), false);
+  assert.equal(plan.until(), true);
+  assert.equal(f.heading.textContent, 'Original');
+});
+
+test('name edits refuse a replaced dialog, changed owner, wrong target or existing draft', () => {
+  for (const mutate of [
+    f => { f.creator.pathname = '/user/other'; },
+    f => { f.doc.owner = 'other'; },
+    f => { f.open[0] = {...f.open[0]}; },
+    f => { f.open.push(f.open[0]); },
+    f => { f.attrs['data-uri'] = 'spotify:playlist:' + 'D'.repeat(22); },
+    f => { f.input.value = 'Unsaved text'; },
+    f => { f.heading.textContent = 'Changed elsewhere'; },
+  ]) {
+    const f = editor();
+    const plan = f.plan();
+    mutate(f);
+    assert.equal(plan.guard(f.input, 0), false);
+    assert.throws(f.plan);
+  }
+});
+
+test('name edits stop between fill and save on owner loss or input truncation', () => {
+  const f = editor(true);
+  const plan = f.plan();
+  assert.equal(plan.guard(f.input, 0), true);
+  f.input.value = 'Update';
+  assert.equal(plan.guard(f.save, 1), false);
+  f.input.value = 'Updated';
+  f.doc.owner = null;
+  assert.equal(plan.guard(f.save, 1), false);
+  assert.equal(f.reader.evidence(f.doc, f.request).accepted, undefined);
+  const invalid = editor();
+  for (const name of ['', 'Original', 'Too\nlong', 'x'.repeat(51)]) {
+    invalid.request.name = name;
+    assert.throws(invalid.plan);
+  }
+});
+
+test('enabling Save after a draft does not upgrade consent to publish', () => {
+  const f = editor(false, false, true);
+  const plan = f.plan();
+  assert.equal(plan.steps.length, 1);
+  assert.equal(plan.guard(f.input, 0), true);
+  f.input.value = 'Updated';
+  f.save.getClientRects = () => [{width: 10, height: 10}];
+  assert.equal(plan.until(), true);
+  assert.equal(plan.guard(f.save, 1), false);
+  f.doc.owner = null;
+  assert.equal(plan.until(), false);
+});

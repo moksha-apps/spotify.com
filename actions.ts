@@ -1,11 +1,12 @@
 // Only the current document can resolve these opaque handles. A name, row number
 // or recording ID alone cannot distinguish a second copy of the same song.
 type Owner = (doc: Document) => string | false | null;
-type Request = { token: string; target: string; submissionId: string; attemptId: string };
+type Request = { name?: string; token: string; target: string; submissionId: string; attemptId: string };
 type Button = { element: Element; label: string };
 type ListState = { root: Element; paths: string[] };
 type Choice = Button & {
   key: string; token: string; path: string; title: string; scope: Element;
+  edit?: { header: Element; input: HTMLInputElement; save?: Element };
   inverse: string; before?: ListState; after?: string[]; queue?: boolean;
 };
 
@@ -123,9 +124,46 @@ function privateSession(doc: Document, owner: string): Choice | undefined {
     token: handle(element, JSON.stringify([owner, doc.location.href, nodeId(scope), state])) };
 }
 
+function dialogs(doc: Document) {
+  return Array.from(doc.querySelectorAll('[role="dialog"]')).filter(node => node.matches('[role="dialog"]') && drawn(node));
+}
+
+function nameEditor(doc: Document, owner: string, scope: Element): Choice | undefined {
+  const { page, header, bound, owned, title } = entity(doc, owner);
+  if (!bound || !header || (!owned && page !== '/user/' + owner) ||
+      header.querySelector('h1')?.textContent?.trim() !== title || title.length > 100) return;
+  const uri = scope.getAttribute('data-uri');
+  if (uri ? uri !== 'spotify:' + page.slice(1).replace('/', ':') :
+      !scope.id || doc.getElementById(scope.id) !== scope ||
+      !unique(buttons(header).filter(b => /^(Edit details|Edit profile|Name & details)$/i.test(b.label) &&
+        b.element.getAttribute('aria-controls') === scope.id))) return;
+  const label = clean(scope.getAttribute('aria-label') || scope.querySelector('h2')?.textContent);
+  if (!(owned ? /^(Edit details|Edit playlist|Name & details|Rename playlist)$/i : /^(Edit profile|Profile details|Edit display name)$/i).test(label)) return;
+  const input = unique(Array.from(scope.querySelectorAll<HTMLInputElement>('input')).filter(e =>
+    e.type === 'text' && !e.readOnly && drawn(e) && /^(Name|Display name|Playlist name|Add a name)$/i.test(
+      clean(e.getAttribute('aria-label') || e.placeholder))));
+  if (!input || input.getAttribute('aria-invalid') === 'true' || !input.validity.valid ||
+      scope.querySelector('[role="alert"],[aria-invalid="true"]')) return;
+  // A combined form can also change a photo, description or privacy.
+  // In that case fill only the name and leave Save to the listener.
+  const controls = buttons(scope);
+  const onlyName = scope.querySelectorAll('input,textarea,select,[contenteditable="true"],[role="switch"],[role="checkbox"],img').length === 1 &&
+    controls.every(b => /^(Save|Cancel|Close)$/i.test(b.label));
+  const save = onlyName ? unique(controls.filter(b => b.label === 'Save'))?.element : undefined;
+  const key = owned ? 'playlist name' : 'display name';
+  return {element: input, scope, path: page, title, key, inverse: '', edit: {header, input, save},
+    label: (save ? 'Change ' : 'Draft ') + key,
+    token: handle(input, JSON.stringify([owner, doc.location.href, page, title, nodeId(header), nodeId(scope), nodeId(save)]))};
+}
+
 function scan(doc: Document, owner: string) {
   if (doc.defaultView?.navigator.onLine === false) return [];
   const { page, header, bound, owned, title } = entity(doc, owner);
+  const open = dialogs(doc);
+  if (open.length) {
+    const edit = open.length === 1 && nameEditor(doc, owner, open[0]);
+    return edit && edit.edit?.input.value === edit.title ? [edit] : [];
+  }
   const privacy = privateSession(doc, owner);
   const choices: Choice[] = privacy ? [privacy] : [];
   const playlist = owned ? grid(doc, false) : undefined;
@@ -232,6 +270,44 @@ export function actionReader(ownerOf: Owner) {
     const href = doc.location.href;
     const choice = owner && unique(scan(doc, owner).filter(c => c.token === args.token));
     if (!choice || !owner || !args.submissionId || !args.attemptId || !args.target) throw Error('Action unavailable');
+    if (choice.edit) {
+      const name = args.name;
+      const {header, input, save} = choice.edit;
+      if (typeof name !== 'string' || !name || name !== clean(name) || name === choice.title ||
+          /[\u0000-\u001f\u007f]/.test(name) || name.length > 100 ||
+          (input.maxLength >= 0 && name.length > input.maxLength)) throw Error('Invalid name');
+      const current = () => doc.location.href === href && ownerOf(doc) === owner && doc.defaultView?.navigator.onLine !== false;
+      const sameEditor = (draftFilled = false) => {
+        if (!current() || unique(dialogs(doc)) !== choice.scope) return false;
+        const next = nameEditor(doc, owner, choice.scope);
+        if (!next || next.title !== choice.title || next.path !== choice.path ||
+            next.edit?.input !== input || next.edit.header !== header) return false;
+        // Filling a draft can enable Save. Never add a click to the plan.
+        return draftFilled || (next.token === choice.token && next.edit.save === save);
+      };
+      const matches = () => {
+        if (!save) return sameEditor(true) && input.value === name;
+        if (!current() || dialogs(doc).length) return false;
+        const after = entity(doc, owner);
+        return !!after.bound && after.page === choice.path && (after.owned || after.page === '/user/' + owner) &&
+          after.header?.querySelector('h1')?.textContent?.trim() === name;
+      };
+      const steps = [{op: 'fill', target: {css: locator(input)}, value: name},
+        ...(save ? [{op: 'click', input: 'trusted', target: {css: locator(save)}}] : [])];
+      return {
+        steps,
+        guard(element: Element | null, completed: number) {
+          if (!sameEditor() || !drawn(header)) return false;
+          if (completed === 0) {
+            if (element !== input || input.value !== choice.title) return false;
+          } else if (completed !== 1 || !save || element !== save || input.value !== name) return false;
+          if (!save || completed === 1) pending = {request: args, matches};
+          return true;
+        },
+        until: matches, deadlineMs: 6000,
+      };
+    }
+    if (args.name !== undefined) throw Error('Unexpected name');
     const same = () => doc.location.href === href && ownerOf(doc) === owner && drawn(choice.scope);
     const matches = () => {
       if (doc.location.href !== href || ownerOf(doc) !== owner) return false;

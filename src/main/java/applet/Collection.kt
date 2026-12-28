@@ -410,7 +410,7 @@ internal class CollectionFilters {
                 if (target.kind == "user" && target.creator == "Collaborator") Note("Check this person’s role in Page actions. Use Spotify's playlist menu for invitations.")
                 if (target.kind == "track") Note("For credits, radio or adding to a playlist, open the track menu in Spotify.")
                 if (target.kind == "playlist") Note(if (target.owned)
-                    "Open this playlist for edits, artwork, invitations or moving it. Return to Library to manage loaded tracks."
+                    "Open Edit details in Spotify, then return to Page actions to change a verified name. Use Spotify for artwork, invitations or moving the playlist."
                     else "Open this playlist for save, copy, radio and report options.")
                 if (verified != null && target.kind != "concert") Link("Manage on this page") { selected = null; actions(target.path) }
                 Link(if (target.kind == "concert") "Event and tickets in Spotify" else "Open in Spotify") { resolve(false) }

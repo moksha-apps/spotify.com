@@ -601,7 +601,7 @@ class MainActivity : ComponentActivity() {
             }
             selected?.let { name ->
                 val profile = name == "Profile and account"
-                ConfirmVisit(name, if (profile) "Use the profile menu in Spotify. Review account changes there before confirming."
+                ConfirmVisit(name, if (profile) "For a display name, open Edit profile in Spotify and return with the form open. Check Page actions for a verified editor. Review other account changes in Spotify."
                     else "Opening Spotify Settings can stop playback. Check the available controls there.",
                     { selected = null }) { visit(if (profile) null else PlayerPage.Destination("/settings")) }
             }

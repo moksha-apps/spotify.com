@@ -25,6 +25,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [x] ✅ Offer Page actions and item management for a verified account. Confirm recognized save, like, pin, follow, taste, hide, episode and alert changes. Offer Undo only for an available inverse.
 - [x] ✅ Require matching owner, playlist header and complete order for inline Add, single removal and adjacent moves. Refuse duplicate recordings and incomplete lists. Gate visibility changes on ownership. Exclude recommendations when the playlist grid is missing.
 - [x] ✅ Separate labeled queue groups. Check the full manual queue for add, move, remove and clear. Require confirmation and the resulting order.
+- [x] ✅ Let the verified owner review a new playlist or profile name when the open Spotify form identifies that item. For name-only forms, check the accepted text before Save and the updated heading after closing. Combined forms receive only a draft for review in Spotify.
 - [x] ✅ Save the receipt key under the verified account before input. Check uncertain changes after reopening. Review without sending another command.
 - [x] ✅ Add public item sharing, album art enlargement, track ordering, artist releases, episode search and episode sorting.
 - [x] ✅ Read public artist biographies, appearances and similar artists in named sections. Keep up to six return points through related artists and albums.
@@ -47,7 +48,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [ ] Support overflow-only commands when a menu identifies its own target. The current native commands require named controls scoped to a visible item or header. Use Spotify for radio, credits, reporting, recent removal and playlist selection.
 - [ ] Add folder moves, playlist and Blend creation, role menus and invitation review when Spotify provides unambiguous targets. Create currently opens Spotify's Library. Choosing Playlist there can create a list immediately.
 - [ ] Support removing several playlist occurrences, duplicate selection and drag ordering once individual occurrences and the full list can be proved. Do not infer a duplicate from a track ID alone.
-- [ ] Add owned playlist name, description and photo editing, move, deletion and non-owner copy. Verify the confirmation dialog belongs to the correct playlist. Check the proposed 90-day recovery period.
+- [ ] Add owned playlist description and photo editing, move, deletion and non-owner copy. Verify the confirmation dialog belongs to the correct playlist. Check the proposed 90-day recovery period.
 - [ ] For offline reading across restarts, require an encrypted owner cache and fresh proof. Current list and cover copies end with the session. Never download songs. Confirm custom order, site recency and any four-pin limit separately.
 
 ### Artists, spoken audio and playback
@@ -60,7 +61,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 
 ### Profile and preferences
 
-- [ ] Add native profile preview, editing, monthly top items, blocking and unblocking where Spotify proves the target. Account and privacy settings currently use the website.
+- [ ] Add native profile preview, photo editing, monthly top items, blocking and unblocking where Spotify proves the target. Account and privacy settings currently use the website.
 - [ ] Map supported language, autoplay, silence skipping, crossfade, animation, quality, normalization, volume and notification controls. Verify explicit content, artist visibility, listening visibility, default playlist privacy and blocked people separately.
 - [ ] Identify supported equalizer presets, six bands and reset. Check layout, play count, lyric screen wake, motion, lock screen and update controls.
 
@@ -72,6 +73,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [ ] Check every search category, suggestions, removals and Back. Verify duplicate row identity, episode sorting, creator and ownership filters, all layouts and Undo.
 - [ ] Disconnect while reading a verified list, then reconnect and change accounts. Verify that the old list stays hidden after proof loss. Check nested folder navigation, collaborator controls and stopping a group of changes partway through.
 - [ ] Check mobile widget proof, the private session switch, delayed results across owner changes, loaded profile and concert pages, date and venue combinations, queue sections and playlist metadata.
+- [ ] Check which profile and playlist dialogs identify their target and expose the owner at the same time. Check draft review, invalid names and additional privacy prompts. Leave unverified forms in Spotify.
 - [ ] With controlled data, verify both directions of offered commands. Interrupt after dispatch, restart, switch accounts and restore the original account. Check rejected edits and review of uncertain receipts without replay.
 - [ ] Test actual local seek, episode speed, shuffle, repeat and timer cancellation. Check the current item on automatic advance and the website handoff after a transfer.
 - [ ] Verify cache bytes before and after clearing. Check in-flight cover cancellation and cancellation of the Android share chooser.

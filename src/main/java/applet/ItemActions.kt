@@ -3,6 +3,8 @@ package applet
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,7 +26,10 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
-private data class Option(val path: String, val title: String, val label: String, val inverse: String, val token: String)
+private data class Option(val path: String, val title: String, val label: String, val inverse: String, val token: String) {
+    val rename get() = label in listOf("Change playlist name", "Draft playlist name", "Change display name", "Draft display name")
+    val draft get() = rename && label.startsWith("Draft ")
+}
 
 private val batchLabels = setOf(
     "Add to Liked Songs", "Remove from Liked Songs", "Save to Your Library", "Remove from Your Library",
@@ -71,7 +76,7 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
         }
     }
 
-    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false): Boolean {
+    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false, name: String? = null): Boolean {
         if (working) return false
         var confirmed = false
         working = true
@@ -95,7 +100,9 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
                     key = Submission(stored.getString("context"), stored.getString("command"), stored.getString("target"),
                         stored.getString("submissionId"), stored.getString("attemptId"), stored.getString("beforeRevision"))
                     status = if (reviewed) "reviewed" else session.lookup(key)?.status
-                } else if (maySend && option != null) {
+                } else if (maySend) {
+                    checkNotNull(option)
+                    check(option.rename == (name != null))
                     undo = null
                     val target = resource(option.path)
                     val revision = session.actionRevision("main", "changeItem", target)
@@ -104,7 +111,9 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
                         UUID.randomUUID().toString(), revision)
                     save(scope, key)
                     requireOwner(scope, generation)
-                    val handle = session.perform(key, JSONObject().put("token", option.token), ControlJson)
+                    val args = JSONObject().put("token", option.token)
+                    if (name != null) args.put("name", name)
+                    val handle = session.perform(key, args, ControlJson)
                     status = try {
                         withContext(NonCancellable) { handle.await().status }
                     } catch (e: CancellationException) { throw e }
@@ -126,7 +135,11 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
                         return false
                     } else message = "Reviewed. No further input sent."
                     "confirmed" -> {
-                        message = "Change visible on Spotify."
+                        message = when {
+                            stored != null -> "Spotify confirmed the previous step. Check the page for any unsaved edits."
+                            option?.draft == true -> "Name filled in. Review all details and choose Save or Cancel in Spotify."
+                            else -> "Change visible on Spotify."
+                        }
                         if (stored == null && option?.inverse?.isNotBlank() == true) undo = option
                     }
                     "rejected", "cancelled" -> message = "Change refused or cancelled. Check the current item in Spotify."
@@ -274,6 +287,33 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
                         }
                     } else Link("Review " + batch.size + " selected") { confirming = true }
                     Link("Cancel selection") { batch = emptyList(); confirming = false }
+                } else if (pick != null && pick.rename && !changes.blocked) {
+                    var draft by remember(pick) { mutableStateOf(pick.title) }
+                    var review by remember(pick) { mutableStateOf(false) }
+                    val next = draft.trim()
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        Title(pick.label, size = 18)
+                        Note("Current name · " + pick.title)
+                        if (!review) {
+                            FilterField(draft, "New name") { draft = it }
+                            if (next.isNotEmpty() && next != pick.title) {
+                                if (next.any { it.isISOControl() } || "  " in next) Note("Use single spaces between words.")
+                                else Link("Review name") { review = true }
+                            }
+                        } else {
+                            Note("New name · " + next)
+                            Note(if (pick.draft) "Fill in the name only. Review privacy, artwork and any other changes in Spotify before saving."
+                                else "This saves the new name to Spotify. Anyone who can see this item can see the change.")
+                            Link(if (pick.draft) "Fill name in Spotify" else "Save name") {
+                                if (chosen == pick && pick in options) {
+                                    chosen = null
+                                    tasks.launch { changes.reconcile(pick, name = next) }
+                                }
+                            }
+                            Link("Edit name") { review = false }
+                        }
+                        Link("Cancel") { chosen = null }
+                    }
                 } else if (pick != null && !changes.blocked) {
                     Note(pick.title)
                     Note(when (pick.label) {
@@ -295,7 +335,7 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
                     if (options.isEmpty()) {
                         Note(when (path) {
                             "/settings" -> "Open Spotify’s account menu and return with Private session visible. If unavailable, check Privacy in Spotify."
-                            "" -> "No supported controls on this page. Check the item’s menu in Spotify."
+                            "" -> "For name changes, open Edit details on your playlist or Edit profile in Spotify, then return with the form open. If Spotify cannot identify the form, finish there."
                             else -> "No direct control for this item. Opening it in Spotify may stop playback."
                         })
                         if (collectionPath.matches(path)) Link("Open item in Spotify") {
