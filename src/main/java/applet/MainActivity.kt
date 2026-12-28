@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
     private var visited by mutableStateOf(false)
     private var websiteVisible by mutableStateOf(false)
     private var ready by mutableStateOf(false)
+    private var welcome by mutableStateOf(false)
 
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,6 +96,9 @@ class MainActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
         else registerReceiver(unplugged, noisy)
         onBackPressedDispatcher.addCallback(this, dismissProfiles)
+        val pending = if (prefs.contains("welcome")) prefs.getBoolean("welcome", false) else null
+        welcome = FirstVisit.pending(pending, prefs.contains("slot-0"))
+        if (welcome && pending == null) prefs.edit().putBoolean("welcome", true).apply()
         theme = Theme.entries.firstOrNull { it.name == prefs.getString("appearance", null) } ?: Theme.Moksha
         textScale = prefs.getFloat("textScale", 1f)
         updateBars()
@@ -462,7 +466,21 @@ class MainActivity : ComponentActivity() {
         if (searching) browse?.resume() else browse?.hide()
     }
 
+    private fun enter(login: Boolean) {
+        if (!welcome || !resumed || (login && (!ready || busy || session == null))) return
+        welcome = false
+        prefs.edit().putBoolean("welcome", false).apply()
+        if (login) visit()
+    }
+
     @Composable private fun App() {
+        val step = FirstVisit.step(welcome, ready, busy)
+        if (step != FirstVisit.Continue) {
+            Welcome(step == FirstVisit.Choose && resumed && !busy, { enter(true) }, { enter(false) }) {
+                MokshaSettings.show(this@MainActivity)
+            }
+            return
+        }
         val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val current = when {
             profilesOpen -> "Profile"
