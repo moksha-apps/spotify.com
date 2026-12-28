@@ -9,7 +9,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -442,7 +441,7 @@ class MainActivity : ComponentActivity() {
     @Composable private fun PlayerControls() {
         if (ready && resumed && (visited || needsSoundCheck) && !websiteVisible && !busy) session?.let { client ->
             if (needsSoundCheck) {
-                BasicText(if (muted) "Browser muted · playback may continue" else "Check sound in Spotify",
+                Text(if (muted) "Browser muted · playback may continue" else "Check sound in Spotify",
                     style = TextStyle(secondary, 15.sp))
                 Button("Restore browser sound") { restoreSound(client) }
             }
@@ -517,7 +516,7 @@ class MainActivity : ComponentActivity() {
                             Spacer(Modifier.fillMaxWidth().height(2.dp).background(if (activeTab) tint else colors.bar))
                             Spacer(Modifier.height(6.dp))
                             Glyph(tab, tint)
-                            BasicText(tab, Modifier.padding(vertical = 4.dp), TextStyle(tint, 13.sp,
+                            Text(tab, Modifier.padding(vertical = 4.dp), TextStyle(tint, 13.sp,
                                 if (activeTab) FontWeight.Bold else FontWeight.Medium))
                         }
                     }
@@ -614,7 +613,7 @@ class MainActivity : ComponentActivity() {
             for ((name, description) in matches) Column(Modifier.fillMaxWidth().clickable(role = Role.Button) {
                 selected = name
             }.padding(vertical = 12.dp)) {
-                BasicText(name, style = TextStyle(colors.accent, 16.sp, FontWeight.Bold))
+                Text(name, style = TextStyle(colors.accent, 16.sp, FontWeight.Bold))
                 Note(description)
             }
             selected?.let { name ->
@@ -681,7 +680,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (!typing) Spacer(Modifier.height(20.dp))
                 AlbumDetails(current, albumView, visited, ::visit, Modifier.weight(1f))
-                error?.let { BasicText(it, style = TextStyle(secondary, 15.sp)) }
+                error?.let { Text(it, style = TextStyle(secondary, 15.sp)) }
                 if (!typing) Button("Return to player", true) {
                     focus.clearFocus(force = true)
                     visit()
@@ -719,16 +718,16 @@ class MainActivity : ComponentActivity() {
             if (engine == BrowserEngine.GECKO) Note("GeckoView supports browsing. For protected playback and browser mute, choose Android System WebView and sign in separately.")
             else Note("Spotify may ask to use protected media when you play. You can decline and keep browsing.")
             Spacer(Modifier.height(12.dp))
-            BasicText("Sign in on Spotify. Each profile keeps its own browser and sign-in.",
+            Text("Sign in on Spotify. Each profile keeps its own browser and sign-in.",
                 style = TextStyle(secondary, 16.sp, lineHeight = 23.sp))
             Spacer(Modifier.height(32.dp))
-            BasicText("Profile ${active + 1}", style = TextStyle(mint, 18.sp, FontWeight.Bold))
+            Text("Profile ${active + 1}", style = TextStyle(mint, 18.sp, FontWeight.Bold))
             Spacer(Modifier.height(14.dp))
             if (ready) Button("Open Spotify player", true) { visit() }
 
-            if (ready) error?.let { BasicText(it, Modifier.padding(vertical = 16.dp), TextStyle(colors.accent, 16.sp)) }
+            if (ready) error?.let { Text(it, Modifier.padding(vertical = 16.dp), TextStyle(colors.accent, 16.sp)) }
             Spacer(Modifier.height(32.dp))
-            BasicText("Switching profiles closes the current player.", style = TextStyle(secondary, 14.sp))
+            Text("Switching profiles closes the current player.", style = TextStyle(secondary, 14.sp))
             repeat(count) { index ->
                 if (index != active) Button("Switch to profile ${index + 1}") { switchTo(index) }
             }
@@ -746,7 +745,7 @@ class MainActivity : ComponentActivity() {
             .background(if (primary) mint else colors.tile, colors.shape)
             .clickable(enabled = !busy, role = Role.Button, onClick = action)
             .heightIn(min = 54.dp).padding(14.dp), contentAlignment = Alignment.Center) {
-            BasicText(title, style = TextStyle(if (primary) colors.onAccent else colors.ink, 16.sp, FontWeight.Bold))
+            Text(title, style = TextStyle(if (primary) colors.onAccent else colors.ink, 16.sp, FontWeight.Bold))
         }
     }
 

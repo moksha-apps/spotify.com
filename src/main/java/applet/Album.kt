@@ -11,7 +11,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -101,7 +100,7 @@ internal class AlbumViewState {
                 Toast.makeText(context, "Sharing is unavailable", Toast.LENGTH_SHORT).show()
             }
         }, contentAlignment = Alignment.Center) {
-        BasicText("Share", style = TextStyle(colors.accent, 14.sp, FontWeight.Medium))
+        Text("Share", style = TextStyle(colors.accent, 14.sp, FontWeight.Medium))
     }
 }
 
@@ -109,9 +108,9 @@ internal class AlbumViewState {
     Dialog(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().background(colors.bar, RoundedCornerShape(20.dp))
             .verticalScroll(rememberScrollState()).padding(20.dp)) {
-            BasicText(track.name, Modifier.semantics { heading() },
+            Text(track.name, Modifier.semantics { heading() },
                 TextStyle(colors.ink, 22.sp, FontWeight.Bold))
-            if (track.artists.isNotBlank()) BasicText(track.artists,
+            if (track.artists.isNotBlank()) Text(track.artists,
                 Modifier.padding(top = 4.dp), TextStyle(colors.muted, 16.sp))
             ShareLink("track", track.id, track.name)
             if (track.unavailable) Note("Unavailable here. Check Spotify for account or regional restrictions.")
@@ -120,22 +119,22 @@ internal class AlbumViewState {
                 else if (visited && track.credits.isEmpty()) "Opening the track can stop playback. Choose Play in Spotify."
                 else if (visited) "Opening a track or artist reloads Spotify and can stop playback. Choose Play in Spotify."
                 else "Open the player first to check playback. Return here to open the track."
-            BasicText(notice, Modifier.padding(vertical = 18.dp), TextStyle(colors.ink, 16.sp))
+            Text(notice, Modifier.padding(vertical = 18.dp), TextStyle(colors.ink, 16.sp))
             Box(Modifier.fillMaxWidth().background(colors.accent, RoundedCornerShape(28.dp))
                 .clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(12.dp),
                 contentAlignment = Alignment.Center) {
-                BasicText(if (visited) "Open track" else "Open Spotify player",
+                Text(if (visited) "Open track" else "Open Spotify player",
                     style = TextStyle(colors.onAccent, 16.sp, FontWeight.Bold))
             }
             if (visited || nativeArtist) for (credit in track.credits) {
                 Box(Modifier.fillMaxWidth().clickable(role = Role.Button) { artist(credit) }
                     .heightIn(min = 50.dp), contentAlignment = Alignment.Center) {
-                    BasicText(if (nativeArtist) "Releases by ${credit.name}" else "View ${credit.name} in Spotify", style = TextStyle(colors.accent, 16.sp))
+                    Text(if (nativeArtist) "Releases by ${credit.name}" else "View ${credit.name} in Spotify", style = TextStyle(colors.accent, 16.sp))
                 }
             }
             Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = dismiss).heightIn(min = 50.dp),
                 contentAlignment = Alignment.Center) {
-                BasicText("Cancel", style = TextStyle(colors.ink, 16.sp))
+                Text("Cancel", style = TextStyle(colors.ink, 16.sp))
             }
         }
     }
@@ -182,14 +181,14 @@ internal class AlbumViewState {
                     Spacer(Modifier.width(16.dp))
                 }
                 Column(Modifier.weight(1f)) {
-                    BasicText(album.title, Modifier.semantics { heading() }, TextStyle(colors.ink, 26.sp, FontWeight.Bold))
+                    Text(album.title, Modifier.semantics { heading() }, TextStyle(colors.ink, 26.sp, FontWeight.Bold))
                     if (album.artist.isNotEmpty()) {
-                        BasicText(album.artist, Modifier.padding(top = 5.dp), TextStyle(quiet, 16.sp))
+                        Text(album.artist, Modifier.padding(top = 5.dp), TextStyle(quiet, 16.sp))
                     }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicText(if (album.clipped) "First ${album.tracks.size} tracks · More in Spotify"
+                Text(if (album.clipped) "First ${album.tracks.size} tracks · More in Spotify"
                     else "${album.tracks.size} tracks loaded · Full list in Spotify", Modifier.weight(1f),
                     TextStyle(quiet, 14.sp))
                 ShareLink("album", album.id, album.title)
@@ -214,14 +213,14 @@ internal class AlbumViewState {
                     .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
                 decorationBox = { field ->
                     Box(contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) BasicText("Find a song or artist", style = TextStyle(quiet, 16.sp))
+                        if (query.isEmpty()) Text("Find a song or artist", style = TextStyle(quiet, 16.sp))
                         field()
                     }
                 },
             )
         }
         if (matches.isEmpty()) {
-            item("empty") { BasicText("No matches in the loaded tracks", style = TextStyle(quiet, 15.sp)) }
+            item("empty") { Text("No matches in the loaded tracks", style = TextStyle(quiet, 15.sp)) }
         }
         items(matches, key = { (index, track) -> "$index-${track.id}" }) { (_, track) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -232,17 +231,17 @@ internal class AlbumViewState {
                         selection = track
                     }.semantics(mergeDescendants = true) {},
                     verticalAlignment = Alignment.CenterVertically) {
-                    if (track.number.isNotBlank()) BasicText(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
+                    if (track.number.isNotBlank()) Text(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
                     Column(Modifier.weight(1f)) {
-                        BasicText(track.name, style = TextStyle(colors.ink, 16.sp, FontWeight.Medium))
+                        Text(track.name, style = TextStyle(colors.ink, 16.sp, FontWeight.Medium))
                         if (track.explicit || track.unavailable) Note(listOfNotNull(
                             "Explicit".takeIf { track.explicit }, "Unavailable".takeIf { track.unavailable }).joinToString(" · "))
                         if (track.artists.isNotBlank()) {
-                            BasicText(track.artists, style = TextStyle(quiet, 14.sp))
+                            Text(track.artists, style = TextStyle(quiet, 14.sp))
                         }
                     }
                     if (track.duration.isNotBlank()) {
-                        BasicText(track.duration, Modifier.padding(start = 8.dp), TextStyle(quiet, 14.sp))
+                        Text(track.duration, Modifier.padding(start = 8.dp), TextStyle(quiet, 14.sp))
                     }
                 }
                 Spacer(Modifier.width(8.dp))

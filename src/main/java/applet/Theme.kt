@@ -17,18 +17,36 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import applet.android.R
+
+// Zen Maru Gothic (Latin subset, 400/500/700) carries every title, body and control
+// label. IBM Plex Mono Regular is reserved for eyebrows, counts, times and code. Both are
+// bundled under res/font so the welcome screen renders offline. Characters outside the Latin
+// subset fall back to the platform typeface.
+internal val Sans = FontFamily(
+    Font(R.font.zen_maru_regular, FontWeight.Normal),
+    Font(R.font.zen_maru_medium, FontWeight.Medium),
+    Font(R.font.zen_maru_bold, FontWeight.Bold),
+)
+internal val Mono = FontFamily(Font(R.font.ibm_plex_mono, FontWeight.Normal))
 
 internal enum class Theme(
     val label: String, val page: Color, val bar: Color, val tile: Color, val ink: Color,
     val muted: Color, val accent: Color, val onAccent: Color, val line: Color,
+    val footer: Color, val red: Color,
 ) {
     Moksha("Moksha theme", Color.White, Color(0xfffbf7ef), Color(0xfff7f1e6), Color(0xff22100c),
-        Color(0xff65585e), Color(0xff5e1a14), Color.White, Color(0x403c1828)),
+        Color(0xff65585e), Color(0xff5e1a14), Color.White, Color(0x403c1828),
+        Color(0xfff3ece0), Color(0xffa0322f)),
     Dark("Classic dark", Color(0xff121212), Color(0xff191919), Color(0xff282828), Color.White,
-        Color(0xffbcbcbc), Color(0xff50e79a), Color(0xff101312), Color(0xff777777));
+        Color(0xffbcbcbc), Color(0xff50e79a), Color(0xff101312), Color(0xff777777),
+        Color(0xff191919), Color(0xffffb4ab));
 
     val shape get() = RoundedCornerShape(if (this == Moksha) 3.dp else 16.dp)
 }
@@ -36,18 +54,34 @@ internal enum class Theme(
 internal val LocalTheme = staticCompositionLocalOf { Theme.Moksha }
 internal val colors: Theme @Composable get() = LocalTheme.current
 
+// Every applet label funnels through here so the bundled family applies even when a call
+// site builds its own TextStyle. A style that already names a family (the mono roles) keeps it.
+@Composable internal fun Text(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = TextStyle.Default,
+    maxLines: Int = Int.MAX_VALUE,
+) = BasicText(text, modifier, style.copy(fontFamily = style.fontFamily ?: Sans), maxLines = maxLines)
+
 @Composable internal fun Title(value: String, modifier: Modifier = Modifier, size: Int = 22) {
-    BasicText(value, modifier.semantics { heading() }, TextStyle(colors.ink, size.sp, FontWeight.Bold))
+    Text(value, modifier.semantics { heading() },
+        TextStyle(colors.ink, size.sp, FontWeight.Bold, lineHeight = (size * 1.18f).sp))
 }
 
 @Composable internal fun Note(value: String, modifier: Modifier = Modifier) {
-    BasicText(value, modifier, TextStyle(colors.muted, 15.sp, lineHeight = 22.sp))
+    Text(value, modifier, TextStyle(colors.muted, 15.sp, lineHeight = 23.sp))
+}
+
+// Uppercase mono eyebrow for section labels and the welcome banner.
+@Composable internal fun Label(value: String, modifier: Modifier = Modifier, color: Color = colors.red) {
+    Text(value.uppercase(), modifier,
+        TextStyle(color, 11.sp, FontWeight.Medium, fontFamily = Mono, letterSpacing = 0.08.em))
 }
 
 @Composable internal fun Link(label: String, action: () -> Unit) {
     Box(Modifier.clickable(role = Role.Button, onClick = action).heightIn(min = 48.dp)
         .padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
-        BasicText(label, style = TextStyle(colors.accent, 15.sp, FontWeight.Bold))
+        Text(label, style = TextStyle(colors.accent, 15.sp, FontWeight.Bold))
     }
 }
 
@@ -56,7 +90,8 @@ internal val colors: Theme @Composable get() = LocalTheme.current
         verticalAlignment = Alignment.CenterVertically) {
         BasicTextField(value, { update(it.take(100)) }, Modifier.weight(1f)
             .heightIn(min = 48.dp).semantics { contentDescription = hint }.padding(vertical = 12.dp),
-            singleLine = true, textStyle = TextStyle(colors.ink, 16.sp), cursorBrush = SolidColor(colors.accent),
+            singleLine = true, textStyle = TextStyle(colors.ink, 16.sp, fontFamily = Sans),
+            cursorBrush = SolidColor(colors.accent),
             decorationBox = { field -> Box { if (value.isEmpty()) Note(hint); field() } })
         if (value.isNotEmpty()) Link("Clear") { update("") }
     }
@@ -70,7 +105,7 @@ internal val colors: Theme @Composable get() = LocalTheme.current
                 .heightIn(min = 48.dp).padding(vertical = 6.dp).background(if (chosen) colors.accent else colors.bar, colors.shape)
                 .border(1.dp, colors.line, colors.shape).padding(horizontal = 12.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center) {
-                BasicText(label, style = TextStyle(if (chosen) colors.onAccent else colors.ink, 15.sp,
+                Text(label, style = TextStyle(if (chosen) colors.onAccent else colors.ink, 15.sp,
                     if (chosen) FontWeight.Bold else FontWeight.Medium))
             }
         }

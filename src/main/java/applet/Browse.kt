@@ -393,7 +393,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             .matchEntire(input.trim())?.groupValues?.get(1)
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 20.dp)) {
             Action("Back", exit)
-            BasicText(result?.name ?: "Podcast link", Modifier.semantics { heading() },
+            Text(result?.name ?: "Podcast link", Modifier.semantics { heading() },
                 TextStyle(colors.ink, 24.sp, FontWeight.Bold), maxLines = 2)
             if (id == null || result != null) {
                 val label = if (id == null) "Paste a Spotify show link" else "Filter loaded episodes"
@@ -405,13 +405,13 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     cursorBrush = SolidColor(colors.ink), decorationBox = { field ->
                         Box {
                             if (if (id == null) input.isEmpty() else filter.isEmpty())
-                                BasicText(label, style = TextStyle(quiet, 16.sp))
+                                Text(label, style = TextStyle(quiet, 16.sp))
                             field()
                         }
                     })
             }
             if (id == null) {
-                BasicText("Use https://open.spotify.com/show/… from Share on Spotify. Only the show ID is used.",
+                Text("Use https://open.spotify.com/show/… from Share on Spotify. Only the show ID is used.",
                     style = TextStyle(quiet, 16.sp))
                 if (key != null) Action("Load episodes") {
                     focus.clearFocus(force = true)
@@ -420,9 +420,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
                 return@Column
             }
-            if (loading) BasicText("Looking for episodes…", style = TextStyle(quiet, 16.sp))
+            if (loading) Text("Looking for episodes…", style = TextStyle(quiet, 16.sp))
             else if (result == null) {
-                BasicText(showStatus.ifEmpty { "Spotify didn’t show a verified episode list." }, style = TextStyle(quiet, 16.sp))
+                Text(showStatus.ifEmpty { "Spotify didn’t show a verified episode list." }, style = TextStyle(quiet, 16.sp))
                 Row {
                     Action("Retry") { openShow(id, showDesktop) }
                     if (alternateLayout) Action("Try desktop list") { openShow(id, desktop = true) }
@@ -440,7 +440,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         }
                     }
                 }
-                if (visited) BasicText("Opening the show can stop playback.", style = TextStyle(quiet, 15.sp))
+                if (visited) Text("Opening the show can stop playback.", style = TextStyle(quiet, 15.sp))
                 Action(if (visited) "View show in Spotify" else "Open Spotify player") {
                     focus.clearFocus(force = true)
                     player(if (visited) PlayerPage.Entry("/show/" + id) else null)
@@ -456,7 +456,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         else -> filtered
                     }
                 }
-                BasicText(rows.size.toString() + " of " + result.episodes.size + " loaded episodes",
+                Text(rows.size.toString() + " of " + result.episodes.size + " loaded episodes",
                     style = TextStyle(quiet, 15.sp))
                 LazyColumn(Modifier.weight(1f), state = showScroll) {
                     items(rows, key = { it.id }) { episode ->
@@ -465,7 +465,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 focus.clearFocus(force = true)
                                 openEpisode(episode)
                             }.heightIn(min = 60.dp).padding(vertical = 10.dp, horizontal = 6.dp)) {
-                                BasicText(episode.title, style = TextStyle(colors.ink, 17.sp))
+                                Text(episode.title, style = TextStyle(colors.ink, 17.sp))
                             }
                             ShareLink("episode", episode.id, episode.title)
                         }
@@ -579,15 +579,15 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         LazyColumn(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp), state = artistScroll) {
             item {
                 Action(if (detail != null && origins.lastOrNull()?.related != true) "Back to album" else "Back", exit)
-                message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
-                BasicText(credit.name, Modifier.semantics { heading() }, TextStyle(colors.ink, 26.sp, FontWeight.Bold))
+                message?.let { Text(it, style = TextStyle(quiet, 15.sp)) }
+                Text(credit.name, Modifier.semantics { heading() }, TextStyle(colors.ink, 26.sp, FontWeight.Bold))
                 val label = when {
                     loading -> "Checking public releases…"
                     failed -> artistStatus.ifEmpty { "Spotify couldn’t confirm this artist." }
                     catalogue == null || catalogue.empty -> "No linked music visible here."
                     else -> "From Spotify’s public artist page."
                 }
-                BasicText(label, Modifier.padding(vertical = 14.dp), TextStyle(quiet, 16.sp))
+                Text(label, Modifier.padding(vertical = 14.dp), TextStyle(quiet, 16.sp))
                 if (!loading) Action(if (catalogue == null || catalogue.empty) "Retry" else "Refresh artist") { openArtist(credit) }
                 ShareLink("artist", credit.id, credit.name)
             }
@@ -598,20 +598,20 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     artist = null
                 }
                 if (catalogue.popular.isNotEmpty()) item {
-                    BasicText("Popular", Modifier.semantics { heading() }.padding(vertical = 12.dp),
+                    Text("Popular", Modifier.semantics { heading() }.padding(vertical = 12.dp),
                         TextStyle(colors.ink, 20.sp, FontWeight.Bold))
                 }
                 items(catalogue.popular, key = { "track-" + it.id }) { song ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f).clickable(role = Role.Button) { selection = song }
                             .heightIn(min = 56.dp), contentAlignment = Alignment.CenterStart) {
-                            BasicText(song.name, Modifier.padding(end = 10.dp), TextStyle(colors.ink, 17.sp))
+                            Text(song.name, Modifier.padding(end = 10.dp), TextStyle(colors.ink, 17.sp))
                         }
                         ShareLink("track", song.id, song.name)
                     }
                 }
                 if (catalogue.albums.isNotEmpty()) item {
-                    BasicText("Releases", Modifier.semantics { heading() }.padding(vertical = 12.dp),
+                    Text("Releases", Modifier.semantics { heading() }.padding(vertical = 12.dp),
                         TextStyle(colors.ink, 20.sp, FontWeight.Bold))
                 }
                 items(catalogue.albums, key = { it.id }) { hit ->
@@ -620,7 +620,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         load(hit)
                     }.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
                         Cover(hit.art, 48.dp)
-                        BasicText(hit.title, Modifier.padding(start = 12.dp), TextStyle(colors.ink, 17.sp))
+                        Text(hit.title, Modifier.padding(start = 12.dp), TextStyle(colors.ink, 17.sp))
                     }
                 }
                 if (catalogue.appearances.isNotEmpty()) item { Title("Appears on", size = 20) }
@@ -643,7 +643,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             if (visited) item {
-                BasicText("Opening the full artist page can stop playback.", Modifier.padding(top = 16.dp), TextStyle(quiet, 15.sp))
+                Text("Opening the full artist page can stop playback.", Modifier.padding(top = 16.dp), TextStyle(quiet, 15.sp))
                 Action("View in Spotify") { player(PlayerPage.Artist(credit.id)) }
             }
         }
@@ -1093,14 +1093,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
                 Action("Player") { focus.clearFocus(force = true); player(null) }
             }
-            message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
+            message?.let { Text(it, style = TextStyle(quiet, 15.sp)) }
             if (current != null && (album != null || failed)) {
                 if (!visited) {
-                    BasicText("Open Spotify first to check playback, then return here to load the album.",
+                    Text("Open Spotify first to check playback, then return here to load the album.",
                         style = TextStyle(quiet, 15.sp))
                     Action("Open Spotify player") { focus.clearFocus(force = true); player(null) }
                 } else if (confirmOpen) {
-                    BasicText("Opening this album reloads Spotify and can stop playback.", style = TextStyle(quiet, 15.sp))
+                    Text("Opening this album reloads Spotify and can stop playback.", style = TextStyle(quiet, 15.sp))
                     Row {
                         Action("Cancel") { confirmOpen = false }
                         Action("Open album") {
@@ -1157,7 +1157,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         keyboardActions = KeyboardActions(onSearch = { search() }),
                         cursorBrush = SolidColor(green), decorationBox = { field ->
                             Box {
-                                if (query.isEmpty()) BasicText(hint, style = TextStyle(quiet, 16.sp))
+                                if (query.isEmpty()) Text(hint, style = TextStyle(quiet, 16.sp))
                                 field()
                             }
                         })
@@ -1204,7 +1204,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             if (!suggesting && !checkingReturn && !recognized && current == null && (failed || loading) && query.trim() !in setOf("", ".", "..")) {
                 if (confirmOpen) {
-                    BasicText("Opening search in Spotify can reload the player and stop playback.",
+                    Text("Opening search in Spotify can reload the player and stop playback.",
                         style = TextStyle(quiet, 15.sp))
                     Row {
                         Action("Cancel") { confirmOpen = false }
@@ -1226,8 +1226,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             when {
                 recognized && failed && !checkingReturn -> Action("Check again") { playerClosed() }
-                checkingReturn -> BasicText("Checking Spotify’s results…", style = TextStyle(quiet, 16.sp))
-                loading && !suggesting -> BasicText(progress.label, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
+                checkingReturn -> Text("Checking Spotify’s results…", style = TextStyle(quiet, 16.sp))
+                loading && !suggesting -> Text(progress.label, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
                 failed && !suggesting -> {
                     if (returnMissed && fallbackTerm != null) Action("Check player again") { playerClosed() }
                     val reason = when {
@@ -1245,7 +1245,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         progress == Stage.Rows -> "Spotify opened the search but didn't return matching results."
                         else -> "Spotify didn't confirm this search."
                     }
-                    BasicText(reason, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
+                    Text(reason, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
                     Action("Retry") {
                         focus.clearFocus(force = true)
                         load(current)
@@ -1299,8 +1299,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             Cover(hit.art, 56.dp)
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
-                                BasicText(hit.title, style = TextStyle(colors.ink, 17.sp, FontWeight.Medium))
-                                BasicText(hit.byline, Modifier.padding(top = 4.dp), TextStyle(quiet, 14.sp))
+                                Text(hit.title, style = TextStyle(colors.ink, 17.sp, FontWeight.Medium))
+                                Text(hit.byline, Modifier.padding(top = 4.dp), TextStyle(quiet, 14.sp))
                             }
                             ShareLink(hit.type, hit.id, hit.title)
                         }
@@ -1313,7 +1313,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     @Composable private fun Action(text: String, run: () -> Unit) {
         Box(Modifier.clickable(role = Role.Button, onClick = run).heightIn(min = 48.dp)
             .padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            BasicText(text, style = TextStyle(colors.accent, 16.sp, FontWeight.Bold))
+            Text(text, style = TextStyle(colors.accent, 16.sp, FontWeight.Bold))
         }
     }
 }

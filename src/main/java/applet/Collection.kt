@@ -6,7 +6,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +55,7 @@ internal data class ReadingRow(
                     Cover(row.art, 48.dp, cachedOnly = true)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        BasicText(row.title, style = TextStyle(colors.ink, 15.sp, FontWeight.Bold))
+                        Text(row.title, style = TextStyle(colors.ink, 15.sp, FontWeight.Bold))
                         Note(row.byline)
                     }
                 }
@@ -115,7 +114,7 @@ internal class CollectionFilters {
     val target = Modifier.fillMaxWidth().combinedClickable(role = Role.Button, onClick = choose,
         onLongClickLabel = "Item options", onLongClick = choose).heightIn(min = 48.dp).padding(vertical = 6.dp)
     @Composable fun Caption() {
-        BasicText(label, style = TextStyle(colors.ink, 15.sp, FontWeight.Bold), maxLines = 2)
+        Text(label, style = TextStyle(colors.ink, 15.sp, FontWeight.Bold), maxLines = 2)
         Note(entry.subtitle)
     }
     if (grid) Column(target, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -127,7 +126,7 @@ internal class CollectionFilters {
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) { Caption() }
-        BasicText("•••", Modifier.padding(8.dp), TextStyle(colors.muted, 13.sp))
+        Text("•••", Modifier.padding(8.dp), TextStyle(colors.muted, 13.sp))
     }
 }
 
@@ -173,7 +172,7 @@ internal class CollectionFilters {
                     for (entry in pair) Row(Modifier.weight(1f).background(colors.tile, colors.shape)
                         .clickable(role = Role.Button) { choose(entry) }, verticalAlignment = Alignment.CenterVertically) {
                         Cover(entry.art, 54.dp)
-                        BasicText(entry.title, Modifier.padding(8.dp), TextStyle(colors.ink, 14.sp, FontWeight.Bold), maxLines = 2)
+                        Text(entry.title, Modifier.padding(8.dp), TextStyle(colors.ink, 14.sp, FontWeight.Bold), maxLines = 2)
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
@@ -471,7 +470,7 @@ internal class CollectionFilters {
                         verticalAlignment = Alignment.CenterVertically) {
                         Glyph("Search", colors.ink)
                         Spacer(Modifier.width(12.dp))
-                        BasicText("Search songs, artists and podcasts", style = TextStyle(colors.ink, 16.sp))
+                        Text("Search songs, artists and podcasts", style = TextStyle(colors.ink, 16.sp))
                     }
                     Title("Explore", Modifier.padding(vertical = 12.dp), 18)
                     val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "Focus", "Workout")
@@ -483,7 +482,7 @@ internal class CollectionFilters {
                                         explore(topic)
                                     }.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
                                     TopicArt(index * 2 + column)
-                                    BasicText(topic, Modifier.padding(8.dp), TextStyle(colors.ink, 14.sp, FontWeight.Bold))
+                                    Text(topic, Modifier.padding(8.dp), TextStyle(colors.ink, 14.sp, FontWeight.Bold))
                                 }
                             }
                         }
