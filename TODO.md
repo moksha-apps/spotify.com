@@ -11,7 +11,7 @@ The [specification](SPEC.md) describes the target. The [applet overview](README.
 - [x] ✅ Show topic searches on guest Home and in Browse all. On Home, Podcasts selects Podcasts & Shows. Browse all starts an All search. Show public genre links when Spotify provides them.
 - [x] ✅ Show up to six links from Home or Quick access, horizontal shelves in site order, See all and Music, Podcasts and Audiobooks filters. Under More, offer Spotify Home, What's new, Recents, Browse and Concerts.
 - [x] ✅ Read loaded updates, recent plays, profile links, followers and following under account proof. Filter loaded concerts by artist, date and city or venue. Show available venue and time before opening the event.
-- [x] ✅ Offer All, Albums, Songs, Podcasts & Shows, Artists and Playlists before searching. Group mixed results by the types actually present, including episodes, books, authors, profiles and genres.
+- [x] ✅ Offer All, Albums, Songs, Podcasts & Shows, Artists, Playlists, Episodes, Audiobooks, Profiles and Genres & moods before searching. Filter mixed mobile results by verified type. Offer Try mobile search after four seconds on a slow desktop search without replacing the player.
 - [x] ✅ Ask before enabling live suggestions. Send the query after at least three characters and a pause. Keep up to ten submitted terms in memory. Offer Remove and Clear all. Clear recent terms on backgrounding or a website visit.
 - [x] ✅ Keep the submitted query on return. Recognize matching site filters without an All chip. If links cannot be read, offer View results on the existing page. Require an explicit message naming the query before showing no results.
 
@@ -65,7 +65,6 @@ The [specification](SPEC.md) describes the target. The [applet overview](README.
 
 - [ ] Resolve the single-account target against the existing isolated browser profiles. Identify mobile account layouts beyond a unique visible widget profile or its explicitly linked menu without weakening account proof.
 - [ ] Identify frequent destinations separately from ordinary Home links. Check which shelves identify personal mixes, new releases, new episodes and artist suggestions. Add friend discovery and listening activity with privacy controls.
-- [ ] Offer direct filters for episodes, books, profiles and genres where Spotify supplies them. Keep the selected category through search recovery, including when only a site filter is readable.
 - [ ] Distinguish a failed ticket handoff from an unavailable listing and restore the event and filters on return from a seller.
 
 ### Menus, Library and playlists
@@ -105,7 +104,7 @@ The [specification](SPEC.md) describes the target. The [applet overview](README.
 
 ### Search and details
 
-- [ ] Diagnose the first native timeout separately from the successful website handoff. Check every category, live suggestions, individual removal, Clear all and Back. Verify Songs with the markup added after `be33fc2`. Check an explicit no-results message because unusual terms can produce approximate matches.
+- [ ] Diagnose the first native timeout separately from the successful website handoff. Try mobile search before and after timeout. Check direct filters on both layouts, including a site filter without links, late results and an interrupted retry. Check every category, live suggestions, individual removal, Clear all and Back. Verify Songs with the markup added after `be33fc2`. Check an explicit no-results message because unusual terms can produce approximate matches.
 - [ ] Repeat [search after a player visit](docs/verification.md#search-after-a-player-visit) with and without playback. Check the existing document, a confirmed reload and cancellation. Verify scroll restoration, an interrupted load and renderer recovery after Playback disabled.
 - [ ] Exercise rapid edits, late rows, cancellation and a changed query during the return read. Earlier checks rejected a [changed category](docs/verification.md#search-return-on-89a446a) and a [changed term](docs/verification.md#early-handoff-on-6d83956). Check rows first observed after a route change, including the 30-row boundary.
 - [ ] Repeat the five-track album journey on long albums and duplicate tracks. Check that Player preserves the current document, Open album warns before replacing it and Cancel leaves playback untouched. Check the filter and keyboard on return. Inspect album and track share previews without sending. Earlier checks reached Cancel.

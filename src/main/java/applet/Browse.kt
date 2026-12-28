@@ -34,11 +34,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.json.JSONObject
 
-internal enum class SearchKind(val path: String, val label: String) {
-    All("all", "All"), Albums("album", "Albums"), Songs("track", "Songs"),
-    Shows("show", "Podcasts & Shows"), Artists("artist", "Artists"), Playlists("playlist", "Playlists")
-}
-
 internal sealed class PlayerPage(val path: String) {
     class Destination(path: String) : PlayerPage(path.also {
         require(it in setOf("/", "/search", "/collection", "/content-feed", "/recently-played", "/settings", "/concerts"))
@@ -52,15 +47,11 @@ internal sealed class PlayerPage(val path: String) {
     class Profile(id: String) : PlayerPage("/user/" + id.also {
         require(it.matches(Regex("[A-Za-z0-9_.-]{1,80}")) && it != "." && it != "..")
     })
-    class Search(val term: String, val kind: SearchKind, val keepPlayer: Boolean = false) : PlayerPage("/search/" + (if (kind == SearchKind.All) "" else kind.path + "/") + Uri.encode(term.also {
+    class Search(val term: String, val kind: SearchKind, val keepPlayer: Boolean = false) : PlayerPage("/search/" + (if (kind == SearchKind.All || kind.mixedFallback) "" else kind.path + "/") + Uri.encode(term.also {
         require(it.isNotBlank() && it != "." && it != ".." && it.length <= 90)
     })) {
-        val mobilePath = "/search/" + kind.path + "/" + Uri.encode(term)
-        val desktopPath = "/search/" + Uri.encode(term) + when (kind) {
-            SearchKind.All -> ""
-            SearchKind.Shows -> "/shows"
-            else -> "/" + kind.path + "s"
-        }
+        val mobilePath = "/search/" + (if (kind.mixedFallback) "all" else kind.path) + "/" + Uri.encode(term)
+        val desktopPath = "/search/" + Uri.encode(term) + if (kind.desktop.isEmpty()) "" else "/" + kind.desktop
     }
 }
 
@@ -145,8 +136,11 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             observe().use { sub ->
                 sub.states.first { state ->
                     if (state is FeedState.Failed || state is FeedState.Closed) error("Browse unavailable")
-                    (state as? FeedState.Rows)?.takeUnless { it.cached }
-                        ?.items?.firstOrNull()?.value?.optBoolean("ready") == true
+                    // A restored search can already contain a term. It is ready for
+                    // navigation, but the next read must still match the new query.
+                    val row = (state as? FeedState.Rows)?.takeUnless { it.cached }
+                        ?.items?.firstOrNull()?.value
+                    row != null && (row.optBoolean("ready") || (row.has("term") && row.has("kind")))
                 }
             }
         }
@@ -184,6 +178,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var loading by mutableStateOf(false)
     private var failed by mutableStateOf(false)
     private var progress by mutableStateOf(Stage.Opening)
+    private var offerMobile by mutableStateOf(false)
     private var scroll = LazyListState()
     private var filter = AlbumViewState()
 
@@ -681,7 +676,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         return List(rows.length()) { index ->
             val item = rows.getJSONObject(index)
             val id = item.getString("id")
-            val type = item.optString("kind").ifBlank { kind.path }
+            val type = item.optString("kind").ifBlank {
+                // Only the older single-category reader omits the row type.
+                data.getString("kind").also { require(it == "track" || it == "album") }
+            }
             require(type in listOf("track", "album", "artist", "playlist", "show", "episode", "genre", "user", "author"))
             val pattern = when (type) {
                 "user" -> "[A-Za-z0-9_.-]{1,80}"
@@ -690,7 +688,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             require(id.matches(Regex(pattern)) && id != "." && id != "..")
             Hit(id, item.getString("title"), item.getString("byline"), item.optString("art"), type)
-        }
+        }.filter { kind.acceptsRow(it.type, it.byline) }
     }
 
     private var fallbackTerm: String? = null
@@ -700,7 +698,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     private fun accepts(data: JSONObject, term: String): Boolean =
         normalized(data.optString("term")) == normalized(term) &&
-            (kind == SearchKind.All || data.optString("kind") == kind.path)
+            kind.acceptsPage(data.optString("kind"))
 
     private fun rememberFilters(data: JSONObject) {
         val keys = data.optJSONArray("filters") ?: return
@@ -772,7 +770,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             }
                             ensureActive()
                             rememberFilters(data)
-                            if (data.optBoolean("empty")) emptyList() else if (data.has("hits")) parseHits(data) else null
+                            if (data.optBoolean("empty")) emptyList() else if (data.has("hits")) parseHits(data).takeIf { it.isNotEmpty() } else null
                         }.filterNotNull().first()
                     }
                 } ?: return@launch
@@ -963,7 +961,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         return true
     }
 
-    private fun load(hit: Hit? = null, suggestions: Boolean = false) {
+    private fun load(hit: Hit? = null, suggestions: Boolean = false, mobile: Boolean = false) {
         val term = query.trim()
         if (hit == null && (term.isEmpty() || term == "." || term == "..")) return
         request?.cancel()
@@ -971,6 +969,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         if (remount) retire()
         failed = false
         confirmOpen = false
+        offerMobile = false
         progress = Stage.Opening
         suggesting = suggestions
         noResults = false
@@ -985,11 +984,21 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         request = scope.launch {
             try {
                 if (suggestions) delay(600)
-                val desktop = hit == null && kind !in listOf(SearchKind.Albums, SearchKind.Songs)
+                val desktop = !mobile && hit == null && kind !in listOf(SearchKind.Albums, SearchKind.Songs)
+                val alternative = if (desktop && !suggestions) launch {
+                    delay(4_000)
+                    if (loading) offerMobile = true
+                } else null
                 mount(desktop)
                 progress = Stage.Connecting
-                val path = if (hit == null) PlayerPage.Search(term, kind).let { if (desktop) it.desktopPath else it.path }
-                    else PlayerPage.Release(hit.id).path
+                val path = if (hit != null) PlayerPage.Release(hit.id).path else {
+                    val page = PlayerPage.Search(term, kind)
+                    when {
+                        desktop -> page.desktopPath
+                        mobile -> page.mobilePath
+                        else -> page.path
+                    }
+                }
                 if (!session.loadPath("browse", path)) {
                     retire()
                     mount(desktop)
@@ -1039,7 +1048,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                     return@collect
                                 }
                                 noResults = data.optBoolean("empty")
-                                hits = if (noResults) emptyList() else parseHits(data)
+                                val rows = if (noResults) emptyList() else parseHits(data)
+                                if (!noResults && rows.isEmpty()) {
+                                    progress = Stage.Category
+                                    return@collect
+                                }
+                                hits = rows
+                                alternative?.cancel()
+                                offerMobile = false
                                 confirmOpen = false
                             } else {
                                 if (data.optString("title").isBlank()) return@collect
@@ -1078,14 +1094,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val green = colors.accent
         val quiet = colors.muted
         val current = detail
-        val hint = when (kind) {
-            SearchKind.All -> "What do you want to hear?"
-            SearchKind.Songs -> "Song or artist"
-            SearchKind.Albums -> "Album or artist"
-            SearchKind.Shows -> "Podcast or show"
-            SearchKind.Artists -> "Artist name"
-            SearchKind.Playlists -> "Playlist name"
-        }
+        val hint = kind.hint
         val groups = remember(hits) { listOf("All") + hits.map { it.group }.distinct() }
         val active = category.takeIf { it in groups } ?: "All"
         val visibleHits = remember(hits, active) { hits.filter { active == "All" || it.group == active } }
@@ -1242,6 +1251,12 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             if (!suggesting && !checkingReturn && !recognized && current == null && (failed || loading) && query.trim() !in setOf("", ".", "..")) {
+                if (offerMobile && !confirmOpen && progress != Stage.Disabled && progress != Stage.Unavailable) {
+                    Action("Try mobile search") {
+                        focus.clearFocus(force = true)
+                        load(mobile = true)
+                    }
+                }
                 if (confirmOpen) {
                     Text("Opening search in Spotify can reload the player and stop playback.",
                         style = TextStyle(quiet, 15.sp))

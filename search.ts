@@ -7,7 +7,8 @@ const types = new Map([
   ['album', 'album'], ['albums', 'album'], ['playlist', 'playlist'], ['playlists', 'playlist'],
   ['show', 'show'], ['shows', 'show'], ['podcasts', 'show'], ['podcast', 'show'], ['podcasts & shows', 'show'],
   ['artist', 'artist'], ['artists', 'artist'], ['episode', 'episode'], ['episodes', 'episode'],
-  ['profiles', 'user'], ['users', 'user'], ['genres & moods', 'genre'], ['genres', 'genre'], ['audiobooks', 'book'], ['authors', 'author'],
+  ['profile', 'user'], ['user', 'user'], ['profiles', 'user'], ['users', 'user'], ['genres & moods', 'genre'], ['genres', 'genre'],
+  ['genre', 'genre'], ['audiobook', 'book'], ['audiobooks', 'book'], ['authors', 'author'],
 ]);
 
 export function searchRoute(path: string) {
@@ -57,14 +58,17 @@ export function searchSnapshot(body: Element) {
     const kind = types.get(label);
     if (!kind || !['songs','albums','artists','playlists','podcasts & shows','episodes','profiles','audiobooks','authors','genres & moods'].includes(label)) continue;
     filters.add(kind);
-    if (el.matches('[aria-checked="true"],[aria-selected="true"],[aria-pressed="true"]')) selected = kind;
+    if (el.matches('[aria-checked="true"],[aria-selected="true"],[aria-pressed="true"]')) {
+      if (selected && selected !== kind) return;
+      selected = kind;
+    }
   }
   if (!route.term && !filters.size) return;
   if (input === undefined && !filters.size) return;
   const kind = route.kind === 'all' && selected ? selected : route.kind;
   if (selected && selected !== kind) return;
   const hits = linkedResults(body, term, input === undefined && !!route.term && filters.size > 0)
-    .filter(hit => kind === 'all' || hit.kind === kind || (hit.byline === 'Audiobook' && kind === 'book'));
+    .filter(hit => kind === 'all' || (hit.byline === 'Audiobook' ? kind === 'book' : hit.kind === kind));
   const empty = !hits.length && root && Array.from(root.querySelectorAll(
     'h1,h2,[data-testid="no-results-message"],[role="status"]')).some(el => {
     if (!el.getClientRects().length || el.closest('aside,nav,footer,[hidden],[inert],[aria-hidden=true],[role=dialog]')) return false;
@@ -77,7 +81,7 @@ export function searchSnapshot(body: Element) {
 const mobileTypes = new Map([
   ['song', 'track'], ['album', 'album'], ['single', 'album'], ['ep', 'album'],
   ['artist', 'artist'], ['playlist', 'playlist'], ['podcast', 'show'],
-  ['show', 'show'], ['author', 'author'], ['audiobook', 'show'], ['episode', 'episode'],
+  ['show', 'show'], ['profile', 'user'], ['genre', 'genre'], ['author', 'author'], ['audiobook', 'show'], ['episode', 'episode'],
 ]);
 
 export function rememberLinks(body: Element) {
@@ -121,7 +125,7 @@ export function linkedResults(body: Element, term: string, confirmedRoute = fals
     const image = container.querySelector<HTMLImageElement>('img');
     const art = /^https:\/\/i\.scdn\.co\/image\/([a-f0-9]{40})$/.exec(image?.currentSrc || image?.src || '')?.[1] ?? '';
     const heading = container.closest('section')?.querySelector('h2')?.textContent?.trim() ?? '';
-    const byline = kind === 'show' && /audiobooks?/i.test(heading) ? 'Audiobook' :
+    const byline = kind === 'show' && /^(?:All )?Audiobooks?$/i.test(heading) ? 'Audiobook' :
       kind === 'user' ? 'Profile' : kind[0].toUpperCase() + kind.slice(1);
     const key = kind + ':' + id;
     if (found.has(key)) continue;

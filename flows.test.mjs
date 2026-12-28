@@ -504,3 +504,31 @@ test('author search keeps matching public author links separate from shows and a
     node({pathname: '/author/' + id, origin: 'https://example.org', innerText: 'Other'}));
   assert.deepEqual(searchSnapshot(body).hits.map(hit => hit.kind), ['author']);
 });
+
+test('direct searches keep the requested type on mobile and desktop and isolate books from shows', () => {
+  for (const [prefix, suffix, expected, path] of [
+    ['episode', 'episodes', 'episode', '/episode/' + id],
+    ['audiobook', 'audiobooks', 'book', '/show/' + id],
+    ['user', 'users', 'user', '/user/sample.name'],
+    ['genre', 'genres', 'genre', '/genre/sleep'],
+  ]) {
+    for (const route of ['/search/' + prefix + '/space', '/search/space/' + suffix]) {
+      const {body, links, input} = phoneSearch(route, 'space');
+      links.splice(0, 1, node({pathname: path, innerText: 'Sample',
+        closest: s => s === 'section' ? {querySelector: () => ({textContent: 'Audiobooks'})} : null}),
+        node({pathname: '/show/' + 'B'.repeat(22), innerText: 'Podcast'}),
+        node({pathname: '/track/' + id, innerText: 'Song'}));
+      const result = searchSnapshot(body);
+      assert.equal(result.kind, expected);
+      assert.deepEqual(result.hits.map(h => h.title), ['Sample']);
+      input.value = 'a different term';
+      assert.equal(searchSnapshot(body), undefined);
+    }
+  }
+});
+
+test('a podcast in mixed results never proves a book or an empty audiobook search', () => {
+  const {body, filter} = phoneSearch('/search/space/audiobooks', 'space');
+  filter.textContent = 'Audiobooks';
+  assert.deepEqual(searchSnapshot(body), {term: 'space', kind: 'book', hits: [], filters: ['book']});
+});
