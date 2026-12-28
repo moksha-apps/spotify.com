@@ -1,4 +1,4 @@
-import { artistInfo, episodeInfo, showInfo } from './details';
+import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './details';
 import { actionReader } from './actions';
 import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
 import { pauseLocal, playback } from './playback';
@@ -280,6 +280,10 @@ function results(body: Element, returning = false) {
         body.ownerDocument.readyState !== 'loading' && body.querySelector('main,[role="main"]'))
       return { payload: JSON.stringify({ready: true}) };
     const show = /^\/(?:intl-[a-z-]+\/)?show\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
+    if (!returning && (show || /^\/(?:intl-[a-z-]+\/)?author\/[A-Za-z0-9]{22}\/?$/.test(location.pathname))) {
+      const book = bookPage(body.ownerDocument);
+      if (book) return {payload: JSON.stringify({book})};
+    }
     if (!returning && show) return podcastPage(body, show[1], 'show');
     const episode = /^\/(?:intl-[a-z-]+\/)?episode\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
     if (!returning && episode) return podcastPage(body, episode[1], 'episode');
@@ -359,6 +363,8 @@ function collectionFeed(publicHome: boolean, editing = false) {
         const doc = document;
         const owner = publicHome ? false : currentOwner(doc);
         const address = doc.location.href;
+        const watchChapters = !!owner && !editing &&
+          /^\/(?:intl-[a-z-]+\/)?show\/[A-Za-z0-9]{22}\/?$/.test(doc.location.pathname);
         let previous = '';
         let preview: ReturnType<typeof listPreview> = [];
         let timer: number | undefined;
@@ -368,7 +374,9 @@ function collectionFeed(publicHome: boolean, editing = false) {
           const valid = (publicHome || (owner && owner === currentOwner(doc))) && address === doc.location.href;
           const offline = !publicHome && !window.navigator.onLine;
           if (!valid) preview = [];
-          const items = valid && !offline && !editing ? visibleCollection(doc, publicHome) : [];
+          const chapters = watchChapters && valid && !offline && owner ?
+            bookLibrary(doc, owner, currentOwner) : undefined;
+          const items = valid && !offline && !editing ? chapters ?? visibleCollection(doc, publicHome) : [];
           const rows = valid && !offline && editing
             ? actions.options(doc).map(value => ({ key: value.token, value })) : items;
           if (valid && !offline && !publicHome && !editing) preview = listPreview(items);
@@ -386,7 +394,9 @@ function collectionFeed(publicHome: boolean, editing = false) {
           if (timer === undefined) timer = window.setTimeout(publish, 450);
         });
         observer.observe(doc, { subtree: true, childList: true, attributes: true,
-          attributeFilter: ['href', 'hidden', 'aria-hidden', 'aria-disabled', 'aria-label', 'aria-rowcount', 'aria-rowindex', 'aria-checked', 'aria-expanded', 'aria-current', 'data-playing', 'disabled', 'src', 'data-testid'] });
+          attributeFilter: ['href', 'hidden', 'aria-hidden', 'aria-disabled', 'aria-label', 'aria-rowcount',
+            'aria-rowindex', 'aria-checked', 'aria-expanded', 'aria-current', 'data-playing', 'disabled', 'src', 'data-testid',
+            ...(watchChapters ? ['aria-valuenow', 'aria-valuemax', 'aria-valuemin', 'data-uri'] : [])] });
         window.addEventListener('online', publish);
         window.addEventListener('offline', publish);
         signal.addEventListener('abort', () => {

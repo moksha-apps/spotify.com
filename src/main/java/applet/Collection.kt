@@ -29,12 +29,21 @@ private data class Entry(
     val activity: String, val heading: String, val profile: String, val owned: Boolean, val current: Boolean,
     val creatorLink: String, val albumLink: String, val album: String, val queueGroup: String,
     val byline: String, val cover: String, val details: String,
+    val chapter: Boolean, val progress: String,
 ) {
-    val subtitle = listOf(queueGroup, if (explicit) "Explicit" else "", creator.ifBlank { kind.replaceFirstChar { it.uppercase() } },
+    val progressGroup = when {
+        !chapter || progress.isBlank() -> ""
+        progress == "Completed" -> "Completed"
+        progress == "0%" -> "0%"
+        progress == "100%" -> "100%"
+        else -> "In progress"
+    }
+    val subtitle = listOf(if (chapter) "Chapter" else queueGroup, progress, if (explicit) "Explicit" else "",
+        if (chapter) "" else creator.ifBlank { kind.replaceFirstChar { it.uppercase() } },
         album, duration, date, time, venue, if (current) "Now playing" else "", if (unavailable) "Unavailable" else "").filter { it.isNotBlank() }.joinToString(" · ")
 }
 
-internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|playlist|concert|folder)/[a-zA-Z0-9]{22}|user/(?![.]{1,2}(?:/|$))[a-zA-Z0-9_.-]{1,128}(?:/following|/followers)?|collection/(?:tracks|episodes)|genre/[a-zA-Z0-9_-]{1,80})")
+internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|playlist|concert|folder|author|chapter)/[a-zA-Z0-9]{22}|user/(?![.]{1,2}(?:/|$))[a-zA-Z0-9_.-]{1,128}(?:/following|/followers)?|collection/(?:tracks|episodes)|genre/[a-zA-Z0-9_-]{1,80})")
 
 internal data class ReadingRow(
     val title: String, val byline: String, val art: String, val heading: String,
@@ -135,7 +144,7 @@ internal class CollectionFilters {
     val scroll = filters.homeScroll
     val rows = remember(entries, category) {
         entries.filter {
-            val book = it.section.contains("book", true)
+            val book = it.kind == "author" || it.section.contains("book", true)
             when (category) {
                 "Music" -> it.kind in listOf("track", "album", "artist", "playlist") && !book
                 "Podcasts" -> it.kind in listOf("show", "episode") && !book
@@ -351,7 +360,8 @@ internal class CollectionFilters {
                                     row.optString("venue"), row.optString("time"), row.optString("activity"),
                                     row.optString("heading"), row.optString("profile"), row.optBoolean("owned"),
                                     row.optBoolean("current"), row.optString("creatorLink"), row.optString("albumLink"), row.optString("album"),
-                                    row.optString("queueGroup"), row.optString("byline"), row.optString("cover"), row.optString("details"))
+                                    row.optString("queueGroup"), row.optString("byline"), row.optString("cover"), row.optString("details"),
+                                    row.optBoolean("chapter"), row.optString("progress"))
                             }
                             ensureActive()
                             entries = next
@@ -378,8 +388,9 @@ internal class CollectionFilters {
                 Note(if (target.kind == "concert") {
                     if (target.venue.isBlank() || target.time.isBlank()) "Check time and venue on Spotify before continuing to a ticket seller. Back returns to the event."
                     else "Spotify lists ticket sellers. Check the seller before leaving Spotify. Back returns to the event."
-                } else if (target.unavailable) "Spotify marked this unavailable. Check the release or account restrictions."
-                    else "Opening in Spotify can stop playback. Use its menu for save, queue, radio and playlist options when available.")
+                } else if (target.chapter) "Check chapter access and resume position in Spotify. Opening a chapter can interrupt playback."
+                else if (target.unavailable) "Spotify marked this unavailable. Check the release or account restrictions."
+                else "Opening in Spotify can stop playback. Use its menu for save, queue, radio and playlist options when available.")
                 fun resolve(showDetail: Boolean, path: String = target.path) {
                     val expected = verified
                     selected = null
@@ -396,10 +407,11 @@ internal class CollectionFilters {
                 when (target.kind) {
                     "album" -> Link("Browse tracks") { resolve(true) }
                     "artist" -> Link("Browse releases") { resolve(true) }
-                    "show" -> Link("Browse episodes") { resolve(true) }
-                    "episode" -> Link("Episode details") { resolve(true) }
+                    "show" -> Link(if (target.section.contains("book", true)) "Browse chapters" else "Browse episodes or chapters") { resolve(true) }
+                    "author" -> Link("Browse audiobooks") { resolve(true) }
+                    "episode" -> if (!target.chapter) Link("Episode details") { resolve(true) }
                 }
-                if (target.unavailable) Link("Find another release") {
+                if (target.unavailable && !target.chapter) Link("Find another release") {
                     selected = null
                     explore(target.title.take(90))
                 }
@@ -411,7 +423,7 @@ internal class CollectionFilters {
                 if (target.kind == "playlist") Note(if (target.owned)
                     "Open Edit details in Spotify, then return to Page actions to change a verified name. Use Spotify for artwork, invitations or moving the playlist."
                     else "Open this playlist for save, copy, radio and report options.")
-                if (verified != null && target.kind != "concert") Link("Manage on this page") { selected = null; actions(target.path) }
+                if (verified != null && target.kind != "concert" && !target.chapter) Link("Manage on this page") { selected = null; actions(target.path) }
                 Link(if (target.kind == "concert") "Event and tickets in Spotify" else "Open in Spotify") { resolve(false) }
                 ShareLink(target.kind, target.path.substringAfterLast("/"), target.title)
                 if (!home && verified != null && target.queueGroup.isBlank()) {
@@ -512,14 +524,19 @@ internal class CollectionFilters {
                 }
             }
             val position = if (home) filters.homeScroll else filters.scroll
-            Note(if (home) "Loaded items only" else "Loaded items only · Pins last for this session")
+            Note(when {
+                first.chapter -> "Loaded chapters · Progress appears only when Spotify shows it."
+                home -> "Loaded items only"
+                else -> "Loaded items only · Pins last for this session"
+            })
             FilterField(filters.term, if (concerts) "Find an artist" else "Find by name, album or creator") { filters.term = it }
             val kinds = remember(entries) {
-                entries.map { it.kind }.distinct() + listOfNotNull("Mine".takeIf { entries.any { it.owned } },
+                if (first.chapter) entries.map { it.progressGroup }.filter { it.isNotBlank() }.distinct()
+                else entries.map { it.kind }.distinct() + listOfNotNull("Mine".takeIf { entries.any { it.owned } },
                     "Collaborators".takeIf { entries.any { it.kind == "user" && it.creator == "Collaborator" } })
             }
             val active = filters.category.takeIf { it in kinds } ?: "All"
-            if (kinds.size > 1) Choices(listOf("All") + kinds, active) { filters.category = if (active == it) "All" else it }
+            if (kinds.size > 1 || (first.chapter && kinds.isNotEmpty())) Choices(listOf("All") + kinds, active) { filters.category = if (active == it) "All" else it }
             val dates = remember(entries) { entries.map { it.date }.filter { it.isNotBlank() }.distinct().sorted() }
             val day = filters.date.takeIf { concerts && it in dates } ?: "All dates"
             if (concerts) {
@@ -546,7 +563,7 @@ internal class CollectionFilters {
             }
             val matches = remember(entries, filters.term, active, filters.order, filters.pins, day, filters.place) {
                 val term = filters.term.trim()
-                val rows = entries.filter { (active == "All" || it.kind == active || (active == "Mine" && it.owned) || (active == "Collaborators" && it.kind == "user" && it.creator == "Collaborator")) &&
+                val rows = entries.filter { (active == "All" || it.kind == active || it.progressGroup == active || (active == "Mine" && it.owned) || (active == "Collaborators" && it.kind == "user" && it.creator == "Collaborator")) &&
                     (!concerts || (it.venue.contains(filters.place.trim(), true) && (day == "All dates" || it.date == day))) &&
                     (it.title.contains(term, true) || it.creator.contains(term, true) || it.album.contains(term, true)) }
                 if (first.queueGroup.isNotBlank()) return@remember rows

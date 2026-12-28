@@ -80,3 +80,144 @@ function timestamps(region: Element | undefined, id: string) {
   }
   return rows;
 }
+
+// A book and a podcast can share the same /show route. A chapter tab
+// inside a podcast episode is not a book. Bind the header to this page
+// before reading any author credit, chapter link or saved position.
+type BookLink = { path: string; title: string };
+const spotify = 'https://open.spotify.com';
+const pathOf = (path: string) => path.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '');
+const bookRoute = /^\/(show|author)\/([A-Za-z0-9]{22})$/;
+const chapterRoute = /^\/(chapter|episode)\/[A-Za-z0-9]{22}$/;
+const rowSelector = '[role="row"],[role="group"],li,[data-testid="track-row"],[data-testid="listrow"]';
+
+function bookHeader(doc: Document) {
+  const path = pathOf(doc.location.pathname);
+  const match = bookRoute.exec(path);
+  if (!match || doc.location.origin !== spotify) return;
+  const main = doc.querySelector('main,[role="main"]');
+  if (!main) return;
+  const headings = Array.from(main.querySelectorAll('h1,[role="heading"][aria-level="1"]')).filter(visible);
+  if (headings.length !== 1) return;
+  const header = headings[0].closest('[data-testid="entity-header"],header,[data-testid="show-header"]');
+  if (!header || !main.contains(header) || !visible(header)) return;
+  const title = label(headings[0]).slice(0, 160);
+  const uri = header.getAttribute('data-uri');
+  const canonical = doc.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href;
+  if (!title || (uri && uri !== 'spotify:' + match[1] + ':' + match[2])) return;
+  if (canonical) {
+    try {
+      const url = new URL(canonical);
+      if (url.origin !== spotify || url.username || url.password || pathOf(url.pathname) !== path) return;
+    } catch { return; }
+  } else if (!uri) return;
+  return {path, title, header, main, author: match[1] === 'author'};
+}
+
+// The header can change while the previous chapter rows remain mounted.
+const linkPages = new WeakMap<Element, string>();
+function bookLinks(region: Element | undefined, pattern: RegExp, limit: number, page: string) {
+  const entries = new Map<string, { link: HTMLAnchorElement; item: BookLink }>();
+  const duplicates = new Set<string>();
+  for (const link of links(region)) {
+    const path = pathOf(link.pathname);
+    if (!pattern.test(path) || link.hash || new URLSearchParams(link.search).has('t')) continue;
+    const identity = page + ' ' + path;
+    const first = linkPages.get(link);
+    if (first && first !== identity) continue;
+    linkPages.set(link, identity);
+    const title = field(link, 'h3,h4,[data-testid="card-title"],[id^="listrow-title-"]', 160) ||
+      (link.childElementCount === 0 ? label(link).slice(0, 160) : '');
+    if (!title) continue;
+    if (entries.has(path)) {
+      if (entries.get(path)?.item.title !== title || entries.get(path)?.link.closest(rowSelector) !== link.closest(rowSelector))
+        duplicates.add(path);
+    } else entries.set(path, {link, item: {path, title}});
+  }
+  return Array.from(entries.values()).filter(({item}) => !duplicates.has(item.path)).slice(0, limit);
+}
+
+function bookSections(doc: Document) {
+  const page = bookHeader(doc);
+  if (!page) return;
+  const {main, header, author} = page;
+  if (author) {
+    const region = section(main, /^(?:All )?Audiobooks$/i);
+    if (region) return {...page, region, authors: [], entries: bookLinks(region, /^\/show\/[A-Za-z0-9]{22}$/, 32, page.path)};
+    return;
+  }
+  const region = section(main, /^(?:All )?Chapters$/i);
+  const authors = bookLinks(header, /^\/author\/[A-Za-z0-9]{22}$/, 6, page.path).map(({item}) => item);
+  const entries = bookLinks(region, chapterRoute, 48, page.path);
+  const named = Array.from(header.querySelectorAll('span,p,[data-testid="entity-type"]'))
+    .some(el => visible(el) && /^Audiobook$/i.test(label(el)));
+  if (!named && !(region && (authors.length || entries.some(e => e.item.path.startsWith('/chapter/'))))) return;
+  return {...page, region, authors, entries};
+}
+
+// This projection runs in the public browse context. Never include a
+// listening position, a lock or a claim of entitlement here.
+export function bookPage(doc: Document) {
+  const page = bookSections(doc);
+  if (!page) return;
+  const {path, title, header, author, authors, entries} = page;
+  const samples = Array.from(header.querySelectorAll('button,[role="button"]')).filter(button =>
+    visible(button) && !button.closest('[disabled],[aria-disabled=true]') &&
+    /^(?:Play |Listen to )?(?:a )?(sample|trailer|preview)$/i.test(button.getAttribute('aria-label') || label(button)));
+  const sample = !author && samples.length === 1 ?
+    (samples[0].getAttribute('aria-label') || label(samples[0])).split(' ').pop()?.toLowerCase() : '';
+  let budget = 30000 - JSON.stringify(authors).length * 3;
+  const rows = [];
+  for (const {item} of entries) {
+    budget -= JSON.stringify(item).length * 3;
+    if (budget < 0) break;
+    rows.push(item);
+  }
+  return {path, title, authors, rows, sample};
+}
+
+function chapterStatus(row: Element) {
+  const finished = Array.from(row.querySelectorAll('[aria-label],[data-testid="completion-status"]'))
+    .some(el => visible(el) && !el.closest('button,[role="button"]') &&
+      /^(?:Completed|Finished|Played)$/i.test(el.getAttribute('aria-label') || label(el)));
+  const bars = Array.from(row.querySelectorAll('[role="progressbar"]')).filter(el => visible(el) &&
+    /^(?:Chapter|Listening|Playback) progress$/i.test(el.getAttribute('aria-label') ?? ''));
+  if (!bars.length) return finished ? 'Completed' : '';
+  if (bars.length !== 1) return '';
+  const read = (name: string) => {
+    const value = bars[0].getAttribute('aria-value' + name);
+    return value && /^\d{1,7}(?:\.\d{1,6})?$/.test(value) ? Number(value) : NaN;
+  };
+  const now = read('now'), max = read('max');
+  if ((bars[0].hasAttribute('aria-valuemin') && read('min') !== 0) || !(max > 0 && now >= 0 && now <= max)) return '';
+  if (finished) return now === max ? 'Completed' : '';
+  // Rounding and a full bar are not a completion receipt.
+  if (now === 0 || now === max) return now === 0 ? '0%' : '100%';
+  return now / max < 0.01 ? '<1%' : Math.floor(now / max * 100) + '%';
+}
+
+// The current account feed owns this projection. Read the website's
+// saved progress again on every visit and never write a local checkpoint.
+export function bookLibrary(doc: Document, owner: string, ownerOf: (doc: Document) => string | false | null) {
+  if (!owner || ownerOf(doc) !== owner || Array.from(doc.querySelectorAll('[data-testid="queue-panel"],[data-testid="queue-page"]')).some(visible)) return;
+  const page = bookSections(doc);
+  if (!page || page.author) return;
+  const {header, region, entries} = page;
+  const bound = header.getAttribute('data-uri') || links(header).some(a => pathOf(a.pathname) === page.path);
+  const rows: {key: string; value: Record<string, string | boolean>}[] = [];
+  let budget = 36000;
+  for (const {link, item} of entries) {
+    const row = link.closest(rowSelector);
+    const scoped = bound && row && region?.contains(row) &&
+      links(row).filter(a => chapterRoute.test(pathOf(a.pathname))).length === 1;
+    const progress = scoped ? chapterStatus(row) : '';
+    const unavailable = !!(scoped && (row.matches('[aria-disabled=true]') ||
+      Array.from(row.querySelectorAll('[aria-label="Locked"],[aria-label="Unavailable"]')).some(visible)));
+    const value = {title: item.title, destination: item.path, kind: item.path.split('/')[1], source: 'page',
+      section: 'Chapters', heading: page.title, chapter: true, progress, unavailable};
+    budget -= JSON.stringify(value).length * 3;
+    if (budget < 0) break;
+    rows.push({key: page.path + item.path, value});
+  }
+  return ownerOf(doc) === owner ? rows : [];
+}

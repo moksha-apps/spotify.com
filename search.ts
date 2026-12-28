@@ -7,7 +7,7 @@ const types = new Map([
   ['album', 'album'], ['albums', 'album'], ['playlist', 'playlist'], ['playlists', 'playlist'],
   ['show', 'show'], ['shows', 'show'], ['podcasts', 'show'], ['podcast', 'show'], ['podcasts & shows', 'show'],
   ['artist', 'artist'], ['artists', 'artist'], ['episode', 'episode'], ['episodes', 'episode'],
-  ['profiles', 'user'], ['users', 'user'], ['genres & moods', 'genre'], ['genres', 'genre'], ['audiobooks', 'book'],
+  ['profiles', 'user'], ['users', 'user'], ['genres & moods', 'genre'], ['genres', 'genre'], ['audiobooks', 'book'], ['authors', 'author'],
 ]);
 
 export function searchRoute(path: string) {
@@ -55,7 +55,7 @@ export function searchSnapshot(body: Element) {
     if (!el.getClientRects().length || el.closest('aside,nav,footer,[hidden],[aria-hidden=true],[role=dialog]')) continue;
     const label = normalize(el.getAttribute('aria-label') || el.textContent || '');
     const kind = types.get(label);
-    if (!kind || !['songs','albums','artists','playlists','podcasts & shows','episodes','profiles','audiobooks','genres & moods'].includes(label)) continue;
+    if (!kind || !['songs','albums','artists','playlists','podcasts & shows','episodes','profiles','audiobooks','authors','genres & moods'].includes(label)) continue;
     filters.add(kind);
     if (el.matches('[aria-checked="true"],[aria-selected="true"],[aria-pressed="true"]')) selected = kind;
   }
@@ -77,7 +77,7 @@ export function searchSnapshot(body: Element) {
 const mobileTypes = new Map([
   ['song', 'track'], ['album', 'album'], ['single', 'album'], ['ep', 'album'],
   ['artist', 'artist'], ['playlist', 'playlist'], ['podcast', 'show'],
-  ['show', 'show'], ['audiobook', 'show'], ['episode', 'episode'],
+  ['show', 'show'], ['author', 'author'], ['audiobook', 'show'], ['episode', 'episode'],
 ]);
 
 export function rememberLinks(body: Element) {
@@ -103,7 +103,7 @@ export function linkedResults(body: Element, term: string, confirmedRoute = fals
     if (anchor.origin !== doc.location.origin || anchor.username || anchor.password ||
         anchor.closest('nav,aside,footer,[role=dialog],[aria-hidden=true],[hidden],[inert],[data-testid="npv-container"]') ||
         !anchor.getClientRects().length) continue;
-    const match = /^\/(?:intl-[a-z-]+\/)?(?:(track|artist|album|playlist|show|episode)\/([A-Za-z0-9]{22})|(genre|user)\/([A-Za-z0-9_.-]{1,80}))\/?$/.exec(anchor.pathname);
+    const match = /^\/(?:intl-[a-z-]+\/)?(?:(track|artist|author|album|playlist|show|episode)\/([A-Za-z0-9]{22})|(genre|user)\/([A-Za-z0-9_.-]{1,80}))\/?$/.exec(anchor.pathname);
     if (!match) continue;
     const kind = match[1] || match[3];
     const id = match[2] || match[4];

@@ -51,7 +51,7 @@ export function currentOwner(doc: Document) {
   return id === "." || id === ".." ? null : id;
 }
 
-const route = /^\/(?:intl-[a-z-]+\/)?(?:(album|artist|track|episode|show|playlist)\/([a-zA-Z0-9]{22})|collection\/(tracks|episodes)|genre\/([a-zA-Z0-9_-]{1,80}))\/?$/;
+const route = /^\/(?:intl-[a-z-]+\/)?(?:(album|artist|author|track|episode|show|playlist)\/([a-zA-Z0-9]{22})|collection\/(tracks|episodes)|genre\/([a-zA-Z0-9_-]{1,80}))\/?$/;
 function clean(value?: string | null) {
   return value?.trim().replace(/\s+/g, ' ').slice(0, 160) ?? '';
 }

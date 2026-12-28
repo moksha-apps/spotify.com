@@ -5,6 +5,8 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 ## Implemented in the applet
 
 - [x] ✅ Add Moksha as the default appearance and a persisted Classic dark choice. Keep text size and Moksha Settings available without signing in.
+- [x] ✅ Show Log in, Look around first and Moksha Settings on the welcome screen. Wait for a ready browser before offering login. JVM checks cover first launch, upgrades with an existing profile, a pending choice and startup failure.
+- [x] ✅ Keep welcome actions below the scrollable wave illustration and text. The Dev APK includes Zen Maru Gothic at three weights, IBM Plex Mono Regular and both font licenses.
 - [x] ✅ Build the default Dev APK and compare the generated browser trust file with the packaged bytes.
 - [x] ✅ Verify the guest topic shortcuts, locked Library, Create cancellation, theme switch and settings entry on an earlier emulator build. WebView was active. GeckoView required the missing Dev companion.
 - [x] ✅ Show six available quick links, horizontal Home shelves, topic filters and full shelf views. Fall back to search shortcuts when the site has no usable rows.
@@ -13,7 +15,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [x] ✅ Confirm guest Home’s cookie prompt and the Samsung guest search handoff. After native search timed out, Spotify showed results for “Science podcasts”. Return preserved the full query and offered the matching results and Podcasts & Shows filter.
 - [x] ✅ Offer live suggestions after three characters and a pause, with session consent. Keep only submitted terms in recents. Allow individual removal and Clear all. Clear recents on backgrounding and site visits.
 - [x] ✅ Recognize a visible no-results message naming the exact query. Treat missing rows and timeouts as unconfirmed.
-- [x] ✅ Add Spotify setup with independent account, loaded Library and local playback checks. Offer reconnect on an explicit session-expiry notice and confirm before opening Spotify to log out. Spotify performs sign-in and sign-out.
+- [x] ✅ Add Spotify setup with separate checks for account proof, loaded Library rows and a matching player clock. Offer reconnect on an explicit session-expiry notice and confirm before opening Spotify to log out. Spotify performs sign-in and sign-out.
 - [x] ✅ Offer another search for unavailable titles and link to the artist or album when Spotify supplies a verified link.
 - [x] ✅ Render verified recent plays, updates, profiles, followers and following on Home after a site visit. Read the current profile link only under independent account proof.
 - [x] ✅ Read concert links on Spotify concert pages. Filter the loaded events by artist, venue and date. Show available time and venue before the ticket handoff.
@@ -32,7 +34,10 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [x] ✅ Show available descriptions, show ratings and episode dates and durations. Preserve episode filters and scroll on Back.
 - [x] ✅ The Dev build for 7386af1c includes search across up to 48 loaded podcast transcript lines, each limited to 160 characters. The applet lists chapter jumps separately and asks before opening a timestamp in Spotify.
 - [x] ✅ All 59 host tests passed on 7386af1c. Synthetic episodes verified that a chapter and a transcript line can share a timestamp. The reader ignores links to other episodes and rejects ambiguous transcript sections and repeated or decreasing times.
-- [x] ✅ Check local playback against the visible media clock. Support pause, seek, labeled skips, shuffle, repeat, visible episode speeds and a cancellable sleep timer. Show available cover and title.
+- [x] ✅ Follow public author links and browse up to 32 linked books or 48 chapters per page. Filter loaded titles and keep up to six return points. Ask before opening a chapter in Spotify.
+- [x] ✅ Show a sample, preview or trailer label only for a single enabled control in the book header. Spotify handles playback, access and purchases.
+- [x] ✅ In Library, show chapter progress from a labeled bar on the verified account's open book page. Require a completion label before showing Completed. Synthetic checks cover changed accounts, conflicting progress, stale chapter links and the distinction between a full bar and completion.
+- [x] ✅ Require an item link and a single matching media clock for in-app controls. Offer pause, labeled skips and a cancellable episode sleep timer. Synthetic checks cover seek, episode speed, shuffle, repeat and rejection of mismatched clocks. Audible output still needs separate verification.
 - [x] ✅ Start or end a private session only through a state-labeled switch in the current account menu. Confirm the opposite state before reporting success.
 - [x] ✅ Add searchable settings, separate Spotify preferences from device controls and confirm clearing the memory cover cache.
 - [x] ✅ Run synthetic owner, guest, stale-row, duplicate, command evidence, event, search and playback cases with `node --test *.test.mjs`.
@@ -57,8 +62,9 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 
 - [ ] Add advance saves. Confirm the difference between hiding an artist and excluding an item from taste.
 - [ ] Handle episodes where Spotify offers a transcript only in a separate tab. The applet currently needs visible timestamped links for that episode.
-- [ ] Add audiobook author browsing, sample availability and chapter progress through completion. Keep locked titles and purchases in Spotify.
-- [ ] Add native lyrics, limits, song background and Android media controls. Check the monthly lyrics allowance. Resume currently requires the visible player because a paused clock can belong to a transferred item.
+- [ ] Support longer chapter lists, books with buttons instead of links and author pages without a separate Audiobooks section. Confirm the book and chapter before offering a destination.
+- [ ] Add Android media controls when the applet can tie local output to the current item. The SDK exposes mute control and the [phone check](docs/verification.md#android-webview-signed-in) found no media element in the top document. Retire controls on transfer, ads, backgrounding, profile changes or loss of proof.
+- [ ] Add native lyrics, limits and song background. Check the monthly lyrics allowance. Resume currently requires the visible player because a paused clock can belong to a transferred item.
 - [ ] Resolve Connect or Cast identity, volume, transfer and timeout handling. A local clock alone cannot authorize a remote command. Retain explicit pause and mute recovery.
 - [ ] Add actionable failure states for missing playlists, ads and denied playback. Distinguish missing markup from offline or empty responses.
 
@@ -71,6 +77,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 ## Verification still needed
 
 - [ ] Repeat the same startup, first-content and scrolling journey on an authorized device. No matched before and after measurement is available.
+- [ ] Check guest entry, the login handoff, rotation during startup and recovery on a phone. Check welcome layout, large text and font fallback in both themes.
 - [ ] Check theme and text size after restart and profile switching. Verify settings from a failed startup and switch browsers with a compatible installation. Check WebView protected playback separately.
 - [ ] Check live Home shelves, manual account recovery, Create handoffs and first search after a slow response. A guest Jazz search timed out on an earlier emulator build. The latest Samsung handoff preserved the query and filter. Diagnose the initial native timeout independently.
 - [ ] Check every search category, suggestions, removals and Back. Verify duplicate row identity, episode sorting, creator and ownership filters, all layouts and Undo.
@@ -108,4 +115,6 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [ ] Check artist, show and episode fields on current Spotify layouts.
 - [ ] Check which live podcast episodes expose timestamped transcript links. Verify search and the fallback to Spotify when only a transcript tab appears or no transcript is available.
 - [ ] Check the first and last chapter and transcript links against the actual playback time in Spotify. Confirm that cancelling leaves playback untouched. After opening a link and returning, check the current episode, position and playing state.
-- [ ] Recheck episode resume, locked books and incoming links without making purchases.
+- [ ] Follow an author to a book and back on Spotify. Check the filter and scroll position on return. Compare available samples and locked chapters without making purchases.
+- [ ] Verify that Spotify retains an unfinished chapter and completion after reopening. Check the Library view after a profile switch, a disconnect and loss of account proof. The applet reads Spotify's progress and saves no local position.
+- [ ] Recheck episode resume and incoming links.

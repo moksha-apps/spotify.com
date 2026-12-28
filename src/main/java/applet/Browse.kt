@@ -188,7 +188,13 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var filter = AlbumViewState()
 
     private data class Episode(val id: String, val title: String)
-    private data class Show(val name: String, val episodes: List<Episode>, val description: String, val rating: String)
+    private data class Show(
+        val name: String, val episodes: List<Episode>, val description: String, val rating: String,
+        val book: BookPage? = null,
+    )
+    private data class BookOrigin(val path: String, val show: Show, val filter: String, val scroll: LazyListState)
+    private val bookOrigins = ArrayDeque<BookOrigin>()
+    private var expectBook by mutableStateOf(false)
     private var showScroll = LazyListState()
     private var showOrder by mutableStateOf("Site order")
     private var showFilter by mutableStateOf("")
@@ -222,7 +228,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         if (remount) retire()
         request = scope.launch {
             try {
-                mount(showId != null && showDesktop)
+                mount(showPath != null && showDesktop)
                 check(session.loadPath("browse", PlayerPage.Entry("/episode/" + target.id).path))
                 notes = withTimeout(15_000) {
                     observe().use { feed ->
@@ -307,23 +313,26 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var alternateLayout by mutableStateOf(false)
     private var showStatus by mutableStateOf("")
     private var showLink by mutableStateOf(false)
-    private var showId by mutableStateOf<String?>(null)
+    private var showPath by mutableStateOf<String?>(null)
     private var show by mutableStateOf<Show?>(null)
 
     @OptIn(FlowPreview::class)
-    private fun openShow(id: String, desktop: Boolean = false) {
+    private fun openShow(path: String, desktop: Boolean = false, book: Boolean = false) {
+        val author = path.startsWith("/author/")
+        require((path.startsWith("/show/") || author) && collectionPath.matches(path))
+        expectBook = book || author
         request?.cancel()
         clearReturn()
         showLink = false
         showDesktop = desktop
         alternateLayout = false
         showStatus = ""
-        if (id != showId) {
+        if (path != showPath) {
             showOrder = "Site order"
             showFilter = ""
             showScroll = LazyListState()
         }
-        showId = id
+        showPath = path
         show = null
         failed = false
         loading = true
@@ -331,14 +340,19 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         request = scope.launch {
             try {
                 mount(desktop)
-                check(session.loadPath("browse", PlayerPage.Entry("/show/" + id).path))
+                check(session.loadPath("browse", path))
                 show = withTimeoutOrNull(15_000) {
                     observe().use { feed ->
                         feed.states.map { state ->
                             if (state is FeedState.Failed || state is FeedState.Closed) error("Show unavailable")
                             val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
                                 ?.items?.firstOrNull()?.value ?: return@map null
-                            if (data.optString("showId") != id) return@map null
+                            val listing = data.optJSONObject("book")
+                            if (listing != null && listing.optString("path") == path) {
+                                val page = readBook(listing, author)
+                                return@map Show(page.title, emptyList(), "", "", page)
+                            }
+                            if (expectBook || data.optString("showId") != path.substringAfterLast('/')) return@map null
                             val stage = data.optString("pending")
                             // Only offer another layout for a verified show with unreadable rows.
                             alternateLayout = !desktop && stage in setOf("card", "mixed", "plain", "links", "otherList", "unscoped", "section")
@@ -365,7 +379,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 require(key.matches(Regex("[A-Za-z0-9]{22}")))
                                 Episode(key, row.getString("title"))
                             }.distinctBy { it.id }, data.optString("description"), data.optString("rating"))
-                        }.distinctUntilChanged().debounce(800).filterNotNull().first()
+                        }.distinctUntilChanged().debounce { result ->
+                            if (result?.book?.rows?.isEmpty() == true) 2400L else 800L
+                        }.filterNotNull().first()
                     }
                 }
                 if (show == null) failed = true
@@ -381,39 +397,49 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     @Composable private fun Podcast(exit: () -> Unit, player: (PlayerPage?) -> Unit, visited: Boolean) {
-        val id = showId
+        val path = showPath
         val result = show
+        if (path != null && (expectBook || result?.book != null)) {
+            Books(path, result?.book, loading, showScroll, showFilter, { showFilter = it }, { link ->
+                if (result != null) {
+                    if (bookOrigins.size == 6) bookOrigins.removeFirst()
+                    bookOrigins.addLast(BookOrigin(path, result, showFilter, showScroll))
+                    openShow(link.path, book = true)
+                }
+            }, exit, { openShow(path, desktop = true, book = true) }, player)
+            return
+        }
         val quiet = colors.muted
         var input by remember { mutableStateOf("") }
         val order = showOrder
         val filter = showFilter
-        var about by remember(id) { mutableStateOf(false) }
+        var about by remember(path) { mutableStateOf(false) }
         val focus = LocalFocusManager.current
-        val key = Regex("""https://open\.spotify\.com/(?:intl-[a-z-]+/)?show/([A-Za-z0-9]{22})/?(?:[?#]\S*)?""")
+        val key = Regex("""https://open\.spotify\.com(?:/intl-[a-z-]+)?(/(?:show|author)/[A-Za-z0-9]{22})/?(?:[?#]\S*)?""")
             .matchEntire(input.trim())?.groupValues?.get(1)
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 20.dp)) {
             Action("Back", exit)
-            Text(result?.name ?: "Podcast link", Modifier.semantics { heading() },
+            Text(result?.name ?: if (path == null) "Podcast, audiobook or author" else "Show details", Modifier.semantics { heading() },
                 TextStyle(colors.ink, 24.sp, FontWeight.Bold), maxLines = 2)
-            if (id == null || result != null) {
-                val label = if (id == null) "Paste a Spotify show link" else "Filter loaded episodes"
-                BasicTextField(if (id == null) input else filter, {
-                    if (id == null) input = it.take(512) else showFilter = it.take(90)
+            if (path == null || result != null) {
+                val label = if (path == null) "Paste a show or author link" else "Filter loaded episodes"
+                BasicTextField(if (path == null) input else filter, {
+                    if (path == null) input = it.take(512) else showFilter = it.take(90)
                 }, Modifier.fillMaxWidth().padding(vertical = 10.dp).semantics { contentDescription = label }
                     .background(colors.tile, RoundedCornerShape(16.dp)).padding(14.dp),
                     singleLine = true, textStyle = TextStyle(colors.ink, 16.sp),
                     cursorBrush = SolidColor(colors.ink), decorationBox = { field ->
                         Box {
-                            if (if (id == null) input.isEmpty() else filter.isEmpty())
+                            if (if (path == null) input.isEmpty() else filter.isEmpty())
                                 Text(label, style = TextStyle(quiet, 16.sp))
                             field()
                         }
                     })
             }
-            if (id == null) {
-                Text("Use https://open.spotify.com/show/… from Share on Spotify. Only the show ID is used.",
+            if (path == null) {
+                Text("Use a show or author link from Share on Spotify. The applet ignores tracking parameters.",
                     style = TextStyle(quiet, 16.sp))
-                if (key != null) Action("Load episodes") {
+                if (key != null) Action("Load details") {
                     focus.clearFocus(force = true)
                     input = ""
                     openShow(key)
@@ -424,8 +450,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             else if (result == null) {
                 Text(showStatus.ifEmpty { "Spotify didn’t show a verified episode list." }, style = TextStyle(quiet, 16.sp))
                 Row {
-                    Action("Retry") { openShow(id, showDesktop) }
-                    if (alternateLayout) Action("Try desktop list") { openShow(id, desktop = true) }
+                    Action("Retry") { openShow(path, showDesktop) }
+                    if (alternateLayout) Action("Try desktop list") { openShow(path, desktop = true) }
                 }
             }
             if (!loading) {
@@ -443,7 +469,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 if (visited) Text("Opening the show can stop playback.", style = TextStyle(quiet, 15.sp))
                 Action(if (visited) "View show in Spotify" else "Open Spotify player") {
                     focus.clearFocus(force = true)
-                    player(if (visited) PlayerPage.Entry("/show/" + id) else null)
+                    player(if (visited) PlayerPage.Entry(path) else null)
                 }
             }
             if (result != null) {
@@ -656,7 +682,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             val item = rows.getJSONObject(index)
             val id = item.getString("id")
             val type = item.optString("kind").ifBlank { kind.path }
-            require(type in listOf("track", "album", "artist", "playlist", "show", "episode", "genre", "user"))
+            require(type in listOf("track", "album", "artist", "playlist", "show", "episode", "genre", "user", "author"))
             val pattern = when (type) {
                 "user" -> "[A-Za-z0-9_.-]{1,80}"
                 "genre" -> "[A-Za-z0-9_-]{1,80}"
@@ -772,7 +798,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
     }
 
-    val inDetail get() = episode != null || showLink || showId != null || artist != null || detail != null
+    val inDetail get() = episode != null || showLink || showPath != null || artist != null || detail != null
 
     fun openPublic(path: String, title: String) {
         require(collectionPath.matches(path))
@@ -781,7 +807,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         when (path.substringBeforeLast('/')) {
             "/album" -> load(Hit(id, title, "", ""))
             "/artist" -> openArtist(Credit(id, title))
-            "/show" -> openShow(id)
+            "/show", "/author" -> openShow(path)
             "/episode" -> openEpisode(Episode(id, title))
             else -> error("No public detail for this type")
         }
@@ -802,8 +828,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         showLink = false
         episode = null
         notes = null
-        showId = null
+        showPath = null
         show = null
+        bookOrigins.clear()
+        expectBook = false
         artist = null
         releases = null
         album = null
@@ -850,12 +878,13 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         if (!interrupted) return
         interrupted = false
         episode?.let { openEpisode(it); return }
-        showId?.let { openShow(it, showDesktop); return }
+        showPath?.let { openShow(it, showDesktop, expectBook); return }
         artist?.let { openArtist(it) } ?: load(detail)
     }
 
     fun requireSignIn() {
         stopSuggestions()
+        if (show?.book != null) expectBook = true
         show = null
         releases = null
         artistStatus = "Check your sign-in and retry."
@@ -893,11 +922,21 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             notes = null
             return true
         }
-        if (showLink || showId != null) {
+        if (bookOrigins.isNotEmpty()) {
+            val origin = bookOrigins.removeLast()
+            showPath = origin.path
+            show = origin.show
+            showScroll = origin.scroll
+            showFilter = origin.filter
+            expectBook = true
+            return true
+        }
+        if (showLink || showPath != null) {
             if (showDesktop) retire()
             showLink = false
-            showId = null
+            showPath = null
             show = null
+            expectBook = false
             return true
         }
         if (artist != null && origins.lastOrNull()?.related != true) {
@@ -1027,7 +1066,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             EpisodeDetails(it, exit, player)
             return
         }
-        if (showLink || showId != null) {
+        if (showLink || showPath != null) {
             Podcast(exit, player, visited)
             return
         }
@@ -1084,7 +1123,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 Action("Back", exit)
                 Spacer(Modifier.width(12.dp))
-                if (current == null && !loading && !checkingReturn) Action("Podcast link") {
+                if (current == null && !loading && !checkingReturn) Action("Show or author link") {
                     focus.clearFocus(force = true)
                     request?.cancel()
                     confirmOpen = false
@@ -1291,7 +1330,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 "album" -> load(hit)
                                 "episode" -> openEpisode(Episode(hit.id, hit.title))
                                 "artist" -> openArtist(Credit(hit.id, hit.title))
-                                "show" -> if (hit.group == "Books") pick = hit else openShow(hit.id)
+                                "show" -> openShow("/show/" + hit.id, book = hit.group == "Books")
+                                "author" -> openShow("/author/" + hit.id)
                                 else -> pick = hit
                             }
                         }

@@ -495,3 +495,12 @@ test('only a visible Spotify session message signals expiry', () => {
   alert.textContent = 'Your offer has expired.';
   assert.equal(landing(doc), 'guest');
 });
+
+test('author search keeps matching public author links separate from shows and artists', () => {
+  const {body, links, filter} = phoneSearch('/search/Robin/authors', 'Robin');
+  filter.textContent = 'Authors';
+  links.push(node({pathname: '/author/' + id, innerText: 'Robin'}),
+    node({pathname: '/artist/' + id, innerText: 'Robin'}),
+    node({pathname: '/author/' + id, origin: 'https://example.org', innerText: 'Other'}));
+  assert.deepEqual(searchSnapshot(body).hits.map(hit => hit.kind), ['author']);
+});
