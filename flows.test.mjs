@@ -41,6 +41,8 @@ test('only one visible account anchor proves the owner', () => {
   let widgets = [profile];
   doc.querySelectorAll = selector => selector.includes('user-widget-link') ? widgets : [];
   assert.equal(currentOwner(doc), 'fixtureA');
+  widgets = [{ ...profile, pathname: '/user/..' }];
+  assert.equal(currentOwner(doc), null);
   widgets = [profile, profile];
   assert.equal(currentOwner(doc), null);
   widgets = [{ ...profile, getClientRects: () => [] }];
@@ -138,4 +140,39 @@ test('a mismatched clock or ambiguous local audio hides transport', () => {
   media.currentTime = 10;
   doc.querySelectorAll = () => [media, { ...media }];
   assert.deepEqual(playback({}, doc), {});
+});
+
+test('a long mixed result still fits one feed window', () => {
+  const links = Array.from({ length: 200 }, (_, n) => node({
+    pathname: '/playlist/' + String(n).padStart(22, '0'),
+    innerText: '長'.repeat(180),
+  }));
+  const doc = page(links, '/search/list');
+  const body = { ownerDocument: doc, querySelector: doc.querySelector, querySelectorAll: () => [{ value: 'list' }] };
+  const hits = linkedResults(body, 'list');
+  assert.ok(hits.length > 0 && hits.length <= 72);
+  const row = { payload: JSON.stringify({ term: 'list', kind: 'all', hits }) };
+  assert.ok(Buffer.byteLength(JSON.stringify(row)) < 32768);
+});
+
+test('a mobile title needs a visible explicit type and a fresh row', () => {
+  const doc = page([], '/search/jazz');
+  const subtitle = node({ textContent: 'Album • Fixture' });
+  const card = node({ contains: other => other === subtitle, querySelectorAll: () => [title] });
+  const title = node({
+    id: 'listrow-title-' + id, textContent: 'Public title',
+    closest: selector => selector.startsWith('[role="group"]') ? card : null,
+    parentElement: { nextElementSibling: subtitle },
+  });
+  const root = node({ querySelectorAll: selector => selector === 'a[href]' ? [] : [title] });
+  const body = { ownerDocument: doc, querySelector: () => root, querySelectorAll: () => [{ value: 'jazz' }] };
+  assert.equal(linkedResults(body, 'jazz')[0].kind, 'album');
+  subtitle.textContent = 'Playlist • Fixture';
+  assert.equal(linkedResults(body, 'jazz')[0].kind, 'playlist');
+  subtitle.textContent = 'Unknown';
+  assert.deepEqual(linkedResults(body, 'jazz'), []);
+  subtitle.textContent = 'Song';
+  doc.location.pathname = '/search/other';
+  body.querySelectorAll = () => [{ value: 'other' }];
+  assert.deepEqual(linkedResults(body, 'other'), []);
 });

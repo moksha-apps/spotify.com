@@ -16,7 +16,8 @@ export function currentOwner(doc: Document) {
   if (widget.length !== 1 || doc.querySelector('[data-testid="login-button"]')) return null;
   const profile = widget[0];
   if (profile.origin !== origin || profile.username || profile.password || !visible(profile)) return null;
-  return /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})\/?$/.exec(profile.pathname)?.[1] ?? null;
+  const id = /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})\/?$/.exec(profile.pathname)?.[1] ?? null;
+  return id === "." || id === ".." ? null : id;
 }
 
 const route = /^\/(?:intl-[a-z-]+\/)?(?:(album|artist|track|episode|show|playlist)\/([a-zA-Z0-9]{22})|collection\/(tracks|episodes)|genre\/([a-zA-Z0-9_-]{1,80}))\/?$/;

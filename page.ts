@@ -33,7 +33,7 @@ function album(body: Element) {
   const rows = new WeakMap<Element, string>();
   // The public row carries a JSON string. Count its escaped bytes and reserve room for metadata.
   const encoder = new TextEncoder();
-  let remaining = 38000;
+  let remaining = 26000;
   let clipped = false;
   const selector = mobileList ? ':scope > [data-testid="track-row"][role="group"]' : '[role="row"][aria-rowindex]';
   for (const row of grid.querySelectorAll(selector)) {

@@ -57,8 +57,12 @@ class MainActivity : ComponentActivity() {
     private var albumView = AlbumViewState()
     private var browse: Browse? = null
     private var searching by mutableStateOf(false)
+    private var detailOrigin by mutableStateOf<String?>(null)
     private fun leaveSearch() {
-        if (browse?.back() != true) searching = false
+        val more = browse?.back() == true
+        val origin = detailOrigin
+        if (origin != null && browse?.inDetail != true) selectTab(origin)
+        else if (!more) searching = false
     }
     private val filters = CollectionFilters()
     private var creating by mutableStateOf(false)
@@ -442,6 +446,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun selectTab(tab: String) {
+        if (detailOrigin != null) browse?.exitPublic()
+        detailOrigin = null
         profilesOpen = false
         creating = tab == "Create"
         collectionOpen = tab == "Library"
@@ -457,7 +463,7 @@ class MainActivity : ComponentActivity() {
             !ready -> "Spotify"
             creating -> "Create"
             collectionOpen -> "Library"
-            searching -> "Search"
+            searching -> detailOrigin ?: "Search"
             else -> "Home"
         }
         Column(Modifier.fillMaxSize().background(canvas).safeDrawingPadding()) {
@@ -607,6 +613,11 @@ class MainActivity : ComponentActivity() {
                         CollectionScreen(client, filters, home, { selectTab("Search") }, { topic ->
                             selectTab("Search")
                             browse?.explore(topic, visited)
+                        }, { path, title ->
+                            detailOrigin = if (home) "Home" else "Library"
+                            collectionOpen = false
+                            searching = true
+                            browse?.openPublic(path, title)
                         }, ::visit)
                     } else Note("Opening Spotify…", Modifier.padding(16.dp))
                 }

@@ -210,7 +210,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             }
                             if (showStatus.isNotEmpty()) return@map null
                             val rows = data.getJSONArray("episodes")
-                            require(rows.length() in 1..72)
+                            require(rows.length() in 1..30)
                             Show(data.getString("title"), List(rows.length()) { i ->
                                 val row = rows.getJSONObject(i)
                                 val key = row.getString("id")
@@ -244,7 +244,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val key = Regex("""https://open\.spotify\.com/(?:intl-[a-z-]+/)?show/([A-Za-z0-9]{22})/?(?:[?#]\S*)?""")
             .matchEntire(input.trim())?.groupValues?.get(1)
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 20.dp)) {
-            Action("Back to search", exit)
+            Action("Back", exit)
             BasicText(result?.name ?: "Podcast link", Modifier.semantics { heading() },
                 TextStyle(colors.ink, 24.sp, FontWeight.Bold), maxLines = 2)
             if (id == null || result != null) {
@@ -418,7 +418,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
         LazyColumn(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp), state = artistScroll) {
             item {
-                Action(if (detail != null) "Back to album" else "Back to results", exit)
+                Action(if (detail != null) "Back to album" else "Back", exit)
                 message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
                 BasicText(credit.name, Modifier.semantics { heading() }, TextStyle(colors.ink, 26.sp, FontWeight.Bold))
                 val label = when {
@@ -586,7 +586,27 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
     }
 
-    fun explore(topic: String, visited: Boolean) {
+    val inDetail get() = showLink || showId != null || artist != null || detail != null
+
+    fun openPublic(path: String, title: String) {
+        require(collectionPath.matches(path))
+        val id = path.substringAfterLast('/')
+        clearDetails()
+        when (path.substringBeforeLast('/')) {
+            "/album" -> load(Hit(id, title, "", ""))
+            "/artist" -> openArtist(Credit(id, title))
+            "/show" -> openShow(id)
+            else -> error("No public detail for this type")
+        }
+    }
+
+    fun exitPublic() {
+        clearDetails()
+        failed = false
+        loading = false
+    }
+
+    private fun clearDetails() {
         request?.cancel()
         clearReturn()
         interrupted = false
@@ -599,6 +619,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         album = null
         origins.clear()
         detail = null
+    }
+
+    fun explore(topic: String, visited: Boolean) {
+        clearDetails()
         kind = SearchKind.All
         category = "All"
         query = topic
@@ -731,7 +755,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 coroutineScope {
                     var noticeDeadline: Job? = null
                     val deadline = launch {
-                        delay(25_000)
+                        delay(if (hit == null) 15_000 else 25_000)
                         error("No verified result")
                     }
                     observe().use { sub ->
@@ -842,7 +866,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         Column(Modifier.fillMaxSize().safeDrawingPadding()
             .imePadding().padding(horizontal = 20.dp, vertical = 12.dp).then(recovery)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                Action(if (current != null && origins.isEmpty()) "Results" else "Back", exit)
+                Action("Back", exit)
                 Spacer(Modifier.width(12.dp))
                 if (current == null && !loading && !checkingReturn) Action("Podcast link") {
                     focus.clearFocus(force = true)
@@ -943,7 +967,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     player(PlayerPage.Search(query.trim(), kind, keepPlayer = true))
                 }
             }
-            if (!checkingReturn && visited && current == null && (failed || (loading && progress != Stage.Opening)) && query.trim() !in setOf("", ".", "..")) {
+            if (!checkingReturn && current == null && (failed || (loading && progress != Stage.Opening)) && query.trim() !in setOf("", ".", "..")) {
                 if (confirmOpen) {
                     BasicText("Opening search in Spotify reloads the player and can stop playback.",
                         style = TextStyle(quiet, 15.sp))
@@ -980,6 +1004,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         progress == Stage.ListLayout -> "Spotify didn't show a single results list."
                         progress == Stage.Titles -> "Spotify didn't show new titles for this search."
                         progress == Stage.Category -> "Couldn't verify the result type. Try another category."
+                        progress == Stage.Rows && kind == SearchKind.All -> "Couldn’t verify these results. Try Albums, Songs or search in Spotify."
                         progress == Stage.Rows -> "Spotify opened the search but didn't return matching results."
                         else -> "Spotify didn't confirm this search."
                     }

@@ -1,5 +1,8 @@
 package applet
 
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -39,6 +42,9 @@ internal class CollectionFilters {
     var layout by mutableStateOf("List")
     var pins by mutableStateOf(emptySet<String>())
     var scroll = LazyListState()
+    var homeScroll = LazyListState()
+    var homeCategory by mutableStateOf("All")
+    var shelf by mutableStateOf<String?>(null)
 
     fun bind(next: String?) {
         if (owner == next) return
@@ -48,6 +54,9 @@ internal class CollectionFilters {
         layout = "List"
         pins = emptySet()
         scroll = LazyListState()
+        homeScroll = LazyListState()
+        homeCategory = "All"
+        shelf = null
         owner = next
     }
 }
@@ -85,9 +94,9 @@ internal class CollectionFilters {
     }
 }
 
-@Composable private fun Shelves(entries: List<Entry>, choose: (Entry) -> Unit, search: () -> Unit) {
-    var category by remember { mutableStateOf("All") }
-    var shelf by remember { mutableStateOf<String?>(null) }
+@Composable private fun Shelves(entries: List<Entry>, filters: CollectionFilters, choose: (Entry) -> Unit, search: () -> Unit) {
+    val category = filters.homeCategory
+    val scroll = filters.homeScroll
     val rows = remember(entries, category) {
         entries.filter {
             val book = it.section.contains("book", true)
@@ -100,15 +109,25 @@ internal class CollectionFilters {
         }
     }
     Choices(listOf("All", "Music", "Podcasts", "Audiobooks"), category) {
-        category = it
-        shelf = null
+        filters.homeCategory = it
+        scroll.requestScrollToItem(0)
+        filters.shelf = null
     }
     val sections = remember(rows) { rows.groupBy { it.section } }
-    val expanded = sections[shelf]
+    val expanded = sections[filters.shelf]
+    val activity = LocalContext.current as? ComponentActivity
+    if (expanded != null && activity != null) DisposableEffect(activity, filters) {
+        val callback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { filters.shelf = null }
+        }
+        activity.onBackPressedDispatcher.addCallback(callback)
+        onDispose { callback.remove() }
+    }
+    val position = if (expanded == null) scroll else remember(filters.shelf) { LazyListState() }
     if (rows.isEmpty()) Link("Search Spotify", search)
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = position, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (expanded != null) {
-            item { Link("Back to shelves") { shelf = null } }
+            item { Link("Back to shelves") { filters.shelf = null } }
             items(expanded) { entry -> EntryCard(entry, false, false, false) { choose(entry) } }
         } else {
             val quick = rows.filter { it.section.equals("Quick access", true) || it.section == "Home" }.take(6)
@@ -128,7 +147,7 @@ internal class CollectionFilters {
                 item("section-" + name) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Title(name, Modifier.weight(1f), 18)
-                        Link("See all") { shelf = name }
+                        Link("See all") { filters.shelf = name }
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(cards) { entry ->
@@ -143,7 +162,7 @@ internal class CollectionFilters {
 
 @Composable internal fun CollectionScreen(
     session: Session, filters: CollectionFilters, home: Boolean, search: () -> Unit, explore: (String) -> Unit,
-    open: (PlayerPage?) -> Unit,
+    detail: (String, String) -> Unit, open: (PlayerPage?) -> Unit,
 ) {
     var attempt by remember { mutableIntStateOf(0) }
     var entries by remember(attempt) { mutableStateOf(emptyList<Entry>()) }
@@ -197,8 +216,9 @@ internal class CollectionFilters {
                                 val row = item.value
                                 val path = row.getString("destination")
                                 val source = row.optString("source")
-                                if (!collectionPath.matches(path) || home != (source == "home")) null
-                                else Entry(row.getString("title"), row.getString("kind"), path, row.optString("section"), source,
+                                val kind = path.removePrefix("/").substringBefore("/")
+                                if (!collectionPath.matches(path) || kind != row.optString("kind") || home != (source == "home")) null
+                                else Entry(row.getString("title"), kind, path, row.optString("section"), source,
                                     row.optString("art"), row.optString("artist"), row.optString("duration"),
                                     row.optString("date"), row.optBoolean("explicit"), row.optBoolean("unavailable"))
                             }
@@ -221,18 +241,26 @@ internal class CollectionFilters {
                 Title(target.title)
                 Note(target.subtitle)
                 Note(if (target.unavailable) "Spotify marked this unavailable. Check the release or account restrictions."
-                    else "Opening this item can stop playback. Use Spotify’s menu for save, queue, radio and playlist options when available.")
-                Link("Open in Spotify") {
+                    else "Opening in Spotify can stop playback. Use its menu for save, queue, radio and playlist options when available.")
+                fun resolve(showDetail: Boolean) {
                     val expected = verified
                     selected = null
                     scope.launch {
                         val actual = if (expected == null) null else try { session.accountScope("main") }
                             catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                         ensureActive()
-                        if (actual == expected && verified == expected && target in entries) open(PlayerPage.Entry(target.path))
-                        else attempt++
+                        if (actual != expected || verified != expected || target !in entries) {
+                            attempt++
+                        } else if (showDetail) detail(target.path, target.title)
+                        else open(PlayerPage.Entry(target.path))
                     }
                 }
+                when (target.kind) {
+                    "album" -> Link("Browse tracks") { resolve(true) }
+                    "artist" -> Link("Browse releases") { resolve(true) }
+                    "show" -> Link("Browse episodes") { resolve(true) }
+                }
+                Link("Open in Spotify") { resolve(false) }
                 ShareLink(target.kind, target.path.substringAfterLast("/"), target.title)
                 if (!home && verified != null) {
                     val pinned = target.path in filters.pins
@@ -276,7 +304,7 @@ internal class CollectionFilters {
                 }
                 if (!home) Note("Liked Songs and Your Episodes appear after you save items on Spotify.")
             }
-        } else if (home) Shelves(entries, { selected = it }, search)
+        } else if (home) Shelves(entries, filters, { selected = it }, search)
         else {
             if (entries.first().source == "page") Title("On this page", size = 18)
             Note("Loaded items only · Pins last for this session")
