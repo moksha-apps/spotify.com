@@ -13,6 +13,10 @@ export function landing(doc: Document) {
   if (doc.location.origin !== origin) return 'unavailable';
   if (Array.from(doc.querySelectorAll('#onetrust-banner-sdk,#onetrust-consent-sdk [role="dialog"]')).some(visible))
     return 'cookies';
+  const alerts = doc.querySelectorAll('[role="alert"],[data-testid="session-expired"]');
+  if (Array.from(alerts).some(el => visible(el) &&
+      /^(?:Your )?session (?:has )?expired[.!]?(?: Please (?:log|sign) in again[.!]?)?$/i.test(clean(el.textContent))))
+    return 'expired';
   const links = doc.querySelectorAll('button,a[href],[role="button"]');
   for (let i = 0; i < Math.min(links.length, 65); i++) {
     const label = clean(links[i].getAttribute('aria-label') || links[i].textContent);

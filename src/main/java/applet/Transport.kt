@@ -70,6 +70,8 @@ private fun TransportState.confirms(action: String, before: TransportState): Boo
         before.elapsed !in setOf("0:00", "0:01", "0:02")
 }
 
+internal suspend fun Session.localPlayerReady() = readTransport()?.label == "Pause"
+
 private suspend fun Session.readTransport(): TransportState? {
     val result = transport(JSONObject())
     if (!result.has("generation")) return null

@@ -455,3 +455,43 @@ test('ambiguous visible search inputs cannot confirm an otherwise matching route
   body.querySelectorAll = () => [input, node({ value: 'Other', getClientRects: () => [] })];
   assert.equal(searchSnapshot(body).hits.length, 1);
 });
+
+test('empty search requires Spotify to name the current query and no matching rows', () => {
+  const { body, links } = phoneSearch('/search/Long%20query', 'Long query');
+  const root = body.querySelector();
+  const original = root.querySelectorAll;
+  const marker = node({ textContent: 'No results found for “Long query”' });
+  root.querySelectorAll = selector => selector.startsWith('h1') ? [marker] : original(selector);
+  assert.equal(searchSnapshot(body).empty, undefined);
+  links.length = 0;
+  assert.equal(searchSnapshot(body).empty, true);
+  marker.textContent = 'No results for "Long"';
+  assert.equal(searchSnapshot(body).empty, undefined);
+  marker.textContent = 'No results for "Long query"';
+  marker.getClientRects = () => [];
+  assert.equal(searchSnapshot(body).empty, undefined);
+});
+
+test('live suggestions reject a stale input even when the route already changed', () => {
+  const { body, input, links, doc } = phoneSearch('/search/sci', 'sci');
+  assert.equal(searchSnapshot(body).hits.length, 1);
+  doc.location.pathname = '/search/science';
+  assert.equal(searchSnapshot(body), undefined);
+  input.value = 'science';
+  assert.deepEqual(searchSnapshot(body).hits, []);
+  links[0] = node({ pathname: '/artist/' + id, innerText: 'Science' });
+  assert.deepEqual(searchSnapshot(body).hits.map(x => x.title), ['Science']);
+});
+
+test('only a visible Spotify session message signals expiry', () => {
+  const doc = page([]);
+  const original = doc.querySelectorAll;
+  const alert = node({ textContent: 'Your session has expired. Please log in again.' });
+  doc.querySelectorAll = selector => selector.startsWith('[role="alert"]') ? [alert] : original(selector);
+  assert.equal(landing(doc), 'expired');
+  alert.getClientRects = () => [];
+  assert.equal(landing(doc), 'guest');
+  alert.getClientRects = () => [{}];
+  alert.textContent = 'Your offer has expired.';
+  assert.equal(landing(doc), 'guest');
+});

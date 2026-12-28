@@ -265,7 +265,7 @@ function results(body: Element, returning = false) {
   const route = searchRoute(location.pathname);
   const result = route && searchSnapshot(body);
   if (route) {
-    if (result?.hits.length) return { payload: JSON.stringify(result) };
+    if (result?.hits.length || result?.empty) return { payload: JSON.stringify(result) };
     if (!route.term && !result) return { payload: JSON.stringify({ ready: true }) };
     if (route.kind !== 'album' && route.kind !== 'track') {
       const notice = searchNotice(body);
@@ -274,6 +274,11 @@ function results(body: Element, returning = false) {
     }
   }
   if (!route) {
+    // Guest search sometimes redirects to Home. It is safe to replace
+    // this initial browse document, but never use it as a result page.
+    if (!returning && /^\/(?:intl-[a-z-]+\/)?$/.test(location.pathname) &&
+        body.ownerDocument.readyState !== 'loading' && body.querySelector('main,[role="main"]'))
+      return { payload: JSON.stringify({ready: true}) };
     const show = /^\/(?:intl-[a-z-]+\/)?show\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
     if (!returning && show) return podcastPage(body, show[1], 'show');
     const episode = /^\/(?:intl-[a-z-]+\/)?episode\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
@@ -367,10 +372,11 @@ function collectionFeed(publicHome: boolean, editing = false) {
           const rows = valid && !offline && editing
             ? actions.options(doc).map(value => ({ key: value.token, value })) : items;
           if (valid && !offline && !publicHome && !editing) preview = listPreview(items);
+          const notice = publicHome && address === doc.location.href ? landing(doc) : '';
           const snapshot = offline && valid && !editing
             ? preview.length ? preview : [{ key: 'offline', value: { offline: true } }]
-            : publicHome && !rows.length && address === doc.location.href
-            ? [{ key: 'landing', value: { landing: landing(doc) } }] : rows;
+            : notice && (!rows.length || notice === 'expired')
+            ? [{ key: 'landing', value: { landing: notice } }] : rows;
           const next = JSON.stringify(snapshot);
           if (next === previous) return;
           previous = next;

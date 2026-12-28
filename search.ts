@@ -65,7 +65,13 @@ export function searchSnapshot(body: Element) {
   if (selected && selected !== kind) return;
   const hits = linkedResults(body, term, input === undefined && !!route.term && filters.size > 0)
     .filter(hit => kind === 'all' || hit.kind === kind || (hit.byline === 'Audiobook' && kind === 'book'));
-  return { term, kind, filters: [...filters], hits };
+  const empty = !hits.length && root && Array.from(root.querySelectorAll(
+    'h1,h2,[data-testid="no-results-message"],[role="status"]')).some(el => {
+    if (!el.getClientRects().length || el.closest('aside,nav,footer,[hidden],[inert],[aria-hidden=true],[role=dialog]')) return false;
+    const match = /^No results (?:found )?for ["“](.+)["”][.]?$/i.exec(el.textContent?.trim() ?? '');
+    return match && normalize(match[1]) === normalize(term);
+  });
+  return { term, kind, filters: [...filters], hits, ...(empty ? { empty: true } : {}) };
 }
 
 const mobileTypes = new Map([

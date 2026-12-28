@@ -98,13 +98,13 @@ internal class CollectionFilters {
     }
 }
 
-@Composable internal fun ConfirmVisit(title: String, note: String, dismiss: () -> Unit, open: () -> Unit) {
+@Composable internal fun ConfirmVisit(title: String, note: String, dismiss: () -> Unit, proceed: String = "Continue in Spotify", open: () -> Unit) {
     Dialog(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().background(colors.bar, colors.shape).verticalScroll(rememberScrollState())
             .padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Title(title)
             Note(note)
-            Link("Continue in Spotify") { dismiss(); open() }
+            Link(proceed) { dismiss(); open() }
             Link("Cancel", dismiss)
         }
     }
@@ -197,6 +197,56 @@ internal class CollectionFilters {
     }
 }
 
+@Composable private fun Setup(
+    session: Session, verified: Boolean, library: Boolean, expired: Boolean,
+    close: () -> Unit, refresh: () -> Unit, visit: (PlayerPage?) -> Unit,
+) {
+    var player by remember { mutableStateOf("Checking local playback…") }
+    var decision by remember(verified) { mutableStateOf("") }
+    LaunchedEffect(session) {
+        val playing = try { withTimeoutOrNull(3500) { session.localPlayerReady() } }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        player = if (playing == true) "Local playback detected."
+            else "Local playback hasn’t been confirmed. Check the player and output device in Spotify."
+    }
+    if (decision.isNotEmpty()) {
+        val logout = decision == "Sign out"
+        ConfirmVisit(decision, if (logout) "Select Log out in Spotify’s profile menu to finish. This can stop playback and hide your library on this profile."
+            else "Opening your library in Spotify can interrupt playback. Return here to see loaded items.",
+            { decision = "" }) {
+            close()
+            visit(if (logout) null else PlayerPage.Destination("/collection"))
+        }
+        return
+    }
+    Dialog(onDismissRequest = close) {
+        Column(Modifier.background(colors.bar, colors.shape).verticalScroll(rememberScrollState()).padding(20.dp)) {
+            Title("Spotify setup")
+            Title("Account", size = 18)
+            Note(when {
+                verified -> "Spotify account verified for this profile."
+                expired -> "Your session expired. Sign in again to reconnect."
+                else -> "Account not verified. You can keep browsing as a guest."
+            })
+            if (verified) Link("Sign out") { decision = "Sign out" }
+            else Link(if (expired) "Reconnect" else "Sign in or check account") { close(); visit(null) }
+            Title("Your Library", size = 18)
+            Note(when {
+                !verified -> "Sign in to see saved items."
+                library -> "Spotify has loaded library items."
+                else -> "Open Your Library in Spotify, then return to the Library tab."
+            })
+            if (verified && !library) Link("Open Your Library") { decision = "Your Library" }
+            Title("Player", size = 18)
+            Note(player)
+            Note("If asked, you can decline the protected media identifier and keep browsing.")
+            Link("Check player") { close(); visit(null) }
+            Link("Refresh account and list") { close(); refresh() }
+            Link("Done", close)
+        }
+    }
+}
+
 @Composable internal fun CollectionScreen(
     session: Session, filters: CollectionFilters, home: Boolean, search: () -> Unit, explore: (String) -> Unit,
     detail: (String, String) -> Unit, open: (PlayerPage?) -> Unit, actions: (String) -> Unit,
@@ -204,6 +254,8 @@ internal class CollectionFilters {
     var attempt by remember { mutableIntStateOf(0) }
     var entries by remember(attempt) { mutableStateOf(emptyList<Entry>()) }
     var status by remember(attempt) { mutableStateOf(if (home) "Search Spotify while Home loads." else "Checking your account…") }
+    var expired by remember(attempt) { mutableStateOf(false) }
+    var setup by remember(attempt) { mutableStateOf(false) }
     var selected by remember(attempt) { mutableStateOf<Entry?>(null) }
     var verified by remember(attempt) { mutableStateOf<String?>(null) }
     var undo by remember(attempt) { mutableStateOf<Set<String>?>(null) }
@@ -215,6 +267,7 @@ internal class CollectionFilters {
         var epoch: String? = null
         fun clear() {
             filters.bind(null)
+            expired = false
             disconnected = false
             preview = false
             entries = emptyList()
@@ -229,6 +282,7 @@ internal class CollectionFilters {
                 if (event is SessionSignal.Account && event.context == "main") {
                     if (verified != null && (!event.verified || (epoch != null && epoch != event.epoch))) {
                         clear()
+                        attempt++
                         work.cancel()
                     } else epoch = event.epoch
                 }
@@ -236,12 +290,12 @@ internal class CollectionFilters {
                 val owner = withTimeoutOrNull(5000) { session.accountScope("main") }
                 ensureActive()
                 filters.bind(owner)
-                if (owner == null && !home) { clear(); return@LaunchedEffect }
+                if (owner == null && !home) clear()
                 verified = owner
                 val feedName = if (owner == null) "guestHome" else "collection"
                 val query = Query("main", feedName, mapOf("feedKey" to "current"),
                     if (owner == null) "memory" else "account", emptyList(), if (owner == null) "memory" else "private")
-                status = if (home) "Browse by topic or search while Spotify loads." else "Loading your library…"
+                if (home || owner != null) status = if (home) "Browse by topic or search while Spotify loads." else "Loading your library…"
                 val deadline = launch {
                     delay(8000)
                     status = if (home) "Use search or open Spotify Home for more recommendations."
@@ -269,9 +323,17 @@ internal class CollectionFilters {
                                 return@collect
                             }
                             val landing = top?.optString("landing").orEmpty()
+                            expired = owner == null && landing == "expired"
+                            if (owner == null && !home) {
+                                deadline.cancel()
+                                status = if (expired) "Your session expired. Reconnect to see your library."
+                                    else "Sign in or open your profile menu in Spotify to verify your account."
+                                return@collect
+                            }
                             if (home && owner == null && landing.isNotBlank()) {
                                 deadline.cancel()
                                 status = when (landing) {
+                                    "expired" -> "Your session expired. Reconnect to see your library and personal mixes."
                                     "cookies" -> "Spotify has cookie choices waiting. Open Spotify to review them."
                                     "offer" -> "Spotify is showing an offer. You can close it there or search here."
                                     "guest" -> "Explore as a guest. Sign in for your library and personal mixes."
@@ -338,6 +400,10 @@ internal class CollectionFilters {
                     "show" -> Link("Browse episodes") { resolve(true) }
                     "episode" -> Link("Episode details") { resolve(true) }
                 }
+                if (target.unavailable) Link("Find another release") {
+                    selected = null
+                    explore(target.title.take(90))
+                }
                 if (collectionPath.matches(target.creatorLink)) Link("Open artist in Spotify") { resolve(false, target.creatorLink) }
                 if (collectionPath.matches(target.albumLink)) Link("Open album in Spotify") { resolve(false, target.albumLink) }
                 if (target.kind == "folder") Note("Open the folder, then return to Library for its playlists and subfolders. Use Spotify’s menu to move or rename it.")
@@ -379,7 +445,12 @@ internal class CollectionFilters {
                 else attempt++
             }
         }
-        if (home && profile != null) Link("Profile and following") { profilePrompt = true }
+        if (setup) Setup(session, verified != null, entries.any { it.source == "library" }, expired,
+            { setup = false }, { attempt++ }, open)
+        if (first != null) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            if (home && profile != null) Link("Profile and following") { profilePrompt = true }
+            Link("Spotify setup") { setup = true }
+        }
         if (!home && verified != null) Row(Modifier.horizontalScroll(rememberScrollState())) {
             if (entries.any { it.queueGroup.isBlank() && it.kind != "user" }) Link("Keep list for this session") {
                 filters.reading = entries.filter { it.queueGroup.isBlank() && it.kind != "user" }.map {
@@ -421,7 +492,8 @@ internal class CollectionFilters {
                 }
                 Note(status, Modifier.padding(vertical = 12.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    Link("Open Spotify") { open(null) }
+                    Link(if (expired) "Reconnect" else "Open Spotify") { open(null) }
+                    Link("Spotify setup") { setup = true }
                     Link("Refresh") { attempt++ }
                     if (!home) Link("Search", search)
                 }

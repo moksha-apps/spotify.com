@@ -159,6 +159,25 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var recent by mutableStateOf(emptyList<String>())
     fun forgetRecent() { recent = emptyList() }
     private var query by mutableStateOf("")
+    private var live by mutableStateOf(false)
+    private var suggesting by mutableStateOf(false)
+    private var noResults by mutableStateOf(false)
+
+    private fun stopSuggestions() {
+        if (!suggesting) return
+        request?.cancel()
+        suggesting = false
+        hits = emptyList()
+        loading = false
+        failed = false
+        noResults = false
+    }
+
+    private fun scheduleSuggestions() {
+        stopSuggestions()
+        if (!live || query.trim().length < 3) return
+        load(suggestions = true)
+    }
     private var detail by mutableStateOf<Hit?>(null)
     private var album by mutableStateOf<Album?>(null)
     private var hits by mutableStateOf(emptyList<Hit>())
@@ -671,15 +690,16 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun playerOpened(page: PlayerPage?) {
+        stopSuggestions()
         forgetRecent()
         if (failed) request?.cancel()
         clearReturn()
-        fallbackTerm = (page as? PlayerPage.Search)?.term ?: query.trim().takeIf { failed && detail == null && it.isNotEmpty() }
+        fallbackTerm = (page as? PlayerPage.Search)?.term ?: query.trim().takeIf { failed && !inDetail && it.isNotEmpty() }
     }
 
     fun playerClosed() {
         val term = fallbackTerm ?: return
-        if (!failed || detail != null || query.trim() != term) return clearReturn()
+        if (!failed || inDetail || query.trim() != term) return clearReturn()
         request?.cancel()
         checkingReturn = true
         request = scope.launch {
@@ -697,13 +717,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             }
                             ensureActive()
                             rememberFilters(data)
-                            if (data.has("hits")) parseHits(data) else null
+                            if (data.optBoolean("empty")) emptyList() else if (data.has("hits")) parseHits(data) else null
                         }.filterNotNull().first()
                     }
                 } ?: return@launch
                 ensureActive()
                 if (failed && detail == null && query.trim() == term) {
                     hits = rows
+                    noResults = rows.isEmpty()
                     scroll = LazyListState()
                     failed = false
                     confirmOpen = false
@@ -744,6 +765,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     private fun clearDetails() {
+        stopSuggestions()
         request?.cancel()
         clearReturn()
         interrupted = false
@@ -781,6 +803,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun stop() {
+        stopSuggestions()
         if (checkingReturn) {
             request?.cancel()
             checkingReturn = false
@@ -803,6 +826,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun requireSignIn() {
+        stopSuggestions()
         show = null
         releases = null
         artistStatus = "Check your sign-in and retry."
@@ -825,6 +849,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun back(): Boolean {
+        stopSuggestions()
         clearReturn()
         interrupted = false
         if (confirmOpen) {
@@ -870,7 +895,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         return true
     }
 
-    private fun load(hit: Hit? = null) {
+    private fun load(hit: Hit? = null, suggestions: Boolean = false) {
         val term = query.trim()
         if (hit == null && (term.isEmpty() || term == "." || term == "..")) return
         request?.cancel()
@@ -879,6 +904,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         failed = false
         confirmOpen = false
         progress = Stage.Opening
+        suggesting = suggestions
+        noResults = false
         loading = true
         if (hit != null && detail?.id != hit.id) filter = AlbumViewState()
         detail = hit
@@ -889,6 +916,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
         request = scope.launch {
             try {
+                if (suggestions) delay(600)
                 val desktop = hit == null && kind !in listOf(SearchKind.Albums, SearchKind.Songs)
                 mount(desktop)
                 progress = Stage.Connecting
@@ -942,7 +970,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                     }
                                     return@collect
                                 }
-                                hits = parseHits(data)
+                                noResults = data.optBoolean("empty")
+                                hits = if (noResults) emptyList() else parseHits(data)
                                 confirmOpen = false
                             } else {
                                 if (data.optString("title").isBlank()) return@collect
@@ -1006,17 +1035,21 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
         fun search() {
             focus.clearFocus(force = true)
-            if (loading || checkingReturn) return
+            if ((loading && !suggesting) || checkingReturn) return
             val term = query.trim()
             if (term in setOf("", ".", "..")) return
             recent = (listOf(term) + recent.filterNot { it.equals(term, true) }).take(10)
+            if (suggesting) {
+                suggesting = false
+                if (loading) return
+            }
             if (hits.isNotEmpty() && !failed) {
                 scroll.requestScrollToItem(0)
                 return
             }
             load()
         }
-        val recovery = if (failed || loading) Modifier.verticalScroll(rememberScrollState()) else Modifier
+        val recovery = if (!suggesting && (failed || loading)) Modifier.verticalScroll(rememberScrollState()) else Modifier
         Column(Modifier.fillMaxSize().safeDrawingPadding()
             .imePadding().padding(horizontal = 20.dp, vertical = 12.dp).then(recovery)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
@@ -1026,6 +1059,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     focus.clearFocus(force = true)
                     request?.cancel()
                     confirmOpen = false
+                    stopSuggestions()
                     showLink = true
                 }
                 Action("Player") { focus.clearFocus(force = true); player(null) }
@@ -1056,6 +1090,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         Box(Modifier.semantics { selected = option == kind }) {
                             Action(if (option == kind) "✓ " + option.label else option.label) {
                                 if (option != kind) {
+                                    stopSuggestions()
+                                    noResults = false
                                     request?.cancel()
                                     clearReturn()
                                     interrupted = false
@@ -1083,6 +1119,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             clearReturn()
                             category = "All"
                             query = next.take(90)
+                            noResults = false
+                            scheduleSuggestions()
                         }
                     }, Modifier.weight(1f).semantics { contentDescription = hint }
                         .padding(14.dp), singleLine = true, textStyle = TextStyle(colors.ink, 16.sp),
@@ -1095,6 +1133,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             }
                         })
                     if (query.isNotEmpty()) Action("Clear") {
+                        stopSuggestions()
+                        noResults = false
                         request?.cancel()
                         clearReturn()
                         query = ""
@@ -1106,7 +1146,16 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     Action("Go", ::search)
                 }
             }
-            if (current == null && hits.isNotEmpty() && kind == SearchKind.All)
+            if (current == null && !checkingReturn && (suggesting || (!loading && !failed && hits.isEmpty()))) {
+                var ask by remember { mutableStateOf(false) }
+                if (ask) ConfirmVisit("Live suggestions",
+                    "After three characters, the applet sends what you type to Spotify when you pause. Only submitted searches appear in recent searches.",
+                    { ask = false }, "Enable suggestions") { live = true; scheduleSuggestions() }
+                Action(if (live) "Turn off live suggestions" else "Enable live suggestions") {
+                    if (live) { live = false; stopSuggestions() } else ask = true
+                }
+            }
+            if (!suggesting && current == null && hits.isNotEmpty() && kind == SearchKind.All)
                 Choices(groups, active) { category = it; scroll.requestScrollToItem(0) }
             Spacer(Modifier.height(10.dp))
             if (current == null && recognized && (failed || checkingReturn)) {
@@ -1124,7 +1173,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     }
                 }
             }
-            if (!checkingReturn && !recognized && current == null && (failed || loading) && query.trim() !in setOf("", ".", "..")) {
+            if (!suggesting && !checkingReturn && !recognized && current == null && (failed || loading) && query.trim() !in setOf("", ".", "..")) {
                 if (confirmOpen) {
                     BasicText("Opening search in Spotify can reload the player and stop playback.",
                         style = TextStyle(quiet, 15.sp))
@@ -1149,8 +1198,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             when {
                 recognized && failed && !checkingReturn -> Action("Check again") { playerClosed() }
                 checkingReturn -> BasicText("Checking Spotify’s results…", style = TextStyle(quiet, 16.sp))
-                loading -> BasicText(progress.label, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
-                failed -> {
+                loading && !suggesting -> BasicText(progress.label, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
+                failed && !suggesting -> {
                     if (returnMissed && fallbackTerm != null) Action("Check player again") { playerClosed() }
                     val reason = when {
                         returnMissed -> "No matching results yet. Your search is still here."
@@ -1176,6 +1225,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
                 current != null -> album?.let { AlbumDetails(it, filter, visited, player, Modifier.weight(1f), ::openArtist) }
                 else -> LazyColumn(state = scroll, modifier = Modifier.weight(1f)) {
+                    if (suggesting) item {
+                        Note(when {
+                            failed -> "Suggestions unavailable. Tap Go to retry the full search."
+                            loading -> "Looking for suggestions…"
+                            noResults -> "No suggestions for this search."
+                            else -> "Suggestions from Spotify"
+                        })
+                    } else if (noResults) item { Note("Spotify found no matches. Try a different spelling or category.") }
                     if (hits.isEmpty()) {
                         val suggestions = recent.filter { it.contains(query.trim(), true) }
                         if (suggestions.isNotEmpty()) item {
@@ -1186,7 +1243,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         }
                         items(suggestions, key = { "term-" + it }) { term ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.weight(1f)) { Link(term) { query = term; search() } }
+                                Box(Modifier.weight(1f)) { Link(term) { stopSuggestions(); query = term; search() } }
                                 Link("Remove") { recent = recent - term }
                             }
                         }
@@ -1197,9 +1254,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             }
                         }
                     }
-                    items(visibleHits, key = { it.type + ":" + it.id }) { hit ->
+                    items(if (suggesting) visibleHits.take(6) else visibleHits, key = { it.type + ":" + it.id }) { hit ->
                         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
                             focus.clearFocus(force = true)
+                            suggesting = false
                             when (hit.type) {
                                 "album" -> load(hit)
                                 "episode" -> openEpisode(Episode(hit.id, hit.title))

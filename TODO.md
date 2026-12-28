@@ -11,7 +11,10 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [x] ✅ Keep search and topic shortcuts on guest Home. Explain offers, cookie choices and optional protected playback separately. Browse public linked genres when the signed-out page exposes them.
 - [x] ✅ Preserve the submitted search across a website visit. Accept a matching Podcasts & Shows filter without an All chip. Reopen that page without reloading when links are missing.
 - [x] ✅ Confirm guest Home’s cookie prompt and the Samsung guest search handoff. After native search timed out, Spotify showed results for “Science podcasts”. Return preserved the full query and offered the matching results and Podcasts & Shows filter.
-- [x] ✅ Add session search history, suggestions, individual removal and Clear all. Discard terms on backgrounding and site visits.
+- [x] ✅ Offer live suggestions after three characters and a pause, with session consent. Keep only submitted terms in recents. Allow individual removal and Clear all. Clear recents on backgrounding and site visits.
+- [x] ✅ Recognize a visible no-results message naming the exact query. Treat missing rows and timeouts as unconfirmed.
+- [x] ✅ Add Spotify setup with independent account, loaded Library and local playback checks. Offer reconnect on an explicit session-expiry notice and confirm before opening Spotify to log out. Spotify performs sign-in and sign-out.
+- [x] ✅ Offer another search for unavailable titles and link to the artist or album when Spotify supplies a verified link.
 - [x] ✅ Render verified recent plays, updates, profiles, followers and following on Home after a site visit. Read the current profile link only under independent account proof.
 - [x] ✅ Read concert links on Spotify concert pages. Filter the loaded events by artist, venue and date. Show available time and venue before the ticket handoff.
 - [x] ✅ Search loaded Library items by name, release or creator. Offer type and ownership filters, four layouts, session pins with Undo and sorting by name, creator, album, duration or date.
@@ -36,9 +39,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 ### Account, Home and discovery
 
 - [ ] Identify signed-in mobile layouts with stable proof beyond a unique visible widget profile or its explicitly controlled Profile menu. Keep private rows hidden when no link can be verified.
-- [ ] Add native setup progress, expiry and sign-out confirmation. Login, account changes, plans and protected media requests currently use Spotify's visible flow.
 - [ ] Add friend activity and Blend details when a named panel identifies the person, shared song and taste match. Verify whether invitations expire after seven days and private sessions after six hours.
-- [ ] Add remote suggestions. Topic shortcuts start searches. Public Browse shows linked genres. Retain the history privacy boundary.
 - [ ] Add event seller failure and return states. Spotify handles external seller links. Do not treat an event listing as ticket availability.
 
 ### Items, Library and playlists
@@ -55,7 +56,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [ ] Add transcript navigation, author browsing, sample availability and progress through completion. Keep locked titles and purchases in Spotify.
 - [ ] Add native lyrics, limits, song background and Android media controls. Check the monthly lyrics allowance. Resume currently requires the visible player because a paused clock can belong to a transferred item.
 - [ ] Resolve Connect or Cast identity, volume, transfer and timeout handling. A local clock alone cannot authorize a remote command. Retain explicit pause and mute recovery.
-- [ ] Add actionable failure states for missing playlists, unavailable tracks, ads, denied playback and expired proof. Distinguish missing markup from offline or empty responses.
+- [ ] Add actionable failure states for missing playlists, ads and denied playback. Distinguish missing markup from offline or empty responses.
 
 ### Profile and preferences
 
@@ -67,7 +68,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 
 - [ ] Repeat the same startup, first-content and scrolling journey on an authorized device. No matched before and after measurement is available.
 - [ ] Check theme and text size after restart and profile switching. Verify settings from a failed startup and switch browsers with a compatible installation. Check WebView protected playback separately.
-- [ ] Check live Home shelves, manual account recovery, Create handoffs and first search after a slow response. A guest Jazz search timed out on an earlier emulator build. On Samsung, mixed search opened a blank field and a manually completed search was missed on return. Verify both query paths and return with the Podcasts & Shows filter.
+- [ ] Check live Home shelves, manual account recovery, Create handoffs and first search after a slow response. A guest Jazz search timed out on an earlier emulator build. The latest Samsung handoff preserved the query and filter. Diagnose the initial native timeout independently.
 - [ ] Check every search category, suggestions, removals and Back. Verify duplicate row identity, episode sorting, creator and ownership filters, all layouts and Undo.
 - [ ] Disconnect while reading a verified list, then reconnect and change accounts. Verify that the old list stays hidden after proof loss. Check nested folder navigation, collaborator controls and stopping a group of changes partway through.
 - [ ] Check mobile widget proof, the private session switch, delayed results across owner changes, loaded profile and concert pages, date and venue combinations, queue sections and playlist metadata.
@@ -85,7 +86,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [ ] The [second search browser](docs/verification.md#search-after-a-player-visit) showed Playback disabled. Check whether a player visit with no audio and one during playback both allow the no-reload route. Verify scroll restoration, rapid edits, an interrupted load and renderer recovery. The first query, opening an album and returning to results passed.
 - [ ] Repeat both paths out of search with the player already running. Player should leave the item and document intact. Open album should warn before replacing the player. Cancel must leave the original playback untouched.
 - [ ] Both chooser checks reached Cancel. Inspect the public URL preview for each without sending.
-- [ ] Identify a reliable empty search marker. A synthetic query produced approximate matches. Do not translate a timeout into an empty result.
+- [ ] Check the exact no-results message on a live page. A synthetic query produced approximate matches. Do not translate a timeout into an empty result.
 - [ ] The [filtered-album baseline](docs/verification.md#filter-return-and-frame-baseline) was repeated on 0e31c89. Check first launch and reconnect for blank frames.
 - [ ] Investigate the higher frame counts on 0e31c89. Repeat the split measurements after isolating sheet animation and browser drawing. See the [second frame run](docs/verification.md#album-covers-and-player-visits-on-android-11).
 - [ ] Matching results and rejection of a changed category passed on 89a446a. A changed term in Albums was rejected on 6d83956. Check editing during the return read and cancelling before timeout.
