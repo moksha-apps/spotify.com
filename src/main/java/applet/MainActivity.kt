@@ -503,7 +503,10 @@ class MainActivity : ComponentActivity() {
             if (ready && activeClient != null && resumed && !websiteVisible && !busy) {
                 ItemActions(activeClient, actionTarget, { actionTarget = null }, ::visit)
             } else if (actionTarget != null) SideEffect { actionTarget = null }
-            Box(Modifier.weight(1f)) { Accounts() }
+            val foreground = activeClient.takeIf { ready && resumed && !busy && !websiteVisible && visited }
+            CompositionLocalProvider(LocalPlayerSession provides foreground) {
+                Box(Modifier.weight(1f)) { Accounts() }
+            }
             if (ready && !websiteVisible && resumed) PlayerControls()
             if (ready && !keyboard) {
                 Row(Modifier.fillMaxWidth().background(colors.bar)) {

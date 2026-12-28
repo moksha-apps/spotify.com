@@ -30,7 +30,7 @@ The [specification](SPEC.md) describes the target. The [applet overview](README.
 
 ### Artists, spoken audio and player
 
-- [x] ✅ Filter album tracks, change order, enlarge covers and share public links. Read popular tracks, releases, appearances, related artists and biographies from named sections. Keep up to six return points through artists and albums.
+- [x] ✅ Filter album tracks, change order, enlarge covers and share public links. Mark a unique current track from a verified account’s visible player link. Offer a jump in the selected order or an explicit choice to clear a filter hiding the track. Read popular tracks, releases, appearances, related artists and biographies from named sections. Keep up to six return points through artists and albums.
 - [x] ✅ Accept show and author links. Show available descriptions, ratings, episode dates and durations. Filter or sort loaded episodes and preserve the filter and position on Back.
 - [x] ✅ Search up to 48 loaded transcript lines of up to 160 characters each. Show chapter links separately. Ask before opening the selected episode time in Spotify.
 - [x] ✅ Browse up to 32 linked books or 48 chapters per page. Filter titles, keep up to six return points and confirm before opening a chapter. Label samples, previews or trailers only for a single enabled header control.
@@ -78,7 +78,7 @@ The [specification](SPEC.md) describes the target. The [applet overview](README.
 
 ### Albums, spoken audio and playback
 
-- [ ] Mark and reveal the current track in the album screen. Keep the active row visible through collection filtering and playback changes. Add advance saves for upcoming releases.
+- [ ] Handle repeated recordings only when Spotify identifies the active occurrence. Keep the active row visible through collection filtering and playback changes. Add advance saves for upcoming releases.
 - [ ] Support show hiding and reporting, follow prompts and episode alert consent. Handle transcripts in a separate tab and distinguish unavailable transcripts from unreadable ones.
 - [ ] Support longer chapter lists, button-only chapters and author pages without a named Audiobooks section. Verify the book and chapter before navigation.
 - [ ] Add player save, lyrics, song background and allowance messaging. Check the monthly lyrics limit. Require current local output before offering native resume or Android media controls. Retire stale controls on transfer, ads, backgrounding, profile switches and proof loss.
@@ -107,7 +107,7 @@ The [specification](SPEC.md) describes the target. The [applet overview](README.
 - [ ] Diagnose the first native timeout separately from the successful website handoff. Try mobile search before and after timeout. Check direct filters on both layouts, including a site filter without links, late results and an interrupted retry. Check every category, live suggestions, individual removal, Clear all and Back. Verify Songs with the markup added after `be33fc2`. Check an explicit no-results message because unusual terms can produce approximate matches.
 - [ ] Repeat [search after a player visit](docs/verification.md#search-after-a-player-visit) with and without playback. Check the existing document, a confirmed reload and cancellation. Verify scroll restoration, an interrupted load and renderer recovery after Playback disabled.
 - [ ] Exercise rapid edits, late rows, cancellation and a changed query during the return read. Earlier checks rejected a [changed category](docs/verification.md#search-return-on-89a446a) and a [changed term](docs/verification.md#early-handoff-on-6d83956). Check rows first observed after a route change, including the 30-row boundary.
-- [ ] Repeat the five-track album journey on long albums and duplicate tracks. Check that Player preserves the current document, Open album warns before replacing it and Cancel leaves playback untouched. Check the filter and keyboard on return. Inspect album and track share previews without sending. Earlier checks reached Cancel.
+- [ ] Repeat the five-track album journey on long albums and duplicate tracks. Verify current track changes, sorting, reveal after filtering, proof loss and return from the player. Check that Player preserves the current document, Open album warns before replacing it and Cancel leaves playback untouched. Check the filter and keyboard on return. Inspect album and track share previews without sending. Earlier checks reached Cancel.
 - [ ] Check artist identity and sections on initial and delayed renders, another locale and a long discography. Open a release and check the artist, filter and scroll position after Back.
 - [ ] Check show metadata, episode titles, sorting, incoming links and resume. Compare visible transcript links, a tab alone and no transcript. Check the first and last chapter and transcript timestamps against the player. Verify cancellation and the episode, position and playing state on return.
 - [ ] Follow an author to a book and back. Verify filter and scroll restoration, sample labels and locked chapters without a purchase. Check incomplete and completed chapters after reopening and after disconnection, proof loss or a profile change.

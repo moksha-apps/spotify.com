@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { currentOwner, visibleCollection } from './collection.ts';
+import { currentOwner, currentTrack, visibleCollection } from './collection.ts';
 import { linkedResults, rememberLinks } from './search.ts';
 import { pauseLocal, playback } from './playback.ts';
 
@@ -531,4 +531,22 @@ test('a podcast in mixed results never proves a book or an empty audiobook searc
   const {body, filter} = phoneSearch('/search/space/audiobooks', 'space');
   filter.textContent = 'Audiobooks';
   assert.deepEqual(searchSnapshot(body), {term: 'space', kind: 'book', hits: [], filters: ['book']});
+});
+
+test('album selection requires one visible player track and continuing account proof', () => {
+  const doc = accountPage([], '/album/' + id);
+  const track = node({pathname: '/track/' + id});
+  const anchors = [track, {...track}, {...track, origin: 'https://example.invalid'},
+    {...track, pathname: '/track/' + 'B'.repeat(22), getClientRects: () => []}];
+  const read = doc.querySelectorAll;
+  doc.querySelectorAll = s => s.includes('npv-metadata') ? anchors : read(s);
+  assert.deepEqual(currentTrack(doc, 'example'), [{key: 'current', value: {track: id}}]);
+  assert.deepEqual(currentTrack(doc, 'another'), []);
+  for (const kind of ['track', 'episode', 'chapter']) {
+    anchors.push(node({pathname: '/' + kind + '/' + 'B'.repeat(22)}));
+    assert.deepEqual(currentTrack(doc, 'example'), []);
+    anchors.pop();
+  }
+  doc.querySelectorAll = s => s.includes('npv-metadata') ? anchors : [];
+  assert.deepEqual(currentTrack(doc, 'example'), []);
 });

@@ -29,6 +29,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import computer.nirvana.moksha.client.SessionSignal
+import kotlinx.coroutines.*
 import computer.nirvana.moksha.contracts.Bounds
 import computer.nirvana.moksha.contracts.Query
 import computer.nirvana.moksha.sdk.FeedState
@@ -75,6 +77,51 @@ internal suspend fun Session.observeAlbum(update: (Album?) -> Unit) {
             update((state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value)
         }
     }
+}
+
+internal val LocalPlayerSession = compositionLocalOf<Session?> { null }
+
+@Composable private fun currentTrack(): String? {
+    val client = LocalPlayerSession.current ?: return null
+    var track by remember(client) { mutableStateOf<String?>(null) }
+    LaunchedEffect(client) {
+        val job = coroutineContext.job
+        var epoch: String? = null
+        try {
+            client.onSignal { event ->
+                if (event is SessionSignal.Account && event.context == "main") {
+                    if (!event.verified || (epoch != null && epoch != event.epoch)) {
+                        track = null
+                        job.cancel()
+                    }
+                    epoch = event.epoch
+                }
+            }.use {
+                val owner = withTimeoutOrNull(5000) { client.accountScope("main") } ?: return@LaunchedEffect
+                val query = Query("main", "currentTrack", mapOf("feedKey" to "current"), "account", emptyList(), "private")
+                client.observeObjects(query, Bounds(0, 1)).use { feed ->
+                    feed.states.collect { state ->
+                        val id = (state as? FeedState.Rows)?.takeUnless { it.cached }
+                            ?.items?.singleOrNull()?.value?.optString("track")
+                        if (id != track) {
+                            track = null
+                            if (!id.isNullOrEmpty() && client.accountScope("main") == owner) {
+                                ensureActive()
+                                track = id
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Losing the private selection must leave the public album usable.
+        } finally {
+            track = null
+        }
+    }
+    return track
 }
 
 // Keep the filter in this composition only. Never save it in the Activity bundle.
@@ -157,11 +204,8 @@ internal class AlbumViewState {
     }
     val quiet = colors.muted
     val query = state.query
-    val matches = remember(album.tracks, query, state.order) {
-        val term = query.trim()
-        val rows = album.tracks.withIndex().filter { (_, track) ->
-            track.name.contains(term, ignoreCase = true) || track.artists.contains(term, ignoreCase = true)
-        }
+    val ordered = remember(album.tracks, state.order) {
+        val rows = album.tracks.withIndex().toList()
         when (state.order) {
             "Title" -> rows.sortedBy { it.value.name.lowercase() }
             "Artist" -> rows.sortedBy { it.value.artists.lowercase() }
@@ -172,6 +216,16 @@ internal class AlbumViewState {
             }
             else -> rows
         }
+    }
+    val matches = remember(ordered, query) {
+        val term = query.trim()
+        ordered.filter { (_, track) ->
+            track.name.contains(term, ignoreCase = true) || track.artists.contains(term, ignoreCase = true)
+        }
+    }
+    val trackId = currentTrack()
+    val selected = remember(ordered, matches, trackId, album.clipped) {
+        albumSelection(ordered, matches, trackId, album.clipped) { it.id }
     }
     LazyColumn(modifier.fillMaxWidth(), state = state.scroll) {
         item("album") {
@@ -198,6 +252,14 @@ internal class AlbumViewState {
             val options = listOf("Track order", "Title", "Artist") +
                 listOfNotNull("Duration".takeIf { album.tracks.any { it.duration.isNotBlank() } })
             Choices(options, state.order) { state.order = it; state.scroll.requestScrollToItem(1) }
+            if (selected != null) {
+                Link(if (selected.clearFilter) "Clear filter and show current track" else "Show current track") {
+                    focus.clearFocus(force = true)
+                    if (selected.clearFilter) state.query = ""
+                    // The cover and filter occupy the first two items.
+                    state.scroll.requestScrollToItem(2 + selected.position)
+                }
+            }
             BasicTextField(
                 value = query,
                 onValueChange = {
@@ -222,8 +284,9 @@ internal class AlbumViewState {
         if (matches.isEmpty()) {
             item("empty") { Text("No matches in the loaded tracks", style = TextStyle(quiet, 15.sp)) }
         }
-        items(matches, key = { (index, track) -> "$index-${track.id}" }) { (_, track) ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        items(matches, key = { (index, track) -> "$index-${track.id}" }) { (index, track) ->
+            val current = selected?.original == index
+            Row(Modifier.fillMaxWidth().background(if (current) colors.tile else Color.Transparent).padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).heightIn(min = 48.dp)
                     .clickable(role = Role.Button, onClickLabel = "Track options") {
@@ -233,6 +296,7 @@ internal class AlbumViewState {
                     verticalAlignment = Alignment.CenterVertically) {
                     if (track.number.isNotBlank()) Text(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
                     Column(Modifier.weight(1f)) {
+                        if (current) Text("Current track", style = TextStyle(colors.accent, 14.sp, FontWeight.Bold))
                         Text(track.name, style = TextStyle(colors.ink, 16.sp, FontWeight.Medium))
                         if (track.explicit || track.unavailable) Note(listOfNotNull(
                             "Explicit".takeIf { track.explicit }, "Unavailable".takeIf { track.unavailable }).joinToString(" · "))

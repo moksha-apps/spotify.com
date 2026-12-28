@@ -51,6 +51,27 @@ export function currentOwner(doc: Document) {
   return id === "." || id === ".." ? null : id;
 }
 
+// A visible player link identifies the selection, not the output device.
+// Keep it out of the public album and search snapshots.
+export function currentTrack(doc: Document, owner: string) {
+  if (!owner || currentOwner(doc) !== owner) return [];
+  const anchors = doc.querySelectorAll<HTMLAnchorElement>(
+    '[data-testid="npv-metadata-container"] a[href], [data-testid="floating-now-playing-bar"] a[href], ' +
+    '[data-testid="now-playing-widget"] a[href]');
+  const tracks = new Set<string>();
+  if (anchors.length > 32) return [];
+  for (const anchor of anchors) {
+    if (!visible(anchor) || anchor.origin !== origin || anchor.username || anchor.password) continue;
+    const path = anchor.pathname.replace(/^\/intl-[a-z-]+\//, '/');
+    if (/^\/(?:episode|chapter)\//.test(path)) return [];
+    const id = /^\/track\/([A-Za-z0-9]{22})\/?$/.exec(path)?.[1];
+    if (id) tracks.add(id);
+  }
+  if (tracks.size !== 1 || currentOwner(doc) !== owner) return [];
+  const [track] = tracks;
+  return [{key: 'current', value: {track}}];
+}
+
 const route = /^\/(?:intl-[a-z-]+\/)?(?:(album|artist|author|track|episode|show|playlist)\/([a-zA-Z0-9]{22})|collection\/(tracks|episodes)|genre\/([a-zA-Z0-9_-]{1,80}))\/?$/;
 function clean(value?: string | null) {
   return value?.trim().replace(/\s+/g, ' ').slice(0, 160) ?? '';

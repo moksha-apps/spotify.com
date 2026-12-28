@@ -33,6 +33,11 @@
       "cache": "private",
       "accountReader": "currentOwner"
     },
+    "currentTrack": {
+      "context": "main",
+      "cache": "private",
+      "accountReader": "currentOwner"
+    },
     "itemActions": {
       "context": "main",
       "cache": "private",

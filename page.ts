@@ -2,7 +2,7 @@ import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './deta
 import { actionReader } from './actions';
 import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
 import { pauseLocal, playback } from './playback';
-import { currentOwner, landing, listPreview, visibleCollection } from './collection';
+import { currentOwner, currentTrack, landing, listPreview, visibleCollection } from './collection';
 import { definePageModule, feed, value, list, startAgent } from '@moksha/page';
 
 function text(node: Element | null): string {
@@ -356,39 +356,48 @@ function results(body: Element, returning = false) {
 
 const actions = actionReader(currentOwner);
 
-function collectionFeed(publicHome: boolean, editing = false) {
+function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track') {
+  const publicHome = mode === 'guest';
+  const editing = mode === 'actions';
   return feed({
-      keyed: true, max: 100,
+      keyed: true, max: mode === 'track' ? 1 : 100,
       load(_, signal, output) {
         const doc = document;
         const owner = publicHome ? false : currentOwner(doc);
         const address = doc.location.href;
-        const watchChapters = !!owner && !editing &&
+        const watchChapters = !!owner && mode === 'library' &&
           /^\/(?:intl-[a-z-]+\/)?show\/[A-Za-z0-9]{22}\/?$/.test(doc.location.pathname);
         let previous = '';
         let preview: ReturnType<typeof listPreview> = [];
         let timer: number | undefined;
+        function emit(snapshot: {key: string; value: Record<string, unknown>}[]) {
+          const next = JSON.stringify(snapshot);
+          if (next === previous) return;
+          previous = next;
+          output.publish(snapshot, { complete: false });
+        }
         function publish() {
           timer = undefined;
           if (signal.aborted) return;
           const valid = (publicHome || (owner && owner === currentOwner(doc))) && address === doc.location.href;
           const offline = !publicHome && !window.navigator.onLine;
+          if (mode === 'track') {
+            emit(valid && owner && !offline ? currentTrack(doc, owner) : []);
+            return;
+          }
           if (!valid) preview = [];
           const chapters = watchChapters && valid && !offline && owner ?
             bookLibrary(doc, owner, currentOwner) : undefined;
           const items = valid && !offline && !editing ? chapters ?? visibleCollection(doc, publicHome) : [];
           const rows = valid && !offline && editing
             ? actions.options(doc).map(value => ({ key: value.token, value })) : items;
-          if (valid && !offline && !publicHome && !editing) preview = listPreview(items);
+          if (valid && !offline && mode === 'library') preview = listPreview(items);
           const notice = publicHome && address === doc.location.href ? landing(doc) : '';
           const snapshot = offline && valid && !editing
             ? preview.length ? preview : [{ key: 'offline', value: { offline: true } }]
             : notice && (!rows.length || notice === 'expired')
             ? [{ key: 'landing', value: { landing: notice } }] : rows;
-          const next = JSON.stringify(snapshot);
-          if (next === previous) return;
-          previous = next;
-          output.publish(snapshot, { complete: false });
+          emit(snapshot);
         }
         const observer = new MutationObserver(() => {
           if (timer === undefined) timer = window.setTimeout(publish, 450);
@@ -435,10 +444,11 @@ startAgent(definePageModule({
   commands: { changeItem: actions.plan },
   readers: {
     changeResult: value(actions.evidence),
-    itemActions: collectionFeed(false, true),
+    itemActions: collectionFeed('actions'),
+    currentTrack: collectionFeed('track'),
     currentOwner: value(currentOwner),
-    guestHome: collectionFeed(true),
-    collection: collectionFeed(false),
+    guestHome: collectionFeed('guest'),
+    collection: collectionFeed('library'),
     returnedAlbums: list({
       root: 'html', items: 'body', fields: true, key: () => 'returned-albums',
       read: playerSearch,
