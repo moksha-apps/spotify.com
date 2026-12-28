@@ -59,18 +59,24 @@ export function episodeInfo(main: Element, id: string) {
     (about ? field(about, 'p') : '');
   const duration = field(main, '[data-testid="episode-duration"]', 50);
   const date = field(main, '[data-testid="episode-date"],[data-testid="episode-release-date"]', 60);
-  const chapters: {seconds: number; title: string}[] = [];
-  for (const link of links(section(main, /^Chapters$/i))) {
+  const chapters = timestamps(section(main, /^Chapters$/i), id);
+  const transcript = timestamps(section(main, /^(?:Episode )?Transcript$/i), id);
+  return {description, duration, date, chapters, transcript};
+}
+
+// Only offer links that Spotify itself associates with this episode and time.
+// Do not read surrounding cards, the player, or hidden transcript panels.
+function timestamps(region: Element | undefined, id: string) {
+  const rows: {seconds: number; title: string}[] = [];
+  for (const link of links(region)) {
     if (link.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== '/episode/' + id) continue;
     const time = /^\?t=(0|[1-9]\d{0,4})$/.exec(link.search)?.[1];
+    if (!time || +time >= 86400 || link.hash || link.querySelector('button,input,textarea,[role="progressbar"]')) continue;
     const title = label(link).slice(0, 160);
-    if (!time || !title || +time >= 86400 || link.hash) continue;
-    if (chapters.length && +time <= chapters[chapters.length - 1].seconds) {
-      chapters.length = 0;
-      break;
-    }
-    chapters.push({seconds: +time, title});
-    if (chapters.length === 48) break;
+    if (!title) continue;
+    if (rows.length && +time <= rows[rows.length - 1].seconds) return [];
+    rows.push({seconds: +time, title});
+    if (rows.length === 48) break;
   }
-  return {description, duration, date, chapters};
+  return rows;
 }

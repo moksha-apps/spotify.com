@@ -51,7 +51,7 @@ test('chapter navigation requires a bounded timestamp on the same episode and or
     link('/episode/' + second + '?t=10', 'Other episode'), link('https://example.org' + path + '?t=20', 'Foreign'),
     link(path + '?t=25&next=30', 'Extra parameters'), link(path + '?t=90', 'Interview'),
   ]], ['Description', [], 'Episode summary']], {'episode-duration': [node('24 min')]});
-  assert.deepEqual(episodeInfo(page, first), {description: 'Episode summary', date: '', duration: '24 min',
+  assert.deepEqual(episodeInfo(page, first), {description: 'Episode summary', date: '', duration: '24 min', transcript: [],
     chapters: [{seconds: 0, title: 'Start'}, {seconds: 90, title: 'Interview'}]});
 });
 
@@ -61,4 +61,38 @@ test('overlapping or duplicate chapter links do not identify a chapter list', ()
     const page = main([['Chapters', [link(path + '10', 'One'), link(path + next, 'Two')]]]);
     assert.deepEqual(episodeInfo(page, first).chapters, []);
   }
+});
+
+test('transcript links match the same episode independently of chapter times', () => {
+  const path = '/episode/' + first + '?t=';
+  const page = main([['Chapters', [link(path + '0', 'Intro')]], ['Episode transcript', [
+    link(path + '0', 'Welcome'), link(path + '6', 'The first question'),
+    link('/episode/' + second + '?t=7', 'Another episode'),
+    link('https://example.org' + path + '9', 'Another site'),
+    link(path + '10&x=1', 'Extra parameter'), link(path + '15#x', 'Fragment'),
+    {...link(path + '20', 'Hidden'), getClientRects: () => []},
+    {...link(path + '25', 'Private progress'), querySelector: () => node('Saved')},
+  ]], ['More episodes', [link(path + '30', 'Unrelated')]]]);
+  const info = episodeInfo(page, first);
+  assert.deepEqual(info.chapters, [{seconds: 0, title: 'Intro'}]);
+  assert.deepEqual(info.transcript, [{seconds: 0, title: 'Welcome'}, {seconds: 6, title: 'The first question'}]);
+});
+
+test('ambiguous transcript panels and out-of-order timestamps do not produce jump targets', () => {
+  const path = '/episode/' + first + '?t=';
+  const part = ['Transcript', [link(path + '8', 'Hello')]];
+  assert.deepEqual(episodeInfo(main([part, part]), first).transcript, []);
+  for (const time of ['4', '8']) {
+    const page = main([['Transcript', [link(path + '8', 'Hello'), link(path + time, 'Again')]]]);
+    assert.deepEqual(episodeInfo(page, first).transcript, []);
+  }
+});
+
+test('transcript previews are bounded and never follow a different episode', () => {
+  const links = Array.from({length: 70}, (_, i) => link('/episode/' + first + '?t=' + i, 'a'.repeat(300)));
+  const page = main([['Transcript', links]]);
+  const rows = episodeInfo(page, first).transcript;
+  assert.equal(rows.length, 48);
+  assert.ok(rows.every((row, index) => row.seconds === index && row.title.length === 160));
+  assert.deepEqual(episodeInfo(page, second).transcript, []);
 });

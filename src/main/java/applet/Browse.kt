@@ -192,8 +192,22 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var showScroll = LazyListState()
     private var showOrder by mutableStateOf("Site order")
     private var showFilter by mutableStateOf("")
-    private data class Chapter(val seconds: Int, val label: String)
-    private data class Notes(val summary: String, val meta: String, val chapters: List<Chapter>)
+    private data class Cue(val seconds: Int, val label: String)
+    private data class Notes(val summary: String, val meta: String, val chapters: List<Cue>, val transcript: List<Cue>)
+
+    private fun cues(data: JSONObject, name: String): List<Cue> {
+        val rows = data.getJSONArray(name)
+        require(rows.length() <= 48)
+        var previous = -1
+        return List(rows.length()) { i ->
+            val row = rows.getJSONObject(i)
+            val seconds = row.getInt("seconds")
+            val label = row.getString("title")
+            require(seconds > previous && seconds < 86400 && label.isNotBlank() && label.length <= 160)
+            previous = seconds
+            Cue(seconds, label)
+        }
+    }
     private var episode by mutableStateOf<Episode?>(null)
     private var notes by mutableStateOf<Notes?>(null)
 
@@ -218,15 +232,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 ?.items?.firstOrNull()?.value ?: return@map null
                             if (data.optString("episodeId") != target.id ||
                                 normalized(data.optString("title")).take(160) != normalized(target.title).take(160)) return@map null
-                            val rows = data.getJSONArray("chapters")
-                            require(rows.length() <= 48)
-                            val chapters = List(rows.length()) { i ->
-                                val row = rows.getJSONObject(i)
-                                Chapter(row.getInt("seconds").also { require(it in 0..86399) }, row.getString("title"))
-                            }
                             val meta = listOf(data.optString("date"), data.optString("duration"))
                                 .filter { it.isNotBlank() }.joinToString(" · ")
-                            Notes(data.optString("description"), meta, chapters)
+                            Notes(data.optString("description"), meta, cues(data, "chapters"), cues(data, "transcript"))
                         }.distinctUntilChanged().debounce { if (it?.summary.isNullOrBlank()) 2000L else 700L }
                             .filterNotNull().first()
                     }
@@ -246,10 +254,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     @Composable private fun EpisodeDetails(target: Episode, exit: () -> Unit, player: (PlayerPage?) -> Unit) {
         val info = notes
-        var chapter by remember(target) { mutableStateOf<Chapter?>(null) }
-        chapter?.let { selected ->
-            ConfirmVisit(selected.label, "Opening this chapter in Spotify may stop playback. Check the start time there.",
-                { chapter = null }) { chapter = null; player(PlayerPage.Chapter(target.id, selected.seconds)) }
+        var cue by remember(target) { mutableStateOf<Cue?>(null) }
+        var query by remember(target) { mutableStateOf("") }
+        val matches = remember(info, query) {
+            info?.transcript.orEmpty().filter { it.label.contains(query.trim(), ignoreCase = true) }
+        }
+        cue?.let { selected ->
+            ConfirmVisit(selected.label, "Opening this timestamp in Spotify may stop playback. Check the start time there.",
+                { cue = null }) { player(PlayerPage.Chapter(target.id, selected.seconds)) }
         }
         LazyColumn(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
             item {
@@ -262,18 +274,35 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     Link("Retry") { openEpisode(target) }
                 } else {
                     if (info.meta.isNotBlank()) Note(info.meta)
-                    Note(info.summary.ifBlank { "No description appeared. Check Spotify for show notes or a transcript." })
+                    if (info.summary.isNotBlank()) Note(info.summary)
+                    if (info.transcript.isEmpty()) Note("Check Spotify for a transcript or more show notes.")
                 }
                 Note("Opening Spotify can stop playback.")
                 Action("Open episode in Spotify") { player(PlayerPage.Entry("/episode/" + target.id)) }
                 if (!info?.chapters.isNullOrEmpty()) Title("Chapters", size = 20)
             }
-            items(info?.chapters.orEmpty(), key = { it.seconds }) { row ->
-                val timestamp = "%d:%02d".format(row.seconds / 60, row.seconds % 60)
-                Link(timestamp + "  " + row.label) { chapter = row }
+            items(info?.chapters.orEmpty(), key = { "chapter:" + it.seconds }) { row ->
+                CueLink(row) { cue = row }
+            }
+            if (!info?.transcript.isNullOrEmpty()) {
+                item {
+                    Title("Transcript", size = 20)
+                    FilterField(query, "Find in loaded transcript") { query = it }
+                    Note(if (matches.isEmpty()) "No matches in the loaded lines."
+                        else "Showing " + matches.size + " of " + info.transcript.size + " loaded lines. Open Spotify for the full transcript.")
+                }
+                items(matches, key = { "line:" + it.seconds }) { row ->
+                    CueLink(row) { cue = row }
+                }
             }
         }
     }
+
+    @Composable private fun CueLink(row: Cue, choose: () -> Unit) {
+        val timestamp = "%d:%02d".format(row.seconds / 60, row.seconds % 60)
+        Link(timestamp + "  " + row.label, choose)
+    }
+
     private var showDesktop = false
     private var alternateLayout by mutableStateOf(false)
     private var showStatus by mutableStateOf("")
