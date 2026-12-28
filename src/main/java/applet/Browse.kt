@@ -703,9 +703,12 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     private var available by mutableStateOf(emptyList<SearchKind>())
     private val returned = Query("main", "returnedAlbums", emptyMap(), "memory", listOf("payload"), "memory")
 
-    private fun accepts(data: JSONObject, term: String): Boolean =
-        normalized(data.optString("term")) == normalized(term) &&
-            kind.acceptsPage(data.optString("kind"))
+    private fun accepts(data: JSONObject, term: String): Boolean {
+        if (normalized(data.optString("term")) != normalized(term)) return false
+        val filters = data.optJSONArray("filters")
+        val shows = filters != null && (0 until filters.length()).any { filters.optString(it) == SearchKind.Shows.path }
+        return kind.acceptsPage(data.optString("kind"), shows)
+    }
 
     private fun rememberFilters(data: JSONObject) {
         val keys = data.optJSONArray("filters") ?: return

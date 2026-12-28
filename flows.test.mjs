@@ -550,3 +550,16 @@ test('album selection requires one visible player track and continuing account p
   doc.querySelectorAll = s => s.includes('npv-metadata') ? anchors : [];
   assert.deepEqual(currentTrack(doc, 'example'), []);
 });
+
+test('a category word as a query uses the visible field to distinguish mobile and desktop paths', () => {
+  const {body, input, links} = phoneSearch('/search/artist/episodes', 'Artist');
+  links.splice(0, 1, node({pathname: '/episode/' + id, innerText: 'Interview'}));
+  assert.equal(searchSnapshot(body).kind, 'episode');
+  assert.equal(searchSnapshot(body).hits[0].title, 'Interview');
+  input.value = 'episodes';
+  links.push(node({pathname: '/artist/' + id, innerText: 'A performer'}));
+  assert.equal(searchSnapshot(body).kind, 'artist');
+  assert.deepEqual(searchSnapshot(body).hits.map(row => row.title), ['A performer']);
+  input.value = 'wrong';
+  assert.equal(searchSnapshot(body), undefined);
+});

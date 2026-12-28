@@ -16,7 +16,8 @@ internal enum class SearchKind(val path: String, val label: String, val hint: St
     // return a mixed list, which still needs type checks on every row.
     val mixedFallback get() = this == Episodes || this == Books || this == Profiles || this == Genres
 
-    fun acceptsPage(category: String) = this == All || path == category || (mixedFallback && category == "all")
+    fun acceptsPage(category: String, showFilter: Boolean = false) =
+        this == All || path == category || (category == "all" && (mixedFallback || (this == Shows && showFilter)))
 
     fun acceptsRow(type: String, byline: String): Boolean {
         val book = type == "show" && byline == "Audiobook"

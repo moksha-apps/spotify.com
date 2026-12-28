@@ -11,14 +11,18 @@ const types = new Map([
   ['genre', 'genre'], ['audiobook', 'book'], ['audiobooks', 'book'], ['authors', 'author'],
 ]);
 
-export function searchRoute(path: string) {
+export function searchRoute(path: string, input?: string) {
   const match = /^\/(?:intl-[a-z-]+\/)?search(?:\/([^/]+)(?:\/([^/]+))?)?\/?$/.exec(path);
   if (!match) return;
+  // A category word can also be the query. The visible field
+  // distinguishes /search/artist/episodes from a mobile artist search.
+  const suffix = match[2] && types.get(match[2]);
   const prefix = match[2] && types.get(match[1]);
-  const kind = match[2] ? prefix || types.get(match[2]) : 'all';
+  const desktop = suffix && input && normalize(input) === normalize(match[1]);
+  const kind = match[2] ? (desktop ? suffix : prefix || suffix) : 'all';
   if (!kind) return;
   try {
-    const term = decodeURIComponent(prefix ? match[2] : match[1] ?? '').trim();
+    const term = decodeURIComponent(prefix && !desktop ? match[2] : match[1] ?? '').trim();
     if (term.length > 90 || term === '.' || term === '..' || /[\u0000-\u001f]/.test(term)) return;
     return { kind, term };
   } catch { return; }
@@ -34,7 +38,8 @@ export function searchInput(body: Element) {
 
 function identity(body: Element) {
   const path = body.ownerDocument.location.pathname;
-  const term = searchRoute(path)?.term || searchInput(body) || '';
+  const input = searchInput(body);
+  const term = searchRoute(path, input)?.term || input || '';
   return path + '\n' + normalize(term);
 }
 
@@ -42,9 +47,10 @@ function identity(body: Element) {
 // result filter there so the initial Browse all tiles never become results.
 export function searchSnapshot(body: Element) {
   const doc = body.ownerDocument;
-  const route = searchRoute(doc.location.pathname);
-  if (!route || doc.location.origin !== 'https://open.spotify.com') return;
+  if (doc.location.origin !== 'https://open.spotify.com') return;
   const input = searchInput(body);
+  const route = searchRoute(doc.location.pathname, input);
+  if (!route) return;
   const term = route.term || input;
   if (!term || term.length > 90 || (input !== undefined && normalize(input) !== normalize(term))) return;
   const filters = new Set<string>();

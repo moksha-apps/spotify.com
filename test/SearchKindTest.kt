@@ -12,6 +12,10 @@ fun main() {
         check(kind.acceptsRow("genre", "Genre") == (kind == SearchKind.Genres))
         check(kind.acceptsRow("user", "Profile") == (kind == SearchKind.Profiles))
     }
+    check(!SearchKind.Shows.acceptsPage("all"))
+    check(SearchKind.Shows.acceptsPage("all", showFilter = true))
+    check(!SearchKind.Shows.acceptsPage("artist", showFilter = true))
+    check(!SearchKind.Shows.acceptsRow("episode", "Episode"))
     check(!SearchKind.Shows.acceptsRow("show", "Audiobook"))
     check(!SearchKind.Songs.acceptsPage("all"))
     println("Direct search filters passed")

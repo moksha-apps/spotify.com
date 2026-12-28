@@ -13,7 +13,7 @@ The [specification](SPEC.md) describes the target. The [applet overview](README.
 - [x] ✅ Read loaded updates, recent plays, profile links, followers and following under account proof. Filter loaded concerts by artist, date and city or venue. Show available venue and time before opening the event.
 - [x] ✅ Offer All, Albums, Songs, Podcasts & Shows, Artists, Playlists, Episodes, Audiobooks, Profiles and Genres & moods before searching. Filter mixed mobile results by verified type. Offer Try mobile search after four seconds on a slow desktop search without replacing the player.
 - [x] ✅ Ask before enabling live suggestions. Send the query after at least three characters and a pause. Keep up to ten submitted terms in memory. Offer Remove and Clear all. Clear recent terms on backgrounding or a website visit.
-- [x] ✅ Keep the submitted query on return. Recognize matching site filters without an All chip. If links cannot be read, offer View results on the existing page. Require an explicit message naming the query before showing no results.
+- [x] ✅ Keep the submitted query on return. Use the visible search term to disambiguate category names. Recognize matching site filters without an All chip. Accept only identified shows when a mixed mobile page offers Podcasts & Shows for a show search. If links cannot be read, offer View results on the existing page. Require an explicit message naming the query before showing no results.
 
 ### Collections and changes
 
@@ -48,7 +48,7 @@ The [specification](SPEC.md) describes the target. The [applet overview](README.
 
 ## Recorded host checks
 
-- [x] ✅ All 73 Node tests passed, including direct filters, player identity, selected tabs, long chapter lists and size limits. JVM checks cover album sorting and reveal, duplicate recordings, filter matching, first launch, existing profiles, a pending choice and startup failure. Strict TypeScript, applet prepare and check and the default Dev build passed. Lint reported 13 warnings and no errors.
+- [x] ✅ All 74 Node tests passed, including direct filters, player identity, selected tabs, long chapter lists and size limits. JVM checks cover album sorting and reveal, duplicate recordings, filter matching, first launch, existing profiles, a pending choice and startup failure. Strict TypeScript, applet prepare and check and the default Dev build passed. Lint reported 13 warnings and no errors.
 - [x] ✅ The Dev APK signature verified and its DEX contains the LicenseNoticesKt class. The browser trust file, both Reader scripts, four fonts and two font notices matched the source bytes. The [screenshots](README.md) are Android Layoutlib renders with sample data. Device checks remain open.
 - [x] ✅ Synthetic pages cover account changes, stale rows, duplicate occurrences, commands and receipts, events, search filters and media clocks. Transcript cases allow a chapter and a line at the same time and reject other episodes, ambiguous sections and repeated or decreasing times. Book cases distinguish a full bar from completion and reject stale links and conflicting progress.
 
