@@ -1,5 +1,5 @@
 const origin = 'https://open.spotify.com';
-type Request = { action?: string; generation?: string; expected?: string; previousRate?: string };
+type Request = { action?: string; generation?: string; expected?: string; previousRate?: string; path?: string; item?: string };
 
 type OutputReader = typeof import('./output');
 
@@ -11,6 +11,15 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
 
   // Losing a remote label does not make a retained clock local again.
   const transferred = new WeakSet<HTMLMediaElement>();
+
+  // Where playback stopped after a pause asked for here. Only that same element,
+  // still at that same second, may be started again from outside the page.
+  const stoppedAt = new WeakMap<HTMLMediaElement, number>();
+
+  function resumable(media: HTMLMediaElement, output: string) {
+    const at = stoppedAt.get(media);
+    return media.paused && (output === 'here' || (at !== undefined && Math.abs(media.currentTime - at) < 1));
+  }
 
   function readOutput(doc: Document, media: HTMLMediaElement[], owner: string) {
     const route = outputState(doc, media, owner);
@@ -28,6 +37,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     if (document.hidden || document.defaultView?.navigator.onLine === false) return {};
     const owner = currentOwner(document);
     if (!owner) return {};
+    if (request.action === 'Start') return start(request, document, visible);
     const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
     const route = readOutput(document, media, owner);
     const clock = !route.output || route.output === 'here' ? matchingClock(document, media, visible) : undefined;
@@ -40,7 +50,8 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const generation = before && before.root === root && before.item === item.pathname && before.media === local
       ? before.generation : crypto.randomUUID();
     previous = { root, item: item.pathname, media: local, generation };
-    const controls = localTransport(request, clock, generation, visible);
+    const controls = localTransport(request, clock, generation, visible, resumable(local, route.output));
+    if (request.action === 'Pause' && 'dispatched' in controls) stoppedAt.set(local, local.currentTime);
     return request.action ? controls : { ...route, ...controls };
   }
 
@@ -58,11 +69,40 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const owner = currentOwner(doc);
     if (!doc.hidden && !owner) return unknown;
     if (owner && (!belongsTo(clock.item, owner) || !belongsTo(clock.local, owner))) return unknown;
-    if (!clock.local.paused) clock.local.pause();
+    if (!clock.local.paused) {
+      clock.local.pause();
+      stoppedAt.set(clock.local, clock.local.currentTime);
+    }
     return { paused: clock.local.paused, observed: 1 };
   }
 
   return { playback, pauseLocal };
+}
+
+// Press the page's own play button once, and only the one that belongs to the
+// page or row the listener chose. The player reading decides whether it worked.
+function start(request: Request, doc: Document, visible: OutputReader['visible']) {
+  const kind = /^\/(album|artist|playlist|show|episode|track|collection)\/[A-Za-z0-9]+$/.exec(request.path ?? '')?.[1];
+  if (!kind || doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== request.path) return {};
+  const main = doc.querySelector('main,[role="main"]');
+  if (!main) return {};
+  function press(scope: Element, selector: string, name: RegExp) {
+    const buttons = Array.from(scope.querySelectorAll<HTMLButtonElement>(selector)).filter(button => visible(button) &&
+      !button.disabled && !button.closest('[aria-disabled=true],[hidden],[inert],[aria-hidden=true]') &&
+      name.test(button.getAttribute('aria-label')?.trim() ?? ''));
+    if (buttons.length !== 1) return {};
+    buttons[0].click();
+    return { dispatched: true };
+  }
+  if (!request.item) {
+    const bar = Array.from(main.querySelectorAll('[data-testid="action-bar-row"]')).filter(visible);
+    return bar.length === 1 ? press(bar[0], 'button[data-testid="play-button"]', /^Play\b/) : {};
+  }
+  if (!/^\/(?:track|episode)\/[A-Za-z0-9]{22}$/.test(request.item)) return {};
+  const rows = Array.from(main.querySelectorAll('[data-testid="track-row"],[role="row"]')).filter(row => visible(row) &&
+    Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href]')).some(link => link.origin === origin &&
+      link.pathname.replace(/^\/intl-[a-z-]+\//, '/') === request.item));
+  return rows.length === 1 ? press(rows[0], 'button', /^Play\b/) : {};
 }
 
 const seconds = (time: string) => time.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
@@ -99,13 +139,14 @@ function matchingClock(document: Document, media: HTMLMediaElement[], visible: O
 }
 
 function localTransport(request: Request, clock: NonNullable<ReturnType<typeof matchingClock>>,
-    generation: string, visible: OutputReader['visible']) {
+    generation: string, visible: OutputReader['visible'], resume: boolean) {
   const { root, item, local, toggle, times, label, enabled } = clock;
   const next = enabled('skip-forward');
   const back = enabled('skip-previous');
   // A paused element can remain at the handoff point after a Connect transfer.
-  // Keep it available for pause confirmation, never for controlling another device.
-  if (label === 'Play' && request.action) return {};
+  // Keep it available for pause confirmation. The only command it accepts is Play,
+  // and only when this device is confirmed or the pause came from here.
+  if (label === 'Play' && request.action && !(request.action === 'Play' && resume)) return {};
   // Episode buttons often use the same identifiers as track navigation.
   // Only advertise a time jump when the website explicitly states the interval.
   function jump(button: HTMLButtonElement | null, direction: 'back' | 'forward') {
@@ -191,5 +232,8 @@ function localTransport(request: Request, clock: NonNullable<ReturnType<typeof m
   const art = metadata?.querySelector<HTMLImageElement>('img');
   const cover = /^https:\/\/i\.scdn\.co\/image\/([a-f0-9]{40})$/.exec(art?.currentSrc || art?.src || '')?.[1] ?? '';
   const title = item.innerText?.trim().slice(0, 140) ?? '';
-  return { generation, canSeek, episode, cover, title, rate, speeds: [...speedChoices.keys()], item: item.pathname.split("/").filter(Boolean).pop(), label, forward, rewind, shuffleLabel, repeatLabel, elapsed: times[0], duration: times[1], next: canAdvance, back: canReturn };
+  const byline = Array.from(metadata?.querySelectorAll<HTMLAnchorElement>('a:is([href*="/artist/"],[href*="/show/"])') ?? [])
+    .filter(visible).map(link => link.innerText?.trim()).filter(Boolean).slice(0, 6).join(', ').slice(0, 140);
+  const extra = { ...(byline && { byline }), ...(label === 'Play' && resume && { resume }) };
+  return { ...extra, generation, canSeek, episode, cover, title, rate, speeds: [...speedChoices.keys()], item: item.pathname.split("/").filter(Boolean).pop(), label, forward, rewind, shuffleLabel, repeatLabel, elapsed: times[0], duration: times[1], next: canAdvance, back: canReturn };
 }

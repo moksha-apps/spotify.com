@@ -358,6 +358,21 @@ function results(body: Element, returning = false) {
 const actions = actionReader(currentOwner);
 const { playback, pauseLocal } = playerReader(currentOwner, output);
 
+// Rows carry the address they were read from, so a list never appears under
+// another page's name. The route changes first and the list follows, so rows that
+// still match the previous address wait until Spotify replaces them.
+let settled = { path: '', rows: '' };
+
+function place(doc: Document, items: ReturnType<typeof visibleCollection>) {
+  const path = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/(.)\/$/, '$1');
+  const rows = items.map(item => item.key).join(' ');
+  if (settled.path !== path && settled.rows && settled.rows === rows)
+    return [{ key: 'waiting', value: { waiting: true, page: path } }];
+  settled = { path, rows };
+  return items.length ? items.map(({ key, value }) => ({ key, value: { ...value, page: path } })) :
+    [{ key: 'waiting', value: { waiting: true, page: path } }];
+}
+
 function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track') {
   const publicHome = mode === 'guest';
   const editing = mode === 'actions';
@@ -398,7 +413,8 @@ function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track') {
           const snapshot = offline && valid && !editing
             ? preview.length ? preview : [{ key: 'offline', value: { offline: true } }]
             : notice && (!rows.length || notice === 'expired')
-            ? [{ key: 'landing', value: { landing: notice } }] : rows;
+            ? [{ key: 'landing', value: { landing: notice } }]
+            : editing || !valid ? rows : place(doc, items);
           emit(snapshot);
         }
         const observer = new MutationObserver(() => {
