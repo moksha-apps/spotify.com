@@ -218,7 +218,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     @Composable private fun Podcast(exit: () -> Unit, player: (PlayerPage?) -> Unit, visited: Boolean) {
         val id = showId
         val result = show
-        val quiet = Color(0xffb7c1bb)
+        val quiet = colors.muted
         var input by remember { mutableStateOf("") }
         var filter by remember(id) { mutableStateOf("") }
         var selected by remember(result, visited) { mutableStateOf<Episode?>(null) }
@@ -228,15 +228,15 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 20.dp)) {
             Action("Back to search", exit)
             BasicText(result?.name ?: "Podcast link", Modifier.semantics { heading() },
-                TextStyle(Color.White, 24.sp, FontWeight.Bold), maxLines = 2)
+                TextStyle(colors.ink, 24.sp, FontWeight.Bold), maxLines = 2)
             if (id == null || result != null) {
                 val label = if (id == null) "Paste a Spotify show link" else "Filter loaded episodes"
                 BasicTextField(if (id == null) input else filter, {
                     if (id == null) input = it.take(512) else { selected = null; filter = it.take(90) }
                 }, Modifier.fillMaxWidth().padding(vertical = 10.dp).semantics { contentDescription = label }
-                    .background(Color(0xff252c29), RoundedCornerShape(16.dp)).padding(14.dp),
-                    singleLine = true, textStyle = TextStyle(Color.White, 16.sp),
-                    cursorBrush = SolidColor(Color.White), decorationBox = { field ->
+                    .background(colors.tile, RoundedCornerShape(16.dp)).padding(14.dp),
+                    singleLine = true, textStyle = TextStyle(colors.ink, 16.sp),
+                    cursorBrush = SolidColor(colors.ink), decorationBox = { field ->
                         Box {
                             if (if (id == null) input.isEmpty() else filter.isEmpty())
                                 BasicText(label, style = TextStyle(quiet, 16.sp))
@@ -264,7 +264,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             val pick = selected
             if (pick != null) {
-                BasicText(pick.title, style = TextStyle(Color.White, 17.sp), maxLines = 2)
+                BasicText(pick.title, style = TextStyle(colors.ink, 17.sp), maxLines = 2)
                 BasicText(if (visited) "Opening an episode can stop playback."
                     else "Open the player first, then return here and select the episode again.", style = TextStyle(quiet, 15.sp))
                 Row {
@@ -292,7 +292,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 focus.clearFocus(force = true)
                                 selected = episode
                             }.heightIn(min = 60.dp).padding(vertical = 10.dp, horizontal = 6.dp)) {
-                                BasicText(episode.title, style = TextStyle(Color.White, 17.sp))
+                                BasicText(episode.title, style = TextStyle(colors.ink, 17.sp))
                             }
                             ShareLink("episode", episode.id, episode.title)
                         }
@@ -381,7 +381,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     @Composable private fun ArtistDetails(credit: Credit, message: String?, exit: () -> Unit, visited: Boolean, player: (PlayerPage?) -> Unit) {
-        val quiet = Color(0xffb7c1bb)
+        val quiet = colors.muted
         val catalogue = releases
         var selection by remember(credit, catalogue) { mutableStateOf<Track?>(null) }
         selection?.let { track ->
@@ -394,7 +394,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             item {
                 Action("Back to album", exit)
                 message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
-                BasicText(credit.name, Modifier.semantics { heading() }, TextStyle(Color.White, 26.sp, FontWeight.Bold))
+                BasicText(credit.name, Modifier.semantics { heading() }, TextStyle(colors.ink, 26.sp, FontWeight.Bold))
                 val label = when {
                     loading -> "Checking public releases…"
                     failed -> artistStatus.ifEmpty { "Spotify couldn’t confirm this artist." }
@@ -408,20 +408,20 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             if (catalogue != null) {
                 if (catalogue.popular.isNotEmpty()) item {
                     BasicText("Popular", Modifier.semantics { heading() }.padding(vertical = 12.dp),
-                        TextStyle(Color.White, 20.sp, FontWeight.Bold))
+                        TextStyle(colors.ink, 20.sp, FontWeight.Bold))
                 }
                 items(catalogue.popular, key = { "track-" + it.id }) { song ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f).clickable(role = Role.Button) { selection = song }
                             .heightIn(min = 56.dp), contentAlignment = Alignment.CenterStart) {
-                            BasicText(song.name, Modifier.padding(end = 10.dp), TextStyle(Color.White, 17.sp))
+                            BasicText(song.name, Modifier.padding(end = 10.dp), TextStyle(colors.ink, 17.sp))
                         }
                         ShareLink("track", song.id, song.name)
                     }
                 }
                 if (catalogue.albums.isNotEmpty()) item {
                     BasicText("Releases", Modifier.semantics { heading() }.padding(vertical = 12.dp),
-                        TextStyle(Color.White, 20.sp, FontWeight.Bold))
+                        TextStyle(colors.ink, 20.sp, FontWeight.Bold))
                 }
                 items(catalogue.albums, key = { it.id }) { hit ->
                     Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
@@ -433,7 +433,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         load(hit)
                     }.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
                         Cover(hit.art, 48.dp)
-                        BasicText(hit.title, Modifier.padding(start = 12.dp), TextStyle(Color.White, 17.sp))
+                        BasicText(hit.title, Modifier.padding(start = 12.dp), TextStyle(colors.ink, 17.sp))
                     }
                 }
             }
@@ -741,8 +741,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             return
         }
         val focus = LocalFocusManager.current
-        val green = Color(0xff50e79a)
-        val quiet = Color(0xffb7c1bb)
+        val green = colors.accent
+        val quiet = colors.muted
         val current = detail
         val songs = kind == SearchKind.Songs
         var pick by remember(kind, query) { mutableStateOf<Hit?>(null) }
@@ -797,7 +797,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             if (current == null) {
                 BasicText("Search music", Modifier.semantics { heading() }.padding(vertical = 14.dp),
-                    TextStyle(Color.White, 30.sp, FontWeight.Bold))
+                    TextStyle(colors.ink, 30.sp, FontWeight.Bold))
                 Row {
                     SearchKind.values().forEach { option ->
                         Box(Modifier.semantics { selected = option == kind }) {
@@ -817,7 +817,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().background(Color(0xff252c29), RoundedCornerShape(16.dp)),
+                Row(Modifier.fillMaxWidth().background(colors.tile, RoundedCornerShape(16.dp)),
                     verticalAlignment = Alignment.CenterVertically) {
                     BasicTextField(query, { next ->
                         if (next != query) {
@@ -830,7 +830,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             query = next.take(90)
                         }
                     }, Modifier.weight(1f).semantics { contentDescription = if (songs) "Song or artist" else "Album or artist" }
-                        .padding(14.dp), singleLine = true, textStyle = TextStyle(Color.White, 16.sp),
+                        .padding(14.dp), singleLine = true, textStyle = TextStyle(colors.ink, 16.sp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { search() }),
                         cursorBrush = SolidColor(green), decorationBox = { field ->
@@ -911,7 +911,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             Cover(hit.art, 56.dp)
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
-                                BasicText(hit.title, style = TextStyle(Color.White, 17.sp, FontWeight.Medium))
+                                BasicText(hit.title, style = TextStyle(colors.ink, 17.sp, FontWeight.Medium))
                                 BasicText(hit.byline, Modifier.padding(top = 4.dp), TextStyle(quiet, 14.sp))
                             }
                             if (songs) ShareLink("track", hit.id, hit.title)
@@ -925,7 +925,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     @Composable private fun Action(text: String, run: () -> Unit) {
         Box(Modifier.clickable(role = Role.Button, onClick = run).heightIn(min = 48.dp)
             .padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            BasicText(text, style = TextStyle(Color(0xff50e79a), 16.sp, FontWeight.Bold))
+            BasicText(text, style = TextStyle(colors.accent, 16.sp, FontWeight.Bold))
         }
     }
 }

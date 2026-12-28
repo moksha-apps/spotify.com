@@ -115,8 +115,8 @@ internal class CollectionFilters {
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { clear() }
     }
-    val green = Color(0xff50e79a)
-    val secondary = Color(0xffb7c1bb)
+    val green = colors.accent
+    val secondary = colors.muted
     @Composable fun action(label: String, run: () -> Unit) {
         BasicText(label, Modifier.clickable(role = Role.Button, onClick = run)
             .heightIn(min = 48.dp).padding(12.dp), TextStyle(green, 16.sp))
@@ -126,7 +126,7 @@ internal class CollectionFilters {
             action("Back", back)
             action("Open Spotify") { open(null) }
         }
-        BasicText(section, style = TextStyle(Color.White, 26.sp, FontWeight.Bold))
+        BasicText(section, style = TextStyle(colors.ink, 26.sp, FontWeight.Bold))
         if (entries.isEmpty()) {
             BasicText(status, Modifier.padding(vertical = 16.dp), TextStyle(secondary, 16.sp))
             action("Retry") { attempt++ }
@@ -138,7 +138,7 @@ internal class CollectionFilters {
                 selected = null
             }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .semantics { contentDescription = "Filter loaded items" }.padding(vertical = 12.dp),
-                singleLine = true, textStyle = TextStyle(Color.White, 17.sp), cursorBrush = SolidColor(green),
+                singleLine = true, textStyle = TextStyle(colors.ink, 17.sp), cursorBrush = SolidColor(green),
                 decorationBox = { input ->
                     Box {
                         if (term.isEmpty()) BasicText("Filter loaded items", style = TextStyle(secondary, 17.sp))
@@ -190,7 +190,7 @@ internal class CollectionFilters {
                 itemsIndexed(matches) { _, item ->
                     Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { selected = item }
                         .padding(vertical = 12.dp)) {
-                        BasicText(item.title, style = TextStyle(Color.White, 17.sp, FontWeight.Medium))
+                        BasicText(item.title, style = TextStyle(colors.ink, 17.sp, FontWeight.Medium))
                         BasicText(item.kind, style = TextStyle(secondary, 14.sp))
                     }
                 }

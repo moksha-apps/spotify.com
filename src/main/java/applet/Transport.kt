@@ -10,7 +10,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -163,18 +162,18 @@ private suspend fun Session.readTransport(): TransportState? {
     }
     if (unknown) Row(verticalAlignment = Alignment.CenterVertically) {
         BasicText("Playback change unconfirmed. Open the player to check.", Modifier.weight(1f),
-            style = TextStyle(Color.White, 14.sp))
+            style = TextStyle(colors.ink, 14.sp))
         Box(Modifier.clickable(role = Role.Button) { unknown = false }.heightIn(min = 48.dp)
             .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-            BasicText("Dismiss", style = TextStyle(Color(0xff50e79a), 15.sp))
+            BasicText("Dismiss", style = TextStyle(colors.accent, 15.sp))
         }
     }
-    if (uncertain) BasicText("Check playback in Spotify.", style = TextStyle(Color.White, 14.sp))
+    if (uncertain) BasicText("Check playback in Spotify.", style = TextStyle(colors.ink, 14.sp))
     val current = state ?: return
     if (current.label != "Pause") return
-    Column(Modifier.fillMaxWidth().background(Color(0xff20322a), RoundedCornerShape(18.dp))
+    Column(Modifier.fillMaxWidth().background(colors.tile, RoundedCornerShape(18.dp))
         .padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        BasicText("${current.elapsed} / ${current.duration}", style = TextStyle(Color.White, 14.sp))
+        BasicText("${current.elapsed} / ${current.duration}", style = TextStyle(colors.ink, 14.sp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             for ((action, available) in listOf("Previous" to current.back, current.label to true, "Next" to current.next)) {
                 if (quiet && action != "Pause") continue
@@ -185,8 +184,8 @@ private suspend fun Session.readTransport(): TransportState? {
                         action == "Previous" && current.rewind > 0 -> "−${current.rewind}s"
                         else -> action
                     }
-                    BasicText(caption, style = TextStyle(if (available && !pending) Color(0xff50e79a)
-                        else Color(0xffa1aaa5), 15.sp, FontWeight.Bold))
+                    BasicText(caption, style = TextStyle(if (available && !pending) colors.accent
+                        else colors.muted, 15.sp, FontWeight.Bold))
                 }
             }
         }
@@ -197,7 +196,7 @@ private suspend fun Session.readTransport(): TransportState? {
                     Box(Modifier.weight(1f)
                         .clickable(enabled = !pending, role = Role.Button) { sendCommand?.invoke(action, current) }
                         .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                        BasicText(label, style = TextStyle(Color.White, 14.sp))
+                        BasicText(label, style = TextStyle(colors.ink, 14.sp))
                     }
                 }
             }

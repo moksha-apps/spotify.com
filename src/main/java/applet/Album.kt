@@ -98,38 +98,38 @@ internal class AlbumViewState {
                 Toast.makeText(context, "Sharing is unavailable", Toast.LENGTH_SHORT).show()
             }
         }, contentAlignment = Alignment.Center) {
-        BasicText("Share", style = TextStyle(Color(0xff50e79a), 14.sp, FontWeight.Medium))
+        BasicText("Share", style = TextStyle(colors.accent, 14.sp, FontWeight.Medium))
     }
 }
 
 @Composable internal fun TrackPrompt(track: Track, visited: Boolean, dismiss: () -> Unit, nativeArtist: Boolean, artist: (Credit) -> Unit, open: () -> Unit) {
     Dialog(onDismissRequest = dismiss) {
-        Column(Modifier.fillMaxWidth().background(Color(0xff19211d), RoundedCornerShape(20.dp))
+        Column(Modifier.fillMaxWidth().background(colors.bar, RoundedCornerShape(20.dp))
             .verticalScroll(rememberScrollState()).padding(20.dp)) {
             BasicText(track.name, Modifier.semantics { heading() },
-                TextStyle(Color.White, 22.sp, FontWeight.Bold))
+                TextStyle(colors.ink, 22.sp, FontWeight.Bold))
             if (track.artists.isNotBlank()) BasicText(track.artists,
-                Modifier.padding(top = 4.dp), TextStyle(Color(0xffb7c1bb), 16.sp))
+                Modifier.padding(top = 4.dp), TextStyle(colors.muted, 16.sp))
             val notice = if (visited && nativeArtist) "Opening the track can stop playback. Artist releases open separately."
                 else if (visited && track.credits.isEmpty()) "Opening the track can stop playback. Choose Play in Spotify."
                 else if (visited) "Opening a track or artist reloads Spotify and can stop playback. Choose Play in Spotify."
                 else "Open the player first to check playback. Return here to open the track."
-            BasicText(notice, Modifier.padding(vertical = 18.dp), TextStyle(Color.White, 16.sp))
-            Box(Modifier.fillMaxWidth().background(Color(0xff50e79a), RoundedCornerShape(28.dp))
+            BasicText(notice, Modifier.padding(vertical = 18.dp), TextStyle(colors.ink, 16.sp))
+            Box(Modifier.fillMaxWidth().background(colors.accent, RoundedCornerShape(28.dp))
                 .clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(12.dp),
                 contentAlignment = Alignment.Center) {
                 BasicText(if (visited) "Open track" else "Open Spotify player",
-                    style = TextStyle(Color(0xff101312), 16.sp, FontWeight.Bold))
+                    style = TextStyle(colors.onAccent, 16.sp, FontWeight.Bold))
             }
             if (visited || nativeArtist) for (credit in track.credits) {
                 Box(Modifier.fillMaxWidth().clickable(role = Role.Button) { artist(credit) }
                     .heightIn(min = 50.dp), contentAlignment = Alignment.Center) {
-                    BasicText(if (nativeArtist) "Releases by ${credit.name}" else "View ${credit.name} in Spotify", style = TextStyle(Color(0xff50e79a), 16.sp))
+                    BasicText(if (nativeArtist) "Releases by ${credit.name}" else "View ${credit.name} in Spotify", style = TextStyle(colors.accent, 16.sp))
                 }
             }
             Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = dismiss).heightIn(min = 50.dp),
                 contentAlignment = Alignment.Center) {
-                BasicText("Cancel", style = TextStyle(Color.White, 16.sp))
+                BasicText("Cancel", style = TextStyle(colors.ink, 16.sp))
             }
         }
     }
@@ -150,7 +150,7 @@ internal class AlbumViewState {
             player(if (visited) PlayerPage.Song(track.id) else null)
         }
     }
-    val quiet = Color(0xffb7c1bb)
+    val quiet = colors.muted
     val query = state.query
     val matches = remember(album.tracks, query) {
         val term = query.trim()
@@ -166,7 +166,7 @@ internal class AlbumViewState {
                     Spacer(Modifier.width(16.dp))
                 }
                 Column(Modifier.weight(1f)) {
-                    BasicText(album.title, Modifier.semantics { heading() }, TextStyle(Color.White, 26.sp, FontWeight.Bold))
+                    BasicText(album.title, Modifier.semantics { heading() }, TextStyle(colors.ink, 26.sp, FontWeight.Bold))
                     if (album.artist.isNotEmpty()) {
                         BasicText(album.artist, Modifier.padding(top = 5.dp), TextStyle(quiet, 16.sp))
                     }
@@ -187,10 +187,10 @@ internal class AlbumViewState {
                     state.scroll.requestScrollToItem(1)
                 },
                 singleLine = true,
-                textStyle = TextStyle(Color.White, 16.sp),
-                cursorBrush = SolidColor(Color(0xff50e79a)),
+                textStyle = TextStyle(colors.ink, 16.sp),
+                cursorBrush = SolidColor(colors.accent),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)
-                    .background(Color(0xff252c29), RoundedCornerShape(14.dp))
+                    .background(colors.tile, RoundedCornerShape(14.dp))
                     .semantics { contentDescription = "Filter loaded tracks by song or artist" }
                     .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
                 decorationBox = { field ->
@@ -215,7 +215,7 @@ internal class AlbumViewState {
                     verticalAlignment = Alignment.CenterVertically) {
                     if (track.number.isNotBlank()) BasicText(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
                     Column(Modifier.weight(1f)) {
-                        BasicText(track.name, style = TextStyle(Color.White, 16.sp, FontWeight.Medium))
+                        BasicText(track.name, style = TextStyle(colors.ink, 16.sp, FontWeight.Medium))
                         if (track.artists.isNotBlank()) {
                             BasicText(track.artists, style = TextStyle(quiet, 14.sp))
                         }

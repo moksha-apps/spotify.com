@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
@@ -123,7 +122,7 @@ internal val LocalArtwork = staticCompositionLocalOf<Artwork> { error("Missing p
 
 @Composable internal fun Cover(id: String, size: Dp, expandable: Boolean = false) {
     val store = LocalArtwork.current
-    val surface = Modifier.size(size).clip(RoundedCornerShape(6.dp)).background(Color(0xff26312c))
+    val surface = Modifier.size(size).clip(RoundedCornerShape(6.dp)).background(colors.tile)
     key(store, id) {
         val bitmap by produceState(store.cached(id)) { if (value == null) value = store.load(id) }
         val ready = bitmap

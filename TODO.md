@@ -2,6 +2,11 @@
 
 Use the matching sections of the [product specification](SPEC.md) for scope. An unmarked task can still need assessment.
 
+## Applet settings
+
+- [ ] ⚠️ Check the signed-out Moksha Settings gear during startup and recovery. Verify the active browser and debug state. Check GeckoView with a matching installation and return to WebView for protected playback.
+- [ ] ⚠️ Change Appearance between the default Moksha theme and Classic dark. Check text size and theme after reopening and switching profiles.
+
 ## 1. Entry and consent
 
 - [ ] Sign in for the first time.
