@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
     }
     private var actionTarget by mutableStateOf<String?>(null)
     private val filters = CollectionFilters()
+    private val homeFilters = CollectionFilters()
     private var creating by mutableStateOf(false)
     private var albumDismissed by mutableStateOf(false)
     private var collectionOpen by mutableStateOf(false)
@@ -506,13 +507,17 @@ class MainActivity : ComponentActivity() {
     @Composable private fun Shortcuts(links: Map<String, String>) {
         var target by remember { mutableStateOf<String?>(null) }
         target?.let { label ->
-            ConfirmVisit(label, "Opening this page reloads the player and can stop playback. Sign in on Spotify if asked.",
+            if (label == "Queue") ConfirmVisit(label, "Open Queue in the Spotify player, then return to Library. Use Page actions for available changes.",
+                { target = null }) { visit() }
+            else ConfirmVisit(label, "Opening this page can stop playback. Return to " + (if (collectionOpen) "Library" else "Home") +
+                " to browse loaded items. Sign in on Spotify if asked.",
                 { target = null }) { val path = links.getValue(label)
                     visit(if (collectionPath.matches(path)) PlayerPage.Entry(path) else PlayerPage.Destination(path)) }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             Link(if (visited) "Player" else "Sign in on Spotify") { visit() }
             Link("Page actions") { actionTarget = "" }
+            if (collectionOpen) Link("Queue") { target = "Queue" }
             for (label in links.keys) Link(label) { target = label }
         }
     }
@@ -616,7 +621,7 @@ class MainActivity : ComponentActivity() {
                     if (home && album != null) Link("Return to album") { albumDismissed = false }
                     if (home && albumFailed) Link("Retry album details") { watchAlbum(client) }
                     if (resumed && !websiteVisible && !busy) {
-                        CollectionScreen(client, filters, home, { selectTab("Search") }, { topic ->
+                        CollectionScreen(client, if (home) homeFilters else filters, home, { selectTab("Search") }, { topic ->
                             selectTab("Search")
                             browse?.explore(topic, visited)
                         }, { path, title ->

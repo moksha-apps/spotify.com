@@ -87,7 +87,7 @@ function player() {
   const slider = node({ min: '0', max: '120', valueAsNumber: 10, dispatchEvent: e => events.push(e.type) });
   const root = {
     querySelector: s => s.includes('metadata') ? item : s.includes('npv-play-button') ? toggle : null,
-    querySelectorAll: s => s.includes('time-labels') ? [{ textContent: '0:10' }, { textContent: '2:00' }] : [slider],
+    querySelectorAll: s => s.includes('time-labels') ? [{ textContent: '0:10' }, { textContent: '2:00' }] : s.includes('range') ? [slider] : [],
   };
   return { media, slider, events, item, doc: {
     location: { origin }, querySelectorAll: () => [media], querySelector: () => root,
@@ -192,4 +192,123 @@ test('a menu profile proves the owner only inside the visibly expanded widget’
   assert.equal(currentOwner(doc), null);
   doc.getElementById = () => null;
   assert.equal(currentOwner(doc), null);
+});
+
+function accountPage(links, path) {
+  const doc = page(links, path);
+  doc.querySelectorAll = selector => selector.startsWith('a[data-testid="user-widget-link"]')
+    ? [node({ pathname: '/user/example' })] : [];
+  return doc;
+}
+
+test('concert links retain their own venue and date without exposing external ticket addresses', () => {
+  const when = node({ getAttribute: () => '2027-02-15T19:30:00+05:30' });
+  const card = node({ querySelector: s => s.includes('venue') ? { textContent: 'Demo Hall' } : s === 'time' ? when : null });
+  const event = node({ innerText: 'Band', pathname: '/concert/' + id, closest: s => s.includes('event-card') ? card : null });
+  const doc = page([{ ...event, origin: 'https://tickets.invalid' }, { ...event, pathname: '/artist/' + id }, event], '/concerts');
+  const rows = visibleCollection(doc, true);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].value.venue, 'Demo Hall');
+  assert.equal(rows[0].value.date, '2027-02-15');
+  assert.equal(rows[0].value.time, '19:30');
+  assert.equal(rows[0].value.kind, 'concert');
+  when.getAttribute = () => 'invalid';
+  assert.equal(visibleCollection(doc, true)[0].value.time, '');
+  doc.location.pathname = '/';
+  assert.deepEqual(visibleCollection(doc, true).map(x => x.value.kind), ['artist']);
+});
+
+test('recent and social lists require proof and exclude unrelated following links', () => {
+  const links = [node({ pathname: '/user/other', innerText: 'Friend' }),
+    node({ pathname: '/user/other/following', innerText: 'Someone else' }),
+    node({ pathname: '/user/..', innerText: 'Bad path' }),
+    node({ pathname: '/track/' + id, innerText: 'Track' })];
+  const path = '/user/example/following';
+  assert.deepEqual(visibleCollection(page(links, path), true), []);
+  assert.deepEqual(visibleCollection(page(links, path)), []);
+  const verified = accountPage(links, path);
+  const list = visibleCollection(verified);
+  assert.deepEqual(list.map(x => x.value.destination), ['/user/other']);
+  assert.equal(list[0].value.activity, 'Following');
+  verified.location.pathname = '/recently-played';
+  assert.equal(visibleCollection(verified)[1].value.activity, 'Recently played');
+  verified.querySelectorAll = () => [];
+  assert.deepEqual(visibleCollection(verified), []);
+});
+
+test('playlist rows show verified album and creator links and retain the playing marker', () => {
+  const album = node({ pathname: '/album/' + id, innerText: 'Demo album' });
+  const artist = node({ pathname: '/artist/' + id, innerText: 'Demo artist' });
+  const card = node({ matches: s => s.includes('aria-current'),
+    querySelector: s => s.includes('/album/') ? album : s.includes('/artist/') ? artist : null });
+  const track = node({ innerText: 'Track', pathname: '/track/' + id, closest: s => s.includes('track-row') ? card : null });
+  const doc = accountPage([artist, track, album], '/playlist/' + id);
+  const rows = visibleCollection(doc);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].value.albumLink, '/album/' + id);
+  assert.equal(rows[0].value.creatorLink, '/artist/' + id);
+  assert.ok(rows[0].value.current);
+  album.origin = 'https://foreign.invalid';
+  assert.equal(visibleCollection(doc)[0].value.albumLink, '');
+});
+
+test('queue groups separate now playing, additions and source continuation', () => {
+  const rows = ['Now playing', 'Next in queue', 'Next from Demo', 'Elsewhere'].map(label =>
+    node({ pathname: '/track/' + id, innerText: label, closest: s => s.includes('queue-tracklist') ?
+      node({ getAttribute: () => label }) : null }));
+  const panel = node({ querySelectorAll: () => rows });
+  const doc = accountPage([], '/');
+  const query = doc.querySelector;
+  doc.querySelector = s => s.includes('queue-panel') ? panel : query(s);
+  assert.deepEqual(visibleCollection(doc).map(x => x.value.queueGroup), ['Now playing', 'Next in queue', 'Next from Demo']);
+  doc.querySelectorAll = () => [];
+  assert.deepEqual(visibleCollection(doc), []);
+});
+
+test('speed only changes through a unique visible episode option at the original local rate', () => {
+  const { media, doc, item } = player();
+  media.playbackRate = 1;
+  const root = doc.querySelector();
+  const query = root.querySelectorAll;
+  let clicks = 0;
+  const button = node({ textContent: '1.5×', click: () => { clicks++; media.playbackRate = 1.5; } });
+  let speeds = [button];
+  root.querySelectorAll = s => s.includes('playback-speed') ? speeds : query(s);
+  const before = playback({}, doc);
+  const request = { generation: before.generation, action: 'Speed', previousRate: '1', expected: '1.5' };
+  assert.deepEqual(before.speeds, ['1.5']);
+  speeds = [button, button];
+  assert.deepEqual(playback(request, doc), {});
+  speeds = [button];
+  media.remote.state = 'connected';
+  assert.deepEqual(playback(request, doc), {});
+  media.remote.state = 'disconnected';
+  assert.deepEqual(playback(request, doc), { dispatched: true });
+  assert.equal(playback({}, doc).rate, '1.5');
+  assert.deepEqual(playback(request, doc), {});
+  item.pathname = '/track/' + id;
+  assert.deepEqual(playback({}, doc).speeds, []);
+  assert.equal(clicks, 1);
+});
+
+test('shuffle and repeat reject ambiguous names and stale desired state', () => {
+  const { doc } = player();
+  const root = doc.querySelector();
+  const query = root.querySelectorAll;
+  let shuffle = 'Enable shuffle';
+  let repeat = 'Enable repeat one';
+  const toggle = node({ getAttribute: () => shuffle, click: () => { shuffle = 'Disable shuffle'; } });
+  const loop = node({ getAttribute: () => repeat, click: () => { repeat = 'Disable repeat'; } });
+  root.querySelectorAll = s => s.includes('shuffle') ? [toggle] : s.includes('repeat') ? [loop] : query(s);
+  const initial = playback({}, doc);
+  for (const [action, expected] of [['Shuffle', initial.shuffleLabel], ['Repeat', initial.repeatLabel]]) {
+    const request = { action, generation: initial.generation, expected };
+    assert.deepEqual(playback(request, doc), { dispatched: true });
+    assert.deepEqual(playback(request, doc), {});
+  }
+  shuffle = 'Shuffle unavailable';
+  repeat = 'More repeat options';
+  const next = playback({}, doc);
+  assert.equal(next.shuffleLabel, '');
+  assert.equal(next.repeatLabel, '');
 });

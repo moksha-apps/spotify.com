@@ -26,17 +26,22 @@ import kotlinx.coroutines.*
 private data class Entry(
     val title: String, val kind: String, val path: String, val section: String, val source: String,
     val art: String, val creator: String, val duration: String, val date: String,
-    val explicit: Boolean, val unavailable: Boolean,
+    val explicit: Boolean, val unavailable: Boolean, val venue: String, val time: String,
+    val activity: String, val heading: String, val profile: String, val owned: Boolean, val current: Boolean,
+    val creatorLink: String, val albumLink: String, val album: String, val queueGroup: String,
+    val byline: String, val cover: String, val details: String,
 ) {
-    val subtitle = listOf(if (explicit) "Explicit" else "", creator.ifBlank { kind.replaceFirstChar { it.uppercase() } },
-        duration, date, if (unavailable) "Unavailable" else "").filter { it.isNotBlank() }.joinToString(" · ")
+    val subtitle = listOf(queueGroup, if (explicit) "Explicit" else "", creator.ifBlank { kind.replaceFirstChar { it.uppercase() } },
+        album, duration, date, time, venue, if (current) "Now playing" else "", if (unavailable) "Unavailable" else "").filter { it.isNotBlank() }.joinToString(" · ")
 }
 
-internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|playlist)/[a-zA-Z0-9]{22}|collection/(?:tracks|episodes)|genre/[a-zA-Z0-9_-]{1,80})")
+internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|playlist|concert)/[a-zA-Z0-9]{22}|user/(?![.]{1,2}(?:/|$))[a-zA-Z0-9_.-]{1,128}(?:/following|/followers)?|collection/(?:tracks|episodes)|genre/[a-zA-Z0-9_-]{1,80})")
 
 internal class CollectionFilters {
     var owner: String? = null
     var term by mutableStateOf("")
+    var place by mutableStateOf("")
+    var date by mutableStateOf("All dates")
     var category by mutableStateOf("All")
     var order by mutableStateOf("Site order")
     var layout by mutableStateOf("List")
@@ -49,6 +54,8 @@ internal class CollectionFilters {
     fun bind(next: String?) {
         if (owner == next) return
         term = ""
+        place = ""
+        date = "All dates"
         category = "All"
         order = "Site order"
         layout = "List"
@@ -217,10 +224,14 @@ internal class CollectionFilters {
                                 val path = row.getString("destination")
                                 val source = row.optString("source")
                                 val kind = path.removePrefix("/").substringBefore("/")
-                                if (!collectionPath.matches(path) || kind != row.optString("kind") || home != (source == "home")) null
+                                if (!collectionPath.matches(path) || kind != row.optString("kind") || home != (source == "home" || source == "activity")) null
                                 else Entry(row.getString("title"), kind, path, row.optString("section"), source,
                                     row.optString("art"), row.optString("artist"), row.optString("duration"),
-                                    row.optString("date"), row.optBoolean("explicit"), row.optBoolean("unavailable"))
+                                    row.optString("date"), row.optBoolean("explicit"), row.optBoolean("unavailable"),
+                                    row.optString("venue"), row.optString("time"), row.optString("activity"),
+                                    row.optString("heading"), row.optString("profile"), row.optBoolean("owned"),
+                                    row.optBoolean("current"), row.optString("creatorLink"), row.optString("albumLink"), row.optString("album"),
+                                    row.optString("queueGroup"), row.optString("byline"), row.optString("cover"), row.optString("details"))
                             }
                             ensureActive()
                             entries = next
@@ -240,9 +251,12 @@ internal class CollectionFilters {
             Column(Modifier.background(colors.bar, colors.shape).verticalScroll(rememberScrollState()).padding(20.dp)) {
                 Title(target.title)
                 Note(target.subtitle)
-                Note(if (target.unavailable) "Spotify marked this unavailable. Check the release or account restrictions."
+                Note(if (target.kind == "concert") {
+                    if (target.venue.isBlank() || target.time.isBlank()) "Check time and venue on Spotify before continuing to a ticket seller. Back returns to the event."
+                    else "Spotify lists ticket sellers. Check the seller before leaving Spotify. Back returns to the event."
+                } else if (target.unavailable) "Spotify marked this unavailable. Check the release or account restrictions."
                     else "Opening in Spotify can stop playback. Use its menu for save, queue, radio and playlist options when available.")
-                fun resolve(showDetail: Boolean) {
+                fun resolve(showDetail: Boolean, path: String = target.path) {
                     val expected = verified
                     selected = null
                     scope.launch {
@@ -252,7 +266,7 @@ internal class CollectionFilters {
                         if (actual != expected || verified != expected || target !in entries) {
                             attempt++
                         } else if (showDetail) detail(target.path, target.title)
-                        else open(PlayerPage.Entry(target.path))
+                        else open(PlayerPage.Entry(path))
                     }
                 }
                 when (target.kind) {
@@ -260,10 +274,16 @@ internal class CollectionFilters {
                     "artist" -> Link("Browse releases") { resolve(true) }
                     "show" -> Link("Browse episodes") { resolve(true) }
                 }
-                if (verified != null) Link("Manage on this page") { selected = null; actions(target.path) }
-                Link("Open in Spotify") { resolve(false) }
+                if (collectionPath.matches(target.creatorLink)) Link("Open artist in Spotify") { resolve(false, target.creatorLink) }
+                if (collectionPath.matches(target.albumLink)) Link("Open album in Spotify") { resolve(false, target.albumLink) }
+                if (target.kind == "track") Note("For credits, radio or adding to a playlist, open the track menu in Spotify.")
+                if (target.kind == "playlist") Note(if (target.owned)
+                    "Open this playlist for edits, artwork, invitations or moving it. Return to Library to manage loaded tracks."
+                    else "Open this playlist for save, copy, radio and report options.")
+                if (verified != null && target.kind != "concert") Link("Manage on this page") { selected = null; actions(target.path) }
+                Link(if (target.kind == "concert") "Event and tickets in Spotify" else "Open in Spotify") { resolve(false) }
                 ShareLink(target.kind, target.path.substringAfterLast("/"), target.title)
-                if (!home && verified != null) {
+                if (!home && verified != null && target.queueGroup.isBlank()) {
                     val pinned = target.path in filters.pins
                     Link(if (pinned) "Unpin here" else "Pin for this session") {
                         undo = filters.pins
@@ -277,7 +297,19 @@ internal class CollectionFilters {
         }
     }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
-        if (entries.isEmpty()) {
+        val first = entries.firstOrNull()
+        val profile = first?.profile?.takeIf { verified != null && collectionPath.matches(it) }
+        var profilePrompt by remember(profile) { mutableStateOf(false) }
+        if (profile != null && profilePrompt) ConfirmVisit("Your profile",
+            "Opening your profile can stop playback. Select Following or Followers in Spotify, then return to Home to browse the loaded list.",
+            { profilePrompt = false }) {
+            scope.launch {
+                if (runCatching { session.accountScope("main") }.getOrNull() == verified && verified != null &&
+                    entries.firstOrNull()?.profile == profile) open(PlayerPage.Entry(profile))
+            }
+        }
+        if (home && profile != null) Link("Profile and following") { profilePrompt = true }
+        if (first == null) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 if (home) {
                     Title("Explore", Modifier.padding(vertical = 12.dp), 18)
@@ -305,41 +337,68 @@ internal class CollectionFilters {
                 }
                 if (!home) Note("Liked Songs and Your Episodes appear after you save items on Spotify.")
             }
-        } else if (home) Shelves(entries, filters, { selected = it }, search)
+        } else if (home && first.source == "home") Shelves(entries, filters, { selected = it }, search)
         else {
-            if (entries.first().source == "page") Title("On this page", size = 18)
-            Note("Loaded items only · Pins last for this session")
-            FilterField(filters.term, "Find by name or creator") { filters.term = it }
-            val kinds = remember(entries) { entries.map { it.kind }.distinct() }
+            val concerts = first.kind == "concert"
+            val heading = first.activity.ifBlank { first.heading.ifBlank { if (first.source == "page") "On this page" else "" } }
+            if (heading.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (first.cover.isNotEmpty()) { Cover(first.cover, 52.dp); Spacer(Modifier.width(10.dp)) }
+                Column(Modifier.weight(1f)) {
+                    Title(heading, size = 18)
+                    if (first.byline.isNotBlank()) Note(first.byline)
+                    if (first.details.isNotBlank()) Note(first.details)
+                }
+            }
+            val position = if (home) filters.homeScroll else filters.scroll
+            Note(if (home) "Loaded items only" else "Loaded items only · Pins last for this session")
+            FilterField(filters.term, if (concerts) "Find an artist" else "Find by name, album or creator") { filters.term = it }
+            val kinds = remember(entries) { entries.map { it.kind }.distinct() + listOfNotNull("Mine".takeIf { entries.any { it.owned } }) }
             val active = filters.category.takeIf { it in kinds } ?: "All"
-            Choices(listOf("All") + kinds, active) { filters.category = if (active == it) "All" else it }
+            if (kinds.size > 1) Choices(listOf("All") + kinds, active) { filters.category = if (active == it) "All" else it }
+            val dates = remember(entries) { entries.map { it.date }.filter { it.isNotBlank() }.distinct().sorted() }
+            val day = filters.date.takeIf { concerts && it in dates } ?: "All dates"
+            if (concerts) {
+                FilterField(filters.place, "City or venue") { filters.place = it }
+                Choices(listOf("All dates") + dates, day) { filters.date = it }
+                if (filters.place.isNotEmpty() || filters.term.isNotEmpty() || day != "All dates") Link("Clear filters") {
+                    filters.place = ""
+                    filters.term = ""
+                    filters.date = "All dates"
+                }
+            }
             var options by remember { mutableStateOf(false) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (first.queueGroup.isBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
                 Link(filters.order + " · " + filters.layout) { options = !options }
                 undo?.let { old -> Link("Undo") { filters.pins = old; undo = null } }
             }
-            if (options) {
+            if (options && first.queueGroup.isBlank()) {
                 val orders = listOf("Site order", "Name", "Creator") +
+                    listOfNotNull("Album".takeIf { entries.any { it.album.isNotBlank() } }) +
                     listOfNotNull("Date added".takeIf { entries.any { it.date.isNotBlank() } },
                         "Duration".takeIf { entries.any { it.duration.isNotBlank() } })
                 Choices(orders, filters.order) { filters.order = it }
                 Choices(listOf("List", "Compact", "Grid", "Small grid"), filters.layout) { filters.layout = it }
             }
-            val matches = remember(entries, filters.term, active, filters.order, filters.pins) {
+            val matches = remember(entries, filters.term, active, filters.order, filters.pins, day, filters.place) {
                 val term = filters.term.trim()
-                val rows = entries.filter { (active == "All" || it.kind == active) &&
-                    (it.title.contains(term, true) || it.creator.contains(term, true)) }
+                val rows = entries.filter { (active == "All" || it.kind == active || (active == "Mine" && it.owned)) &&
+                    (!concerts || (it.venue.contains(filters.place.trim(), true) && (day == "All dates" || it.date == day))) &&
+                    (it.title.contains(term, true) || it.creator.contains(term, true) || it.album.contains(term, true)) }
+                if (first.queueGroup.isNotBlank()) return@remember rows
                 when (filters.order) {
                     "Name" -> rows.sortedBy { it.title.lowercase() }
+                    "Album" -> rows.sortedBy { it.album.lowercase() }
                     "Creator" -> rows.sortedBy { it.creator.lowercase() }
                     "Date added" -> rows.sortedByDescending { it.date }
                     "Duration" -> rows.sortedBy { it.duration.split(":").fold(0) { sum, x -> sum * 60 + (x.toIntOrNull() ?: 0) } }
                     else -> rows
                 }.sortedByDescending { it.path in filters.pins }
             }
-            val columns = when (filters.layout) { "Grid" -> 2; "Small grid" -> 3; else -> 1 }
+            val columns = if (first.queueGroup.isNotBlank()) 1 else when (filters.layout) { "Grid" -> 2; "Small grid" -> 3; else -> 1 }
             val groups = remember(matches, columns) { matches.chunked(columns) }
-            LazyColumn(Modifier.weight(1f), state = filters.scroll) {
+            val playing = matches.indexOfFirst { it.current }
+            if (playing >= 0) Link("Show current item") { position.requestScrollToItem(playing / columns) }
+            LazyColumn(Modifier.weight(1f), state = position) {
                 if (matches.isEmpty()) item { Note("No matches in the loaded items") }
                 items(groups) { group ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

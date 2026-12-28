@@ -40,34 +40,60 @@ function clean(value?: string | null) {
 export function visibleCollection(doc: Document, publicHome = false) {
   if (doc.location.origin !== origin) return [];
   const path = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/');
-  if (publicHome && (path !== '/' || !guest(doc))) return [];
+  const concerts = /^\/(?:concerts|genre\/concerts)\/?$/.test(path);
+  if (publicHome && ((!concerts && path !== '/') || !guest(doc))) return [];
+  const profile = /^\/user\/([a-zA-Z0-9_.-]{1,128})(?:\/(following|followers))?\/?$/.exec(path);
+  const owner = publicHome ? null : currentOwner(doc);
+  if ((profile || concerts || path === '/recently-played' || path === '/content-feed') && !publicHome && !owner) return [];
+  const panel = owner && doc.querySelector('[data-testid="queue-panel"],[data-testid="queue-page"]');
+  const queue = panel && visible(panel) ? panel : null;
   const library = /^\/collection(?:\/[a-z-]+)?\/?$/.test(path);
   const detail = /^\/(?:playlist|show|artist)\/[A-Za-z0-9]{22}\/?$/.test(path);
-  if (!library && !detail && !['/', '/content-feed', '/recently-played', '/search'].includes(path)) return [];
+  if (!queue && !library && !detail && !profile && !concerts && !['/', '/content-feed', '/recently-played', '/search'].includes(path)) return [];
   const main = doc.querySelector('main,[role="main"]');
   if (!main || !visible(main)) return [];
-  const entries = [];
+  const activity = concerts ? 'Concerts' : profile ? (profile[2] === 'following' ? 'Following' :
+    profile[2] === 'followers' ? 'Followers' : 'Profile') : path === '/recently-played' ? 'Recently played' :
+    path === '/content-feed' ? 'What’s new' : '';
+  const header = detail && !queue ? main.querySelector('[data-testid="entity-header"]') : null;
+  const heading = queue ? 'Queue' : clean(header?.querySelector('h1')?.textContent);
+  const author = header?.querySelector<HTMLAnchorElement>('a[data-testid="creator-link"]');
+  const byline = author && author.origin === origin && visible(author) ? clean(author.innerText) : '';
+  const headerArt = header?.querySelector<HTMLImageElement>('img');
+  const cover = /^https:\/\/i\.scdn\.co\/image\/([a-f0-9]{40})$/.exec(headerArt?.currentSrc || headerArt?.src || '')?.[1] ?? '';
+  const details = header ? ['visibility', 'track-count', 'duration'].map(name =>
+    clean(header.querySelector('[data-testid="entity-' + name + '"]')?.textContent)).filter(Boolean).join(' · ') : '';
+  const entries: { key: string; value: Record<string, string | boolean> }[] = [];
   const groups = new Set<Element>();
   const occurrences = new Map<string, number>();
   let budget = 36000;
   const playlist = main.querySelector('[data-testid="playlist-tracklist"]');
-  const source = playlist && path.startsWith('/playlist/') ? playlist : main;
+  const source = queue ?? (playlist && path.startsWith('/playlist/') ? playlist : main);
   const anchors = source.querySelectorAll<HTMLAnchorElement>('a[href]');
   for (let i = 0; i < Math.min(anchors.length, 400) && entries.length < 100; i++) {
     const anchor = anchors[i];
     if (anchor.origin !== origin || anchor.username || anchor.password || !visible(anchor) ||
-        anchor.closest('nav,aside,footer,[role="dialog"],[data-testid="npv-container"],[data-testid="playlist-inline-curation-loaded-results"]')) continue;
+        (!queue && anchor.closest('nav,aside,footer,[role="dialog"],[data-testid="npv-container"],[data-testid="playlist-inline-curation-loaded-results"]'))) continue;
     const match = route.exec(anchor.pathname);
-    if (!match || (publicHome && match[3])) continue;
-    const parent = anchor.closest('[data-testid="track-row"],[role=row],[role=group],[data-testid="card-container"]');
+    const event = concerts && /^\/(?:intl-[a-z-]+\/)?concert\/([a-zA-Z0-9]{22})\/?$/.exec(anchor.pathname);
+    const person = owner && /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})(?:\/(following|followers))?\/?$/.exec(anchor.pathname);
+    if (queue ? !match : concerts ? !event : !match && !person) continue;
+    if (person && (['.', '..'].includes(person[1]) || (person[2] && person[1] !== owner))) continue;
+    if (publicHome && match?.[3]) continue;
+    if ((queue || path.startsWith('/playlist/')) && !['track', 'episode'].includes(match?.[1] ?? '')) continue;
+    if (profile?.[2] && !person && match?.[1] !== 'artist') continue;
+    const parent = anchor.closest('[data-testid="track-row"],[role=row],[role=group],[data-testid="card-container"],[data-testid="concert-card"],[data-testid="event-card"]');
     if (parent && groups.has(parent)) continue;
     const title = clean(anchor.querySelector('h3,h4,[id^=listrow-title-]')?.textContent ||
       anchor.getAttribute('aria-label') || anchor.innerText);
     if (!title) continue;
-    const destination = match[3] ? '/collection/' + match[3] : match[4] ? '/genre/' + match[4] : '/' + match[1] + '/' + match[2];
+    const destination = anchor.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '');
+    const kind = destination.split('/')[1];
     if (path === destination) continue;
     if (parent) groups.add(parent);
     const section = clean(anchor.closest('section')?.querySelector('h2,[role=heading]')?.textContent);
+    const queueGroup = queue ? clean(anchor.closest('[aria-label][role="grid"],[data-testid="queue-tracklist"]')?.getAttribute('aria-label')) || section : '';
+    if (queue && !/^(Now playing|Next in queue|Added to queue|Next from .+)$/i.test(queueGroup)) continue;
     const card = parent ?? anchor;
     const image = card.querySelector<HTMLImageElement>('img');
     const art = /^https:\/\/i\.scdn\.co\/image\/([a-f0-9]{40})$/.exec(image?.currentSrc || image?.src || '')?.[1] ?? '';
@@ -75,11 +101,23 @@ export function visibleCollection(doc: Document, publicHome = false) {
     const artist = creator && creator !== anchor && creator.origin === origin ? clean(creator.innerText) : '';
     const duration = clean(card.querySelector('[role="gridcell"]:last-child')?.textContent);
     const date = card.querySelector('time')?.getAttribute('datetime') ?? '';
-    const value = { title, destination, kind: match[1] || (match[4] ? 'genre' : 'collection'), artist, art,
+    const venue = event ? clean(card.querySelector('[data-testid="venue"],[data-testid="event-venue"],[itemprop="location"]')?.textContent) : '';
+    const time = event && /^\d{4}-\d{2}-\d{2}T[0-2]\d:[0-5]\d/.test(date) && Number.isFinite(Date.parse(date))
+      ? date.slice(11, 16) : '';
+    const release = card.querySelector<HTMLAnchorElement>('a[href*="/album/"]');
+    const linked = (a: HTMLAnchorElement | null) => a && a !== anchor && a.origin === origin && !a.username &&
+      !a.password && route.test(a.pathname) && visible(a) ? a.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') : '';
+    const value = { title, destination, kind, artist, art, venue, time, activity: queue ? '' : activity, heading, queueGroup,
+      byline: entries.length ? '' : byline, cover: entries.length ? '' : cover, details: entries.length ? '' : details,
+      creatorLink: linked(creator), albumLink: linked(release), album: linked(release) ? clean(release?.innerText) : '',
+      owned: !!owner && !!creator && creator.origin === origin && !creator.username && !creator.password &&
+        visible(creator) && creator.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') === '/user/' + owner,
+      current: card.matches('[aria-current="true"],[data-playing="true"]'),
+      profile: owner && !entries.length ? '/user/' + owner : '',
       section: section || (library ? 'Your Library' : path === '/' ? 'Home' : 'From this page'),
-      source: library ? 'library' : path === '/' ? 'home' : 'page',
+      source: queue ? 'page' : activity ? 'activity' : library ? 'library' : path === '/' ? 'home' : 'page',
       duration: /^(?:\d+:)?\d+:[0-5]\d$/.test(duration) ? duration : '',
-      date: /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10) : '',
+      date: /^\d{4}-\d{2}-\d{2}/.test(date) && Number.isFinite(Date.parse(date)) ? date.slice(0, 10) : '',
       explicit: !!card.querySelector('[data-testid="explicit-label"],[aria-label="Explicit"]'),
       unavailable: card.matches('[aria-disabled="true"]') };
     budget -= JSON.stringify(value).length * 3;

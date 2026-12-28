@@ -5,7 +5,7 @@ export function pauseLocal(doc: Document) {
   return { paused: local.every(item => item.paused), observed: local.length };
 }
 
-type Request = { action?: string; generation?: string; expected?: string };
+type Request = { action?: string; generation?: string; expected?: string; previousRate?: string };
 
 // The opaque handle lives only while this document owns the same player item.
 let previous = '';
@@ -76,17 +76,48 @@ export function playback(request: Request, document: Document) {
   const canSeek = !!slider && !slider.disabled && !slider.closest('[aria-disabled=true],[hidden],[inert],[aria-hidden=true]') &&
     Number(slider.min) === 0 && Math.abs(Number(slider.max) - seconds(times[1])) < 2 &&
     Math.abs(slider.valueAsNumber - seconds(times[0])) < 2 && Number(slider.max) > 1;
-  const shuffle = enabled('shuffle');
-  const repeat = enabled('repeat');
+  function uniqueControl(name: string) {
+    const matches = root?.querySelectorAll<HTMLButtonElement>(
+      'button[data-testid="npv-' + name + '-button"],button[data-testid="control-button-' + name + '"]');
+    const button = matches?.length === 1 ? matches[0] : null;
+    return button && !button.disabled && button.getClientRects().length &&
+      !button.closest('[aria-disabled=true],[hidden],[inert],[aria-hidden=true]') ? button : null;
+  }
+  const shuffle = uniqueControl('shuffle');
+  const repeat = uniqueControl('repeat');
   // Use only reversible, state-labelled site controls. Never replay an uncertain click.
   function mode(button: HTMLButtonElement | null, name: string) {
     const label = button?.getAttribute('aria-label')?.trim() ?? '';
-    return label.toLowerCase().includes(name) && label.length <= 64 ? label : '';
+    const pattern = name === 'shuffle' ? /^(?:Enable|Disable|Turn on|Turn off) (?:Smart )?Shuffle$/i
+      : /^(?:(?:Enable|Disable|Turn on|Turn off) Repeat(?: one| all)?|Repeat (?:one|all|off))$/i;
+    return pattern.test(label) ? label : '';
   }
   const shuffleLabel = mode(shuffle, 'shuffle');
   const repeatLabel = mode(repeat, 'repeat');
+  const speedChoices = new Map<string, HTMLButtonElement>();
+  const rate = episode ? String(local[0].playbackRate) : '';
+  if (episode && Number.isFinite(local[0].playbackRate)) {
+    const buttons = root.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="playback-speed"] button,button[data-testid="playback-speed-option"]');
+    for (const button of buttons) {
+      if (button.disabled || !button.getClientRects().length ||
+          button.closest('[aria-disabled=true],[hidden],[inert],[aria-hidden=true]')) continue;
+      const label = (button.getAttribute('aria-label') || button.textContent || '').trim();
+      const match = /^(?:Playback speed )?(\d(?:\.\d{1,2})?)\s*[x×]$/i.exec(label);
+      if (!match || Number(match[1]) < 0.5 || Number(match[1]) > 3) continue;
+      const value = String(Number(match[1]));
+      if (speedChoices.has(value)) { speedChoices.clear(); break; }
+      speedChoices.set(value, button);
+    }
+  }
   if (request.action) {
     if (request.generation !== generation) return {};
+    if (request.action === 'Speed') {
+      const button = speedChoices.get(request.expected ?? '');
+      if (!button || request.previousRate !== rate || request.expected === rate) return {};
+      button.click();
+      return { dispatched: true };
+    }
     if (request.action === 'Seek' && canSeek && slider) {
       if (!/^[0-9]{1,7}$/.test(request.expected ?? '')) return {};
       const target = Number(request.expected);
@@ -105,5 +136,9 @@ export function playback(request: Request, document: Document) {
     target.click();
     return { dispatched: true };
   }
-  return { generation, canSeek, episode, item: item.pathname.split("/").filter(Boolean).pop(), label, forward, rewind, shuffleLabel, repeatLabel, elapsed: times[0], duration: times[1], next: canAdvance, back: canReturn };
+  const metadata = root.querySelector('[data-testid="npv-metadata-container"]');
+  const art = metadata?.querySelector<HTMLImageElement>('img');
+  const cover = /^https:\/\/i\.scdn\.co\/image\/([a-f0-9]{40})$/.exec(art?.currentSrc || art?.src || '')?.[1] ?? '';
+  const title = item.innerText?.trim().slice(0, 140) ?? '';
+  return { generation, canSeek, episode, cover, title, rate, speeds: [...speedChoices.keys()], item: item.pathname.split("/").filter(Boolean).pop(), label, forward, rewind, shuffleLabel, repeatLabel, elapsed: times[0], duration: times[1], next: canAdvance, back: canReturn };
 }

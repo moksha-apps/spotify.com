@@ -44,13 +44,14 @@ internal suspend fun Session.pauseLocalMedia(): LocalPause {
 
 private data class TransportState(
     val generation: String, val item: String, val label: String, val elapsed: String, val duration: String,
-    val forward: Int, val rewind: Int,
+    val forward: Int, val rewind: Int, val title: String, val cover: String, val rate: String, val speeds: List<String>,
     val next: Boolean, val back: Boolean, val shuffle: String, val repeat: String, val canSeek: Boolean, val episode: Boolean,
 )
 
 private fun seconds(value: String) = value.split(":").fold(0) { total, part -> 60 * total + part.toInt() }
 
 private fun TransportState.confirms(action: String, before: TransportState): Boolean {
+    if (action.startsWith("Speed:")) return generation == before.generation && rate == action.substringAfter(":")
     if (action.startsWith("Seek:")) return generation == before.generation &&
         kotlin.math.abs(seconds(elapsed) - action.substringAfter(":").toInt()) <= 2
     if (action == "Play" || action == "Pause") return generation == before.generation && label != action
@@ -76,6 +77,8 @@ private suspend fun Session.readTransport(): TransportState? {
         result.getString("generation"), result.getString("item"), result.getString("label"),
         result.getString("elapsed"), result.getString("duration"),
         result.optInt("forward"), result.optInt("rewind"),
+        result.optString("title"), result.optString("cover"), result.optString("rate"),
+        result.optJSONArray("speeds")?.let { list -> List(list.length()) { list.getString(it) } }.orEmpty(),
         result.getBoolean("next"), result.getBoolean("back"),
         result.optString("shuffleLabel"), result.optString("repeatLabel"), result.optBoolean("canSeek"), result.optBoolean("episode"))
 }
@@ -117,6 +120,8 @@ private suspend fun Session.readTransport(): TransportState? {
                             }
                             val input = JSONObject().put("action", action).put("generation", expected.generation)
                             if (action.startsWith("Seek:")) input.put("action", "Seek").put("expected", action.substringAfter(":"))
+                            if (action.startsWith("Speed:")) input.put("action", "Speed")
+                                .put("previousRate", expected.rate).put("expected", action.substringAfter(":"))
                             if (action == "Shuffle") input.put("expected", expected.shuffle)
                             if (action == "Repeat") input.put("expected", expected.repeat)
                             if (action == "Next") input.put("expected", expected.forward.toString())
@@ -184,7 +189,7 @@ private suspend fun Session.readTransport(): TransportState? {
     if (!expanded && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0) return
     Row(Modifier.fillMaxWidth().background(colors.tile).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
-            Link(if (current == null) "Spotify player" else current.elapsed + " / " + current.duration) { expanded = true }
+            Link(if (current == null) "Spotify player" else current.title.ifBlank { current.elapsed + " / " + current.duration }) { expanded = true }
         }
         if (remaining > 0) Link("Cancel " + remaining + "m") { timer(0) }
         if (current != null && !pending && !uncertain) Link("Pause") { sendCommand?.invoke("Pause", current) }
@@ -198,6 +203,8 @@ private suspend fun Session.readTransport(): TransportState? {
             if (current == null) {
                 Note("Local playback is unconfirmed. Check for a paused item, ad, device transfer or protected media prompt in Spotify.")
             } else {
+                if (current.cover.isNotBlank()) Cover(current.cover, 148.dp)
+                if (current.title.isNotBlank()) Title(current.title, size = 18)
                 Note(current.elapsed + " / " + current.duration)
                 if (current.canSeek && !quiet) {
                     var position by remember(current.generation) { mutableStateOf("") }
@@ -237,6 +244,13 @@ private suspend fun Session.readTransport(): TransportState? {
                     }
                 }
                 if (current.episode && !quiet) {
+                    if (!pending && !uncertain && current.speeds.isNotEmpty()) {
+                        Title("Playback speed", size = 18)
+                        Choices(current.speeds.map { it + "×" }, current.rate + "×") {
+                            val rate = it.removeSuffix("×")
+                            if (rate != current.rate) sendCommand?.invoke("Speed:" + rate, current)
+                        }
+                    } else if (current.rate.toDoubleOrNull() != null) Note("Speed · " + current.rate + "×")
                     Title("Sleep timer", size = 18)
                     if (remaining > 0) Link("Cancel timer · " + remaining + " min") { timer(0) }
                     else Choices(listOf("5 min", "15 min", "30 min", "60 min"), "") {
