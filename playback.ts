@@ -7,10 +7,10 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     { visible, belongsTo, outputState }: OutputReader) {
   // The opaque handle is valid only while the same player and local clock
   // remain observable. A transfer away and back retires the old controls.
-  let previous: { root: Element; item: string; media: HTMLMediaElement; generation: string } | undefined;
+  let previous: { root: Element; item: string; media?: HTMLMediaElement; generation: string } | undefined;
 
   // Losing a remote label does not make a retained clock local again.
-  const transferred = new WeakSet<HTMLMediaElement>();
+  const transferred = new WeakSet<Element>();
 
   // Where playback stopped after a pause asked for here. Only that same element,
   // still at that same second, may be started again from outside the page.
@@ -25,6 +25,8 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const route = outputState(doc, media, owner);
     if (route.output && route.output !== 'here') {
       for (const item of media) transferred.add(item);
+      const root = doc.querySelector('[data-testid="npv-container"]');
+      if (root) transferred.add(root);
     }
     return route;
   }
@@ -34,29 +36,37 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     previous = undefined;
     if (document.location.origin !== origin) return {};
     if (request.action === 'stopLocal') return pauseLocal(document);
+    if (request.action === 'idle') return { idle: idle(document) };
     if (document.hidden || document.defaultView?.navigator.onLine === false) return {};
     const owner = currentOwner(document);
     if (!owner) return {};
     if (request.action === 'Start') return start(request, document, visible);
+    if (request.action === 'Open') return openPlayer(document, visible);
+    if (request.action === 'Close') return closePlayer(document, visible);
     const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
     const route = readOutput(document, media, owner);
     const clock = !route.output || route.output === 'here' ? matchingClock(document, media, visible) : undefined;
     if (currentOwner(document) !== owner) return {};
-    if (!clock || !belongsTo(clock.item, owner) || !belongsTo(clock.local, owner))
-      return !request.action && (route.output || route.picker || route.volume) ? route : {};
+    if (!clock || !belongsTo(clock.item, owner) || !belongsTo(clock.local ?? clock.root, owner)) {
+      const folded = !request.action && miniBar(document, visible) ? { folded: true } : {};
+      return !request.action && (route.output || route.picker || route.volume) ? { ...route, ...folded } : folded;
+    }
     const { root, item, local } = clock;
-    if (route.output === 'here') transferred.delete(local);
-    if (transferred.has(local)) return request.action ? {} : { output: 'unknown' };
+    const source = local ?? root;
+    if (route.output === 'here') transferred.delete(source);
+    if (transferred.has(source)) return request.action ? {} : { output: 'unknown' };
     const generation = before && before.root === root && before.item === item.pathname && before.media === local
       ? before.generation : crypto.randomUUID();
     previous = { root, item: item.pathname, media: local, generation };
-    const controls = localTransport(request, clock, generation, visible, resumable(local, route.output));
-    if (request.action === 'Pause' && 'dispatched' in controls) stoppedAt.set(local, local.currentTime);
+    const controls = localTransport(request, clock, generation, visible, !local || resumable(local, route.output));
+    if (local && request.action === 'Pause' && 'dispatched' in controls) stoppedAt.set(local, local.currentTime);
     return request.action ? controls : { ...route, ...controls };
   }
 
   // Safety pause on backgrounding or timer expiry acts on the local media
-  // element only. Never click the site's toggle or pause a remote session.
+  // element where the page has one. The phone layout keeps its sound out of the
+  // document, so there the toggle is pressed, once, and only while Spotify names
+  // no other device. Never pause a remote session.
   function pauseLocal(doc: Document) {
     previous = undefined;
     const unknown = { paused: false, observed: 0 };
@@ -65,10 +75,14 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const { output } = readOutput(doc, media, '');
     if (output && output !== 'here') return unknown;
     const clock = matchingClock(doc, media, visible);
-    if (!clock || transferred.has(clock.local)) return unknown;
+    if (!clock || transferred.has(clock.local ?? clock.root)) return unknown;
     const owner = currentOwner(doc);
     if (!doc.hidden && !owner) return unknown;
-    if (owner && (!belongsTo(clock.item, owner) || !belongsTo(clock.local, owner))) return unknown;
+    if (owner && (!belongsTo(clock.item, owner) || !belongsTo(clock.local ?? clock.root, owner))) return unknown;
+    if (!clock.local) {
+      if (clock.label === 'Pause') clock.toggle.click();
+      return { paused: clock.toggle.getAttribute('aria-label') === 'Play', observed: 1 };
+    }
     if (!clock.local.paused) {
       clock.local.pause();
       stoppedAt.set(clock.local, clock.local.currentTime);
@@ -79,30 +93,74 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
   return { playback, pauseLocal };
 }
 
+// True when nothing here could make a sound: every element is paused, and the
+// site's own button and media session agree.
+function idle(doc: Document) {
+  return Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video')).every(media => media.paused || media.ended) &&
+    doc.defaultView?.navigator.mediaSession?.playbackState !== 'playing' &&
+    !Array.from(doc.querySelectorAll('[data-testid="control-button-playpause"],[data-testid="npv-play-button"]'))
+      .some(button => button.getAttribute('aria-label') === 'Pause');
+}
+
+// The phone layout shows the clock only in its full player, which a tap on its
+// small bar opens. It then stays open while the page beneath it changes.
+function miniBar(doc: Document, visible: OutputReader['visible']) {
+  if (Array.from(doc.querySelectorAll('[data-testid="npv-container"]')).some(visible)) return;
+  const bars = Array.from(doc.querySelectorAll('[data-testid="floating-now-playing-bar"]')).filter(visible);
+  return bars.length === 1 ? bars[0].querySelector<HTMLElement>('img') : undefined;
+}
+
+function openPlayer(doc: Document, visible: OutputReader['visible']) {
+  const bar = miniBar(doc, visible);
+  bar?.click();
+  return bar ? { dispatched: true } : {};
+}
+
+function closePlayer(doc: Document, visible: OutputReader['visible']) {
+  const buttons = Array.from(doc.querySelectorAll<HTMLButtonElement>('[data-testid="npv-container"] button'))
+    .filter(button => visible(button) && button.getAttribute('aria-label') === 'Close');
+  if (buttons.length !== 1) return {};
+  buttons[0].click();
+  return { dispatched: true };
+}
+
 // Press the page's own play button once, and only the one that belongs to the
 // page or row the listener chose. The player reading decides whether it worked.
 function start(request: Request, doc: Document, visible: OutputReader['visible']) {
   const kind = /^\/(album|artist|playlist|show|episode|track|collection)\/[A-Za-z0-9]+$/.exec(request.path ?? '')?.[1];
   if (!kind || doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== request.path) return {};
   const main = doc.querySelector('main,[role="main"]');
-  if (!main) return {};
-  function press(scope: Element, selector: string, name: RegExp) {
-    const buttons = Array.from(scope.querySelectorAll<HTMLButtonElement>(selector)).filter(button => visible(button) &&
-      !button.disabled && !button.closest('[aria-disabled=true],[hidden],[inert],[aria-hidden=true]') &&
-      name.test(button.getAttribute('aria-label')?.trim() ?? ''));
-    if (buttons.length !== 1) return {};
-    buttons[0].click();
+  const usable = (button: HTMLButtonElement, name: RegExp) => visible(button) &&
+    !button.disabled && !button.closest('[aria-disabled=true],[hidden],[inert],[aria-hidden=true]') &&
+    name.test(button.getAttribute('aria-label')?.trim() ?? '');
+  function press(buttons: HTMLButtonElement[], name: RegExp) {
+    const found = buttons.filter(button => usable(button, name));
+    if (found.length !== 1) return {};
+    found[0].click();
     return { dispatched: true };
   }
+  const own = Array.from(doc.querySelectorAll<HTMLButtonElement>('button[data-testid="play-button"]'))
+    .filter(button => !button.closest('[data-testid="track-row"],[data-testid="npv-container"],[data-testid="floating-now-playing-bar"],section,aside'));
   if (!request.item) {
-    const bar = Array.from(main.querySelectorAll('[data-testid="action-bar-row"]')).filter(visible);
-    return bar.length === 1 ? press(bar[0], 'button[data-testid="play-button"]', /^Play\b/) : {};
+    const bar = Array.from(main?.querySelectorAll('[data-testid="action-bar-row"]') ?? []).filter(visible);
+    return bar.length === 1 ? press(Array.from(bar[0].querySelectorAll<HTMLButtonElement>('button[data-testid="play-button"]')), /^Play\b/)
+      : main ? {} : press(own, /^Play\b/);
   }
-  if (!/^\/(?:track|episode)\/[A-Za-z0-9]{22}$/.test(request.item)) return {};
+  const uri = /^\/(track|episode)\/([A-Za-z0-9]{22})$/.exec(request.item);
+  if (!uri) return {};
+  if (!main) {
+    // On the phone layout a tap on the row itself plays it. Its title carries the item's own address.
+    const wanted = 'spotify:' + uri[1] + ':' + uri[2];
+    const rows = Array.from(doc.querySelectorAll<HTMLElement>('[data-testid="track-row"]')).filter(row => visible(row) &&
+      !row.closest('[aria-disabled=true]') && row.getAttribute('aria-labelledby')?.split(' ')[0].endsWith(wanted));
+    if (rows.length !== 1) return {};
+    rows[0].click();
+    return { dispatched: true };
+  }
   const rows = Array.from(main.querySelectorAll('[data-testid="track-row"],[role="row"]')).filter(row => visible(row) &&
     Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href]')).some(link => link.origin === origin &&
       link.pathname.replace(/^\/intl-[a-z-]+\//, '/') === request.item));
-  return rows.length === 1 ? press(rows[0], 'button', /^Play\b/) : {};
+  return rows.length === 1 ? press(Array.from(rows[0].querySelectorAll('button')), /^Play\b/) : {};
 }
 
 const seconds = (time: string) => time.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
@@ -129,6 +187,9 @@ function matchingClock(document: Document, media: HTMLMediaElement[], visible: O
     node.textContent?.trim() ?? '');
   if (times.length !== 2 || !times.every(time => /^(?:\d{1,3}:)?\d{1,3}:[0-5]\d$/.test(time)) ||
       !seconds(times[1]) || seconds(times[0]) > seconds(times[1])) return;
+  // The phone layout has no audio element to compare with. Its own connect
+  // button must be there, since that is what names another device.
+  if (!media.length && enabled('connect')) return { root, item, toggle, times, label, enabled, local: undefined };
   const local = media.filter(element => !element.ended && !element.error &&
     element.readyState >= 2 && element.paused === (label === 'Play') &&
     (!element.remote || element.remote.state === 'disconnected') &&
@@ -163,7 +224,7 @@ function localTransport(request: Request, clock: NonNullable<ReturnType<typeof m
   // Seek only through a time-labelled control whose range agrees with the
   // active local clock. Never treat a volume slider as a timeline.
   const sliders = root.querySelectorAll<HTMLInputElement>(
-    'input[type=range][data-testid="playback-progressbar"],[data-testid="npv-progress-bar"] input[type=range]');
+    'input[type=range][data-testid="playback-progressbar"],[data-testid="npv-progress-bar"] input[type=range],[data-testid="npv-progress-bar-wrapper"] input[type=range]');
   const slider = sliders.length === 1 ? sliders[0] : null;
   const canSeek = !!slider && visible(slider) && !slider.disabled && !slider.closest('[aria-disabled=true],[hidden],[inert],[aria-hidden=true]') &&
     Number(slider.min) === 0 && Math.abs(Number(slider.max) - seconds(times[1])) < 2 &&
@@ -187,8 +248,8 @@ function localTransport(request: Request, clock: NonNullable<ReturnType<typeof m
   const shuffleLabel = mode(shuffle, 'shuffle');
   const repeatLabel = mode(repeat, 'repeat');
   const speedChoices = new Map<string, HTMLButtonElement>();
-  const rate = episode ? String(local.playbackRate) : '';
-  if (episode && Number.isFinite(local.playbackRate)) {
+  const rate = episode && local ? String(local.playbackRate) : '';
+  if (rate && Number.isFinite(local?.playbackRate)) {
     const buttons = root.querySelectorAll<HTMLButtonElement>(
       '[data-testid="playback-speed"] button,button[data-testid="playback-speed-option"]');
     for (const button of buttons) {
