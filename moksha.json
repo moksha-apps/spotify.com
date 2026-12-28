@@ -49,6 +49,12 @@
         "album": "string"
       }
     },
+    "returnedDetails": {
+      "context": "main",
+      "fields": {
+        "payload": "string"
+      }
+    },
     "returnedAlbums": {
       "context": "main",
       "fields": {

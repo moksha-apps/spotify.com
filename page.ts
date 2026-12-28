@@ -449,6 +449,17 @@ startAgent(definePageModule({
     currentOwner: value(currentOwner),
     guestHome: collectionFeed('guest'),
     collection: collectionFeed('library'),
+    returnedDetails: list({
+      root: 'html', items: 'body', fields: true, key: () => 'returned-details',
+      read(body) {
+        const doc = body.ownerDocument;
+        if (doc.location.origin !== 'https://open.spotify.com') return { payload: '' };
+        const episode = /^\/(?:intl-[a-z-]+\/)?episode\/([A-Za-z0-9]{22})\/?$/.exec(doc.location.pathname);
+        if (episode) return podcastPage(body, episode[1], 'episode');
+        const book = bookPage(doc);
+        return { payload: book ? JSON.stringify({book}) : '' };
+      },
+    }),
     returnedAlbums: list({
       root: 'html', items: 'body', fields: true, key: () => 'returned-albums',
       read: playerSearch,

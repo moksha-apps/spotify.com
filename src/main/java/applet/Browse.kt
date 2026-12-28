@@ -198,7 +198,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     private fun cues(data: JSONObject, name: String): List<Cue> {
         val rows = data.getJSONArray(name)
-        require(rows.length() <= 48)
+        require(rows.length() <= if (name == "chapters") 100 else 48)
         var previous = -1
         return List(rows.length()) { i ->
             val row = rows.getJSONObject(i)
@@ -211,6 +211,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
     private var episode by mutableStateOf<Episode?>(null)
     private var notes by mutableStateOf<Notes?>(null)
+
+    private fun readEpisode(data: JSONObject, target: Episode): Notes? {
+        if (data.optString("episodeId") != target.id ||
+            normalized(data.optString("title")).take(160) != normalized(target.title).take(160)) return null
+        val meta = listOf(data.optString("date"), data.optString("duration"))
+            .filter { it.isNotBlank() }.joinToString(" · ")
+        return Notes(data.optString("description"), meta, cues(data, "chapters"), cues(data, "transcript"))
+    }
 
     @OptIn(FlowPreview::class)
     private fun openEpisode(target: Episode) {
@@ -231,11 +239,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             if (state is FeedState.Failed || state is FeedState.Closed) error("Episode unavailable")
                             val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
                                 ?.items?.firstOrNull()?.value ?: return@map null
-                            if (data.optString("episodeId") != target.id ||
-                                normalized(data.optString("title")).take(160) != normalized(target.title).take(160)) return@map null
-                            val meta = listOf(data.optString("date"), data.optString("duration"))
-                                .filter { it.isNotBlank() }.joinToString(" · ")
-                            Notes(data.optString("description"), meta, cues(data, "chapters"), cues(data, "transcript"))
+                            readEpisode(data, target)
                         }.distinctUntilChanged().debounce { if (it?.summary.isNullOrBlank()) 2000L else 700L }
                             .filterNotNull().first()
                     }
@@ -276,9 +280,12 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 } else {
                     if (info.meta.isNotBlank()) Note(info.meta)
                     if (info.summary.isNotBlank()) Note(info.summary)
-                    if (info.transcript.isEmpty()) Note("Check Spotify for a transcript or more show notes.")
+                    if (info.transcript.isEmpty() || info.chapters.isEmpty()) {
+                        Note("If Spotify offers Transcript or Chapters, select the tab there and return to read its timestamped links.")
+                    }
                 }
                 Note("Opening Spotify can stop playback.")
+                if (returnStatus.isNotBlank()) Note(returnStatus)
                 Action("Open episode in Spotify") { player(PlayerPage.Entry("/episode/" + target.id)) }
                 if (!info?.chapters.isNullOrEmpty()) Title("Chapters", size = 20)
             }
@@ -401,7 +408,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     bookOrigins.addLast(BookOrigin(path, result, showFilter, showScroll))
                     openShow(link.path, book = true)
                 }
-            }, exit, { openShow(path, desktop = true, book = true) }, player)
+            }, exit, { openShow(path, desktop = true, book = true) }, player, returnStatus)
             return
         }
         val quiet = colors.muted
@@ -734,7 +741,67 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     private fun normalized(term: String) = term.trim().replace(Regex("\\s+"), " ").lowercase()
 
+    private var detailVisit: String? = null
+    private var returnStatus by mutableStateOf("")
+
+    // Read the tab the listener opened in the player. Do not switch tabs,
+    // expand a list or follow any links on the listener's behalf.
+    private fun refreshDetails(path: String) {
+        val target = episode
+        val book = show?.book
+        val episodeVisit = target != null && path == "/episode/" + target.id
+        if (!episodeVisit && (showPath != path || book == null)) return
+        request?.cancel()
+        returnStatus = "Checking the open Spotify page…"
+        request = scope.launch {
+            val query = Query("main", "returnedDetails", emptyMap(), "memory", listOf("payload"), "memory")
+            val missing = if (episodeVisit) "No new timestamped links confirmed." else "No additional links confirmed."
+            try {
+                val refreshed = withTimeoutOrNull(5000) {
+                    session.observe(query, Bounds(0, 1), { json ->
+                        Bindings.Row_returnedDetails(json).field_payload.takeIf { it.isNotBlank() }?.let(::JSONObject)
+                    }).use { feed ->
+                        feed.states.first { state ->
+                            if (state is FeedState.Failed || state is FeedState.Closed) error("Page unavailable")
+                            val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
+                                ?.items?.firstOrNull()?.value ?: return@first false
+                            ensureActive()
+                            if (episodeVisit && episode == target) {
+                                val next = readEpisode(data, target) ?: return@first false
+                                val previous = notes
+                                if ((next.transcript.isEmpty() || next.transcript == previous?.transcript) &&
+                                    (next.chapters.isEmpty() || next.chapters == previous?.chapters)) return@first false
+                                notes = next.copy(
+                                    summary = next.summary.ifBlank { previous?.summary.orEmpty() },
+                                    meta = next.meta.ifBlank { previous?.meta.orEmpty() },
+                                    chapters = next.chapters.ifEmpty { previous?.chapters.orEmpty() },
+                                    transcript = next.transcript.ifEmpty { previous?.transcript.orEmpty() },
+                                )
+                                failed = false
+                            } else {
+                                val listing = data.optJSONObject("book") ?: return@first false
+                                if (showPath != path || listing.optString("path") != path || book == null) return@first false
+                                val page = readBook(listing, path.startsWith("/author/"))
+                                if (normalized(page.title) != normalized(book.title) ||
+                                    page.rows.size <= book.rows.size || page.rows.take(book.rows.size) != book.rows) return@first false
+                                show = show?.copy(book = page)
+                            }
+                            true
+                        }
+                    }
+                }
+                returnStatus = if (refreshed == null) missing else "Updated from Spotify."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                returnStatus = missing
+            }
+        }
+    }
+
     private fun clearReturn() {
+        returnStatus = ""
+        detailVisit = null
         fallbackTerm = null
         recognized = false
         available = emptyList()
@@ -745,12 +812,18 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     fun playerOpened(page: PlayerPage?) {
         stopSuggestions()
         forgetRecent()
-        if (failed) request?.cancel()
+        if (failed || returnStatus.isNotBlank()) request?.cancel()
         clearReturn()
+        if (page is PlayerPage.Entry && !loading && (episode != null || show?.book != null)) detailVisit = page.path
         fallbackTerm = (page as? PlayerPage.Search)?.term ?: query.trim().takeIf { failed && !inDetail && it.isNotEmpty() }
     }
 
     fun playerClosed() {
+        detailVisit?.let { path ->
+            detailVisit = null
+            refreshDetails(path)
+            return
+        }
         val term = fallbackTerm ?: return
         if (!failed || inDetail || query.trim() != term) return clearReturn()
         request?.cancel()
@@ -859,6 +932,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     fun stop() {
         stopSuggestions()
+        if (returnStatus.isNotBlank()) {
+            request?.cancel()
+            returnStatus = ""
+        }
         if (checkingReturn) {
             request?.cancel()
             checkingReturn = false

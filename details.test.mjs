@@ -232,3 +232,64 @@ test('a retained row cannot transfer chapter progress to a different book', () =
   assert.deepEqual(library(page.doc), []);
   assert.deepEqual(bookPage(page.doc).rows, []);
 });
+
+test('only a selected transcript tab can supply its own visible panel', () => {
+  const attrs = {'aria-selected': 'true', 'aria-controls': 'lines'};
+  const tab = {...tagged('Transcript', attrs), id: 'words'};
+  const panelAttrs = {'aria-labelledby': 'words'};
+  const panel = {...tagged('', panelAttrs), id: 'lines', querySelectorAll: s => s === 'a[href]' ?
+    [link('/episode/' + first + '?t=12', 'Line'), link('/episode/' + second + '?t=19', 'Other')] : []};
+  const fields = {'[role="tab"]': [tab], '[role="tabpanel"]': [panel]};
+  const content = main([['Transcript', [link('/episode/' + first + '?t=1', 'Old panel')]]], fields);
+  const read = () => episodeInfo(content, first).transcript;
+  assert.deepEqual(read(), [{seconds: 12, title: 'Line'}]);
+  attrs['aria-selected'] = 'false';
+  assert.deepEqual(read(), []);
+  attrs['aria-selected'] = 'true';
+  attrs['aria-controls'] = 'elsewhere';
+  assert.deepEqual(read(), []);
+  attrs['aria-controls'] = 'lines';
+  panelAttrs['aria-labelledby'] = 'someone-else';
+  assert.deepEqual(read(), []);
+  panelAttrs['aria-labelledby'] = 'words';
+  fields['[role="tabpanel"]'].push(panel);
+  assert.deepEqual(read(), []);
+  fields['[role="tabpanel"]'].pop();
+  panel.getClientRects = () => [];
+  assert.deepEqual(read(), []);
+});
+
+test('long chapter tabs keep a bounded order and reject duplicate tab identities', () => {
+  const tab = tagged('Chapters', {'aria-selected': 'true', 'aria-controls': 'times'});
+  const rows = Array.from({length: 115}, (_, i) => link('/episode/' + first + '?t=' + i, 'Part ' + i));
+  const panel = {...tagged(''), id: 'times', querySelectorAll: () => rows};
+  const tabs = [tab];
+  const content = main([], {'[role="tab"]': tabs, '[role="tabpanel"]': [panel]});
+  assert.equal(episodeInfo(content, first).chapters.at(-1).seconds, 99);
+  tabs.push(tab);
+  assert.deepEqual(episodeInfo(content, first).chapters, []);
+});
+
+test('the combined transcript and chapter payload fits one escaped feed row', () => {
+  const rows = Array.from({length: 110}, (_, i) => link('/episode/' + first + '?t=' + i, '"'.repeat(160)));
+  const info = episodeInfo(main([['Chapters', rows], ['Transcript', rows]], {'episode-description': [node('"'.repeat(1200))]}), first);
+  assert.ok(info.chapters.length > 0);
+  assert.ok(Buffer.byteLength(JSON.stringify({payload: JSON.stringify(info)})) < 31000);
+});
+
+test('expanded books include late chapters, bound the snapshot and keep progress private', () => {
+  const chapters = Array.from({length: 136}, (_, i) =>
+    chapterLink('/chapter/' + String(i).padStart(22, 'B'), 'Part ' + i));
+  chapters[63].row.bars = [bar('26')];
+  const {doc} = bookDoc([['Chapters', chapters]]);
+  const page = bookPage(doc);
+  assert.equal(page.rows.length, 100);
+  assert.equal(page.rows.at(-1).title, 'Part 99');
+  assert.equal(page.rows[63].progress, undefined);
+  assert.equal(library(doc)[63].value.progress, '26%');
+  for (const row of chapters) row.innerText = '"'.repeat(160);
+  assert.ok(Buffer.byteLength(JSON.stringify(library(doc))) < 28000);
+  const limited = bookPage(doc);
+  assert.ok(limited.rows.length > 0 && limited.rows.length < 100);
+  assert.ok(Buffer.byteLength(JSON.stringify({payload: JSON.stringify(limited)})) < 31000);
+});

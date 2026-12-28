@@ -33,14 +33,14 @@ internal fun readBook(data: JSONObject, author: Boolean): BookPage {
     require(title.isNotBlank() && title.length <= 160)
     val sample = data.optString("sample").takeIf { it in listOf("sample", "preview", "trailer") }.orEmpty()
     val authors = links("authors", if (author) 0 else 6, setOf("author"))
-    val rows = if (author) links("rows", 32, setOf("show")) else links("rows", 48, setOf("chapter", "episode"))
+    val rows = if (author) links("rows", 32, setOf("show")) else links("rows", 100, setOf("chapter", "episode"))
     return BookPage(title, authors, rows, sample)
 }
 
 @Composable internal fun Books(
     path: String, page: BookPage?, loading: Boolean, scroll: LazyListState,
     filter: String, update: (String) -> Unit, follow: (BookLink) -> Unit,
-    back: () -> Unit, reload: () -> Unit, visit: (PlayerPage?) -> Unit,
+    back: () -> Unit, reload: () -> Unit, visit: (PlayerPage?) -> Unit, returnStatus: String,
 ) {
     val author = path.startsWith("/author/")
     val heading = if (author) "Audiobooks" else "Chapters"
@@ -74,6 +74,8 @@ internal fun readBook(data: JSONObject, author: Boolean): BookPage {
                     if (page.sample.isNotEmpty()) Note("Spotify lists a " + page.sample + ". Full chapters may be locked.")
                     Note("For saved progress, open the book in Spotify and return to Library. Spotify must show your account and chapter progress.")
                 }
+                if (!author) Note("If Spotify offers Load more chapters, expand the list there and return to refresh the links.")
+                if (returnStatus.isNotBlank()) Note(returnStatus)
                 Link(if (author) "View author in Spotify" else "View book in Spotify") { selected = current }
                 if (page != null) {
                     Title(heading, size = 20)

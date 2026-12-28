@@ -19,8 +19,8 @@ function section(main: Element, name: RegExp) {
       !region.querySelector('h1')) return region;
 }
 
-function links(root?: Element) {
-  return Array.from(root?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []).slice(0, 100)
+function links(root?: Element, limit = 100) {
+  return (Array.prototype.slice.call(root?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? [], 0, limit) as HTMLAnchorElement[])
     .filter(a => visible(a) && a.origin === 'https://open.spotify.com' && !a.username && !a.password);
 }
 
@@ -53,20 +53,42 @@ export function showInfo(main: Element) {
   return {description, rating: /^[0-5](?:[.,]\d)?(?:\s*\([\d.,KMk ]+\))?$/.test(rating) ? rating : ''};
 }
 
+// An inactive tab can leave its panel mounted. Only use a unique,
+// selected tab and the visible panel it controls on the current page.
+function cueSection(main: Element, name: RegExp) {
+  const tabs = Array.from(main.querySelectorAll('[role="tab"]')).filter(tab =>
+    visible(tab) && name.test(tab.getAttribute('aria-label')?.trim() || label(tab)));
+  if (!tabs.length) return section(main, name);
+  const tab = tabs[0];
+  if (tabs.length !== 1 || tab.getAttribute('aria-selected') !== 'true') return;
+  const id = tab.getAttribute('aria-controls');
+  if (!id || /\s/.test(id)) return;
+  const panels = Array.from(main.querySelectorAll('[role="tabpanel"]')).filter(panel => panel.id === id);
+  if (panels.length !== 1 || !visible(panels[0])) return;
+  const owner = panels[0].getAttribute('aria-labelledby');
+  if (!owner || owner === tab.id) return panels[0];
+}
+
+// Reserve the remainder of the 32 KiB feed window for the title,
+// description, route and protocol metadata. Include string escaping.
+const encoder = new TextEncoder();
+const escapedSize = (value: unknown) => encoder.encode(JSON.stringify(JSON.stringify(value))).length;
+
 export function episodeInfo(main: Element, id: string) {
   const about = section(main, /^(About this episode|Episode description|Description)$/i);
   const description = field(main, '[data-testid="episode-description"],[data-testid="expandable-description"]') ||
     (about ? field(about, 'p') : '');
   const duration = field(main, '[data-testid="episode-duration"]', 50);
   const date = field(main, '[data-testid="episode-date"],[data-testid="episode-release-date"]', 60);
-  const chapters = timestamps(section(main, /^Chapters$/i), id);
-  const transcript = timestamps(section(main, /^(?:Episode )?Transcript$/i), id);
+  const budget = {remaining: 23500};
+  const chapters = timestamps(cueSection(main, /^Chapters$/i), id, 100, budget);
+  const transcript = timestamps(cueSection(main, /^(?:Episode )?Transcript$/i), id, 48, budget);
   return {description, duration, date, chapters, transcript};
 }
 
 // Only offer links that Spotify itself associates with this episode and time.
 // Do not read surrounding cards, the player, or hidden transcript panels.
-function timestamps(region: Element | undefined, id: string) {
+function timestamps(region: Element | undefined, id: string, limit: number, budget: {remaining: number}) {
   const rows: {seconds: number; title: string}[] = [];
   for (const link of links(region)) {
     if (link.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== '/episode/' + id) continue;
@@ -75,8 +97,12 @@ function timestamps(region: Element | undefined, id: string) {
     const title = label(link).slice(0, 160);
     if (!title) continue;
     if (rows.length && +time <= rows[rows.length - 1].seconds) return [];
-    rows.push({seconds: +time, title});
-    if (rows.length === 48) break;
+    const row = {seconds: +time, title};
+    const bytes = escapedSize(row) + 1;
+    if (bytes > budget.remaining) break;
+    budget.remaining -= bytes;
+    rows.push(row);
+    if (rows.length === limit) break;
   }
   return rows;
 }
@@ -119,7 +145,7 @@ const linkPages = new WeakMap<Element, string>();
 function bookLinks(region: Element | undefined, pattern: RegExp, limit: number, page: string) {
   const entries = new Map<string, { link: HTMLAnchorElement; item: BookLink }>();
   const duplicates = new Set<string>();
-  for (const link of links(region)) {
+  for (const link of links(region, 240)) {
     const path = pathOf(link.pathname);
     if (!pattern.test(path) || link.hash || new URLSearchParams(link.search).has('t')) continue;
     const identity = page + ' ' + path;
@@ -148,7 +174,7 @@ function bookSections(doc: Document) {
   }
   const region = section(main, /^(?:All )?Chapters$/i);
   const authors = bookLinks(header, /^\/author\/[A-Za-z0-9]{22}$/, 6, page.path).map(({item}) => item);
-  const entries = bookLinks(region, chapterRoute, 48, page.path);
+  const entries = bookLinks(region, chapterRoute, 100, page.path);
   const named = Array.from(header.querySelectorAll('span,p,[data-testid="entity-type"]'))
     .some(el => visible(el) && /^Audiobook$/i.test(label(el)));
   if (!named && !(region && (authors.length || entries.some(e => e.item.path.startsWith('/chapter/'))))) return;
@@ -166,10 +192,10 @@ export function bookPage(doc: Document) {
     /^(?:Play |Listen to )?(?:a )?(sample|trailer|preview)$/i.test(button.getAttribute('aria-label') || label(button)));
   const sample = !author && samples.length === 1 ?
     (samples[0].getAttribute('aria-label') || label(samples[0])).split(' ').pop()?.toLowerCase() : '';
-  let budget = 30000 - JSON.stringify(authors).length * 3;
+  let budget = 26000 - escapedSize(authors);
   const rows = [];
   for (const {item} of entries) {
-    budget -= JSON.stringify(item).length * 3;
+    budget -= escapedSize(item) + 1;
     if (budget < 0) break;
     rows.push(item);
   }
@@ -205,7 +231,7 @@ export function bookLibrary(doc: Document, owner: string, ownerOf: (doc: Documen
   const {header, region, entries} = page;
   const bound = header.getAttribute('data-uri') || links(header).some(a => pathOf(a.pathname) === page.path);
   const rows: {key: string; value: Record<string, string | boolean>}[] = [];
-  let budget = 36000;
+  let budget = 27000;
   for (const {link, item} of entries) {
     const row = link.closest(rowSelector);
     const scoped = bound && row && region?.contains(row) &&
@@ -215,9 +241,10 @@ export function bookLibrary(doc: Document, owner: string, ownerOf: (doc: Documen
       Array.from(row.querySelectorAll('[aria-label="Locked"],[aria-label="Unavailable"]')).some(visible)));
     const value = {title: item.title, destination: item.path, kind: item.path.split('/')[1], source: 'page',
       section: 'Chapters', heading: page.title, chapter: true, progress, unavailable};
-    budget -= JSON.stringify(value).length * 3;
+    const entry = {key: page.path + item.path, value};
+    budget -= encoder.encode(JSON.stringify(entry)).length + 1;
     if (budget < 0) break;
-    rows.push({key: page.path + item.path, value});
+    rows.push(entry);
   }
   return ownerOf(doc) === owner ? rows : [];
 }
