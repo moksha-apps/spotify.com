@@ -16,6 +16,7 @@ const pairs = [
   ['Save to Your Library', 'Remove from Your Library'],
   ['Add to Liked Songs', 'Remove from Liked Songs'],
   ['Save to Your Episodes', 'Remove from Your Episodes'],
+  ['Make collaborator', 'Remove as collaborator'], ['Pin folder', 'Unpin folder'],
   ['Follow', 'Unfollow'], ['Pin', 'Unpin'], ['Pin playlist', 'Unpin playlist'],
   ['Make public', 'Make private'], ['Mark as played', 'Mark as unplayed'],
   ['Exclude from your taste profile', 'Include in your taste profile'],
@@ -29,7 +30,7 @@ const normalize = (path: string) => path.replace(/^\/intl-[a-z-]+\//, '/').repla
 function pathOf(a: HTMLAnchorElement) {
   if (a.origin !== site || a.username || a.password || !drawn(a)) return '';
   const path = normalize(a.pathname);
-  return /^\/(?:(?:track|episode|show|artist|album|playlist)\/[a-zA-Z0-9]{22}|user\/[a-zA-Z0-9_.-]{1,128})$/.test(path)
+  return /^\/(?:(?:track|episode|show|artist|album|playlist|folder)\/[a-zA-Z0-9]{22}|user\/[a-zA-Z0-9_.-]{1,128})$/.test(path)
     && !path.endsWith('/..') && !path.endsWith('/.') ? path : '';
 }
 
@@ -123,6 +124,7 @@ function privateSession(doc: Document, owner: string): Choice | undefined {
 }
 
 function scan(doc: Document, owner: string) {
+  if (doc.defaultView?.navigator.onLine === false) return [];
   const { page, header, bound, owned, title } = entity(doc, owner);
   const privacy = privateSession(doc, owner);
   const choices: Choice[] = privacy ? [privacy] : [];
@@ -154,6 +156,9 @@ function scan(doc: Document, owner: string) {
     for (const [yes, no] of pairs) {
       const button = unique(controls.filter(b => b.label === yes || b.label === no));
       if (!button || inline || inQueue) continue;
+      if (yes === 'Make collaborator' && (!owned || !path.startsWith('/user/') || path === '/user/' + owner ||
+          !scope.closest('[data-testid="playlist-collaborators"]'))) continue;
+      if (yes === 'Pin folder' && !path.startsWith('/folder/')) continue;
       if (yes === 'Make public' && (!owned || scope !== header)) continue;
       if (yes === 'Follow' && (!/^\/(artist|show|user)\//.test(path) || path === '/user/' + owner)) continue;
       if ((yes === 'Mark as played' || yes === 'Save to Your Episodes') && !path.startsWith('/episode/')) continue;

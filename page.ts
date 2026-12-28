@@ -1,7 +1,7 @@
 import { actionReader } from './actions';
 import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
 import { pauseLocal, playback } from './playback';
-import { currentOwner, landing, visibleCollection } from './collection';
+import { currentOwner, landing, listPreview, visibleCollection } from './collection';
 import { definePageModule, feed, value, list, startAgent } from '@moksha/page';
 
 function text(node: Element | null): string {
@@ -126,13 +126,8 @@ function freshList(doc: Document, container: Element): boolean {
 function playerSearch(body: Element) {
   const doc = body.ownerDocument;
   if (doc.location.origin !== 'https://open.spotify.com') return { payload: '' };
-  const path = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/');
-  const list = searchList(body);
-  if (list) freshList(doc, list);
-  if (searchRoute(path) && (searchRoute(path)?.term || searchInput(body))) return results(body, true);
-  const root = /^\/search\/?$/.test(path);
-  return { payload: JSON.stringify({ player: true, searchRoot: root && !list,
-    reset: /^\/search(?:\/|$)/.test(path) && (!root || !!list) }) };
+  if (!searchRoute(doc.location.pathname)) return { payload: '' };
+  return results(body, true);
 }
 
 // Read public discography and Popular track links only. An artist page may also show private recommendations.
@@ -263,14 +258,14 @@ function results(body: Element, returning = false) {
   const location = body.ownerDocument.location;
   if (location.origin !== 'https://open.spotify.com') return { payload: '' };
   const route = searchRoute(location.pathname);
+  const result = route && searchSnapshot(body);
   if (route) {
-    const result = searchSnapshot(body);
     if (result?.hits.length) return { payload: JSON.stringify(result) };
-    if (!route.term && !result) return { payload: JSON.stringify({ ready: true, searchRoot: true }) };
+    if (!route.term && !result) return { payload: JSON.stringify({ ready: true }) };
     if (route.kind !== 'album' && route.kind !== 'track') {
       const notice = searchNotice(body);
       const state = result ?? { term: route.term, kind: route.kind, filters: [] };
-      return { payload: JSON.stringify({ ...state, hits: undefined, ...(notice ? { notice } : { pending: 'rows' }) }) };
+      return { payload: JSON.stringify({ ...state, matched: !!result, hits: undefined, ...(notice ? { notice } : { pending: 'rows' }) }) };
     }
   }
   if (!route) {
@@ -297,7 +292,9 @@ function results(body: Element, returning = false) {
   }
   if (normalizedTerm(input) !== normalizedTerm(term)) return { payload: JSON.stringify({ term, kind, pending: 'input' }) };
   const container = searchList(body);
-  const waiting = (pending: string) => ({ payload: JSON.stringify({ term, kind, pending }) });
+  const waiting = (pending: string) => ({ payload: JSON.stringify({
+    term, kind, pending, matched: !!result, filters: result?.filters,
+  }) });
   if (!container) {
     if (page?.querySelector('a[href*="/search/song/"]')) return waiting('route');
     if (page?.querySelector('[data-testid="track-row"],a[href*="/track/"]')) return waiting('mixed');
@@ -351,14 +348,21 @@ function collectionFeed(publicHome: boolean, editing = false) {
         const owner = publicHome ? false : currentOwner(doc);
         const address = doc.location.href;
         let previous = '';
+        let preview: ReturnType<typeof listPreview> = [];
         let timer: number | undefined;
         function publish() {
           timer = undefined;
           if (signal.aborted) return;
-          const rows = (publicHome || (owner && owner === currentOwner(doc))) && address === doc.location.href
-            ? editing ? actions.options(doc).map(value => ({ key: value.token, value }))
-              : visibleCollection(doc, publicHome) : [];
-          const snapshot = publicHome && !rows.length && address === doc.location.href
+          const valid = (publicHome || (owner && owner === currentOwner(doc))) && address === doc.location.href;
+          const offline = !publicHome && !window.navigator.onLine;
+          if (!valid) preview = [];
+          const items = valid && !offline && !editing ? visibleCollection(doc, publicHome) : [];
+          const rows = valid && !offline && editing
+            ? actions.options(doc).map(value => ({ key: value.token, value })) : items;
+          if (valid && !offline && !publicHome && !editing) preview = listPreview(items);
+          const snapshot = offline && valid && !editing
+            ? preview.length ? preview : [{ key: 'offline', value: { offline: true } }]
+            : publicHome && !rows.length && address === doc.location.href
             ? [{ key: 'landing', value: { landing: landing(doc) } }] : rows;
           const next = JSON.stringify(snapshot);
           if (next === previous) return;
@@ -370,7 +374,11 @@ function collectionFeed(publicHome: boolean, editing = false) {
         });
         observer.observe(doc, { subtree: true, childList: true, attributes: true,
           attributeFilter: ['href', 'hidden', 'aria-hidden', 'aria-disabled', 'aria-label', 'aria-rowcount', 'aria-rowindex', 'aria-checked', 'aria-expanded', 'aria-current', 'data-playing', 'disabled', 'src', 'data-testid'] });
+        window.addEventListener('online', publish);
+        window.addEventListener('offline', publish);
         signal.addEventListener('abort', () => {
+          window.removeEventListener('online', publish);
+          window.removeEventListener('offline', publish);
           observer.disconnect();
           window.clearTimeout(timer);
         }, {once: true});

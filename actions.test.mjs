@@ -271,3 +271,56 @@ test('only visible, exact and reversible episode controls qualify', () => {
   item.link.pathname = song;
   assert.deepEqual(f.reader.options(f.doc), []);
 });
+
+test('collaboration changes require an owned list, another person and a matching collaborator region', () => {
+  const f = fixture();
+  const person = f.add('/user/member', 'Make collaborator');
+  assert.deepEqual(f.reader.options(f.doc), []);
+  const closest = person.row.closest;
+  person.row.closest = s => s.includes('playlist-collaborators') ? person.row : closest(s);
+  const { plan } = f.plan('Make collaborator');
+  f.creator.pathname = '/user/not-owner';
+  assert.equal(plan.guard(person.button), false);
+  f.creator.pathname = '/user/owner';
+  assert.ok(plan.guard(person.button));
+  person.labels['aria-label'] = 'Remove as collaborator';
+  assert.ok(plan.until());
+  person.link.pathname = '/user/owner';
+  assert.deepEqual(f.reader.options(f.doc), []);
+});
+
+test('a group of saves cannot continue through connection loss, an owner switch or a reused row', () => {
+  const f = fixture();
+  const first = f.add(song, 'Add to Liked Songs');
+  const second = f.add(other, 'Add to Liked Songs');
+  const options = f.reader.options(f.doc);
+  assert.equal(options.length, 2);
+  const make = index => f.reader.plan({ document: f.doc }, { token: options[index].token,
+    target: 'item' + index, submissionId: 'submission' + index, attemptId: 'attempt' + index });
+  const plan = make(0);
+  assert.ok(plan.guard(first.button));
+  first.labels['aria-label'] = 'Remove from Liked Songs';
+  assert.ok(plan.until());
+  f.doc.defaultView = { navigator: { onLine: false } };
+  assert.deepEqual(f.reader.options(f.doc), []);
+  assert.throws(() => make(1));
+  f.doc.defaultView.navigator.onLine = true;
+  const next = make(1);
+  f.doc.owner = 'new-owner';
+  assert.equal(next.guard(second.button), false);
+  f.doc.owner = 'owner';
+  second.link.pathname = song;
+  assert.equal(next.guard(second.button), false);
+});
+
+test('folder pins need a real folder link and the opposite control', () => {
+  const f = fixture();
+  const item = f.add(song, 'Pin folder');
+  assert.deepEqual(f.reader.options(f.doc), []);
+  item.link.pathname = '/folder/' + 'F'.repeat(22);
+  const { plan } = f.plan('Pin folder');
+  assert.ok(plan.guard(item.button));
+  assert.equal(plan.until(), false);
+  item.labels['aria-label'] = 'Unpin folder';
+  assert.ok(plan.until());
+});

@@ -35,7 +35,35 @@ private data class Entry(
         album, duration, date, time, venue, if (current) "Now playing" else "", if (unavailable) "Unavailable" else "").filter { it.isNotBlank() }.joinToString(" · ")
 }
 
-internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|playlist|concert)/[a-zA-Z0-9]{22}|user/(?![.]{1,2}(?:/|$))[a-zA-Z0-9_.-]{1,128}(?:/following|/followers)?|collection/(?:tracks|episodes)|genre/[a-zA-Z0-9_-]{1,80})")
+internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|playlist|concert|folder)/[a-zA-Z0-9]{22}|user/(?![.]{1,2}(?:/|$))[a-zA-Z0-9_.-]{1,128}(?:/following|/followers)?|collection/(?:tracks|episodes)|genre/[a-zA-Z0-9_-]{1,80})")
+
+internal data class ReadingRow(
+    val title: String, val byline: String, val art: String, val heading: String,
+)
+
+@Composable private fun ReadingList(rows: List<ReadingRow>, offline: Boolean, back: () -> Unit) {
+    var term by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Title(rows.firstOrNull()?.heading?.ifBlank { "Your Library" } ?: "Your Library", size = 18)
+        Note(if (offline) "Offline · Read only" else "Saved for this session · Read only")
+        Note("Only loaded items and covers in memory are available. No audio is saved.")
+        if (!offline) Link("Back to live list", back)
+        if (rows.isNotEmpty()) FilterField(term, "Search this list") { term = it }
+        LazyColumn(Modifier.weight(1f)) {
+            if (rows.isEmpty()) item { Note("Reconnect to load your list.") }
+            items(rows.filter { it.title.contains(term.trim(), true) || it.byline.contains(term.trim(), true) }) { row ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Cover(row.art, 48.dp, cachedOnly = true)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        BasicText(row.title, style = TextStyle(colors.ink, 15.sp, FontWeight.Bold))
+                        Note(row.byline)
+                    }
+                }
+            }
+        }
+    }
+}
 
 internal class CollectionFilters {
     var owner: String? = null
@@ -45,6 +73,7 @@ internal class CollectionFilters {
     var category by mutableStateOf("All")
     var order by mutableStateOf("Site order")
     var layout by mutableStateOf("List")
+    var reading by mutableStateOf(emptyList<ReadingRow>())
     var pins by mutableStateOf(emptySet<String>())
     var scroll = LazyListState()
     var homeScroll = LazyListState()
@@ -59,6 +88,7 @@ internal class CollectionFilters {
         category = "All"
         order = "Site order"
         layout = "List"
+        reading = emptyList()
         pins = emptySet()
         scroll = LazyListState()
         homeScroll = LazyListState()
@@ -177,12 +207,16 @@ internal class CollectionFilters {
     var selected by remember(attempt) { mutableStateOf<Entry?>(null) }
     var verified by remember(attempt) { mutableStateOf<String?>(null) }
     var undo by remember(attempt) { mutableStateOf<Set<String>?>(null) }
+    var disconnected by remember(attempt) { mutableStateOf(false) }
+    var preview by remember(attempt) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(session, attempt) {
         val work = coroutineContext.job
         var epoch: String? = null
         fun clear() {
             filters.bind(null)
+            disconnected = false
+            preview = false
             entries = emptyList()
             selected = null
             verified = null
@@ -220,7 +254,21 @@ internal class CollectionFilters {
                             clear()
                             status = "Spotify stopped updating this page. Check your connection and try again."
                         } else if (state is FeedState.Rows && !state.cached && verified == owner) {
-                            val landing = state.items.firstOrNull()?.value?.optString("landing").orEmpty()
+                            val top = state.items.firstOrNull()?.value
+                            disconnected = owner != null && top?.optBoolean("offline") == true
+                            if (disconnected) {
+                                selected = null
+                                entries = emptyList()
+                                val rows = state.items.mapNotNull { item ->
+                                    val row = item.value
+                                    if (!row.optBoolean("offline") || row.optString("title").isBlank()) null
+                                    else ReadingRow(row.getString("title"), row.optString("artist").ifBlank { row.optString("kind") },
+                                        row.optString("art"), row.optString("heading"))
+                                }
+                                if (!home && filters.reading.isEmpty() && rows.isNotEmpty()) filters.reading = rows
+                                return@collect
+                            }
+                            val landing = top?.optString("landing").orEmpty()
                             if (home && owner == null && landing.isNotBlank()) {
                                 deadline.cancel()
                                 status = when (landing) {
@@ -257,6 +305,10 @@ internal class CollectionFilters {
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { clear() }
     }
+    if (!home && verified != null && (disconnected || preview)) {
+        ReadingList(filters.reading, disconnected) { preview = false }
+        return
+    }
     selected?.let { target ->
         Dialog(onDismissRequest = { selected = null }) {
             Column(Modifier.background(colors.bar, colors.shape).verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -287,6 +339,8 @@ internal class CollectionFilters {
                 }
                 if (collectionPath.matches(target.creatorLink)) Link("Open artist in Spotify") { resolve(false, target.creatorLink) }
                 if (collectionPath.matches(target.albumLink)) Link("Open album in Spotify") { resolve(false, target.albumLink) }
+                if (target.kind == "folder") Note("Open the folder, then return to Library for its playlists and subfolders. Use Spotify’s menu to move or rename it.")
+                if (target.kind == "user" && target.creator == "Collaborator") Note("Check this person’s role in Page actions. Use Spotify's playlist menu for invitations.")
                 if (target.kind == "track") Note("For credits, radio or adding to a playlist, open the track menu in Spotify.")
                 if (target.kind == "playlist") Note(if (target.owned)
                     "Open this playlist for edits, artwork, invitations or moving it. Return to Library to manage loaded tracks."
@@ -325,6 +379,18 @@ internal class CollectionFilters {
             }
         }
         if (home && profile != null) Link("Profile and following") { profilePrompt = true }
+        if (!home && verified != null) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            if (entries.any { it.queueGroup.isBlank() && it.kind != "user" }) Link("Keep list for this session") {
+                filters.reading = entries.filter { it.queueGroup.isBlank() && it.kind != "user" }.map {
+                    ReadingRow(it.title, it.subtitle, it.art, it.heading)
+                }
+                preview = true
+            }
+            if (filters.reading.isNotEmpty()) {
+                Link("Read saved list") { preview = true }
+                Link("Forget list") { filters.reading = emptyList() }
+            }
+        }
         if (first == null) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 if (home) {
@@ -376,7 +442,10 @@ internal class CollectionFilters {
             val position = if (home) filters.homeScroll else filters.scroll
             Note(if (home) "Loaded items only" else "Loaded items only · Pins last for this session")
             FilterField(filters.term, if (concerts) "Find an artist" else "Find by name, album or creator") { filters.term = it }
-            val kinds = remember(entries) { entries.map { it.kind }.distinct() + listOfNotNull("Mine".takeIf { entries.any { it.owned } }) }
+            val kinds = remember(entries) {
+                entries.map { it.kind }.distinct() + listOfNotNull("Mine".takeIf { entries.any { it.owned } },
+                    "Collaborators".takeIf { entries.any { it.kind == "user" && it.creator == "Collaborator" } })
+            }
             val active = filters.category.takeIf { it in kinds } ?: "All"
             if (kinds.size > 1) Choices(listOf("All") + kinds, active) { filters.category = if (active == it) "All" else it }
             val dates = remember(entries) { entries.map { it.date }.filter { it.isNotBlank() }.distinct().sorted() }
@@ -405,7 +474,7 @@ internal class CollectionFilters {
             }
             val matches = remember(entries, filters.term, active, filters.order, filters.pins, day, filters.place) {
                 val term = filters.term.trim()
-                val rows = entries.filter { (active == "All" || it.kind == active || (active == "Mine" && it.owned)) &&
+                val rows = entries.filter { (active == "All" || it.kind == active || (active == "Mine" && it.owned) || (active == "Collaborators" && it.kind == "user" && it.creator == "Collaborator")) &&
                     (!concerts || (it.venue.contains(filters.place.trim(), true) && (day == "All dates" || it.date == day))) &&
                     (it.title.contains(term, true) || it.creator.contains(term, true) || it.album.contains(term, true)) }
                 if (first.queueGroup.isNotBlank()) return@remember rows

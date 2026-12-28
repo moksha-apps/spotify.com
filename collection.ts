@@ -63,7 +63,9 @@ export function visibleCollection(doc: Document, publicHome = false) {
   if ((profile || concerts || path === '/recently-played' || path === '/content-feed') && !publicHome && !owner) return [];
   const panel = owner && doc.querySelector('[data-testid="queue-panel"],[data-testid="queue-page"]');
   const queue = panel && visible(panel) ? panel : null;
-  const library = /^\/collection(?:\/[a-z-]+)?\/?$/.test(path);
+  const folderPage = /^\/folder\/[a-zA-Z0-9]{22}\/?$/.test(path);
+  if (folderPage && !owner) return [];
+  const library = folderPage || /^\/collection(?:\/[a-z-]+)?\/?$/.test(path);
   const detail = /^\/(?:playlist|show|artist)\/[A-Za-z0-9]{22}\/?$/.test(path);
   if (!topics && !queue && !library && !detail && !profile && !concerts && !['/', '/content-feed', '/recently-played', '/search'].includes(path)) return [];
   const main = doc.querySelector('main,[role="main"]');
@@ -72,7 +74,7 @@ export function visibleCollection(doc: Document, publicHome = false) {
     profile[2] === 'followers' ? 'Followers' : 'Profile') : path === '/recently-played' ? 'Recently played' :
     path === '/content-feed' ? 'What’s new' : '';
   const header = detail && !queue ? main.querySelector('[data-testid="entity-header"]') : null;
-  const heading = queue ? 'Queue' : clean(header?.querySelector('h1')?.textContent);
+  const heading = queue ? 'Queue' : clean((folderPage ? main : header)?.querySelector('h1')?.textContent);
   const author = header?.querySelector<HTMLAnchorElement>('a[data-testid="creator-link"]');
   const byline = author && author.origin === origin && visible(author) ? clean(author.innerText) : '';
   const headerArt = header?.querySelector<HTMLImageElement>('img');
@@ -84,21 +86,28 @@ export function visibleCollection(doc: Document, publicHome = false) {
   const occurrences = new Map<string, number>();
   let budget = 36000;
   const playlist = main.querySelector('[data-testid="playlist-tracklist"]');
-  if (!queue && path.startsWith('/playlist/') && (!playlist || !visible(playlist))) return [];
-  const source = queue ?? (playlist && path.startsWith('/playlist/') ? playlist : main);
-  const anchors = source.querySelectorAll<HTMLAnchorElement>('a[href]');
+  const isPlaylist = path.startsWith('/playlist/');
+  const people = isPlaylist && owner && !queue ? main.querySelector('[data-testid="playlist-collaborators"]') : null;
+  const source = queue ?? (isPlaylist ? playlist : main);
+  const links = (node: Element | null, max: number) => node && visible(node) ?
+    Array.prototype.slice.call(node.querySelectorAll<HTMLAnchorElement>('a[href]'), 0, max) as HTMLAnchorElement[] : [];
+  const contributors = links(people, 20);
+  const anchors = [...contributors, ...links(source, 400)];
   for (let i = 0; i < Math.min(anchors.length, 400) && entries.length < 100; i++) {
     const anchor = anchors[i];
     if (anchor.origin !== origin || anchor.username || anchor.password || !visible(anchor) ||
         (!queue && anchor.closest('nav,aside,footer,[role="dialog"],[data-testid="npv-container"],[data-testid="playlist-inline-curation-loaded-results"]'))) continue;
     const match = route.exec(anchor.pathname);
+    const folder = library && owner && /^\/(?:intl-[a-z-]+\/)?folder\/[a-zA-Z0-9]{22}\/?$/.test(anchor.pathname);
+    const member = i < contributors.length;
     const event = concerts && /^\/(?:intl-[a-z-]+\/)?concert\/([a-zA-Z0-9]{22})\/?$/.exec(anchor.pathname);
     const person = owner && /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})(?:\/(following|followers))?\/?$/.exec(anchor.pathname);
-    if (queue ? !match : concerts ? !event : !match && !person) continue;
+    if (queue ? !match : concerts ? !event : !match && !person && !folder) continue;
+    if (member && (!person || person[2])) continue;
     if (person && (['.', '..'].includes(person[1]) || (person[2] && person[1] !== owner))) continue;
     if (publicHome && match?.[3]) continue;
     if (path === '/search' && !match?.[4]) continue;
-    if ((queue || path.startsWith('/playlist/')) && !['track', 'episode'].includes(match?.[1] ?? '')) continue;
+    if (!member && (queue || isPlaylist) && !['track', 'episode'].includes(match?.[1] ?? '')) continue;
     if (profile?.[2] && !person && match?.[1] !== 'artist') continue;
     const parent = anchor.closest('[data-testid="track-row"],[role=row],[role=group],[data-testid="card-container"],[data-testid="concert-card"],[data-testid="event-card"]');
     if (parent && groups.has(parent)) continue;
@@ -125,7 +134,7 @@ export function visibleCollection(doc: Document, publicHome = false) {
     const release = card.querySelector<HTMLAnchorElement>('a[href*="/album/"]');
     const linked = (a: HTMLAnchorElement | null) => a && a !== anchor && a.origin === origin && !a.username &&
       !a.password && route.test(a.pathname) && visible(a) ? a.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') : '';
-    const value = { title, destination, kind, artist, art, venue, time, activity: queue ? '' : activity, heading, queueGroup,
+    const value = { title, destination, kind, artist: member ? 'Collaborator' : artist, art, venue, time, activity: queue ? '' : activity, heading, queueGroup,
       byline: entries.length ? '' : byline, cover: entries.length ? '' : cover, details: entries.length ? '' : details,
       creatorLink: linked(creator), albumLink: linked(release), album: linked(release) ? clean(release?.innerText) : '',
       owned: !!owner && !!creator && creator.origin === origin && !creator.username && !creator.password &&
@@ -145,4 +154,14 @@ export function visibleCollection(doc: Document, publicHome = false) {
     entries.push({ key: destination + ':' + count, value });
   }
   return entries;
+}
+
+// Keep an offline preview in memory for this verified browser document only.
+// No website controls, user profile paths or queue entries survive in the copy.
+export function listPreview(rows: ReturnType<typeof visibleCollection>) {
+  return rows.filter(({ value }) => !value.queueGroup && value.kind !== 'user' &&
+    (value.source === 'library' || value.source === 'page')).map(({ value }, index) => ({
+      key: 'offline-' + index, value: { offline: true, title: value.title, artist: value.artist, art: value.art, kind: value.kind,
+        duration: value.duration, heading: value.heading, explicit: value.explicit },
+    }));
 }

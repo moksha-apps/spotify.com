@@ -407,3 +407,51 @@ test('public Browse shows only genre links and excludes recent items', () => {
   doc.location.pathname = '/genre/focus';
   assert.deepEqual(visibleCollection(doc, true).map(x => x.value.destination), ['/track/' + id]);
 });
+
+import { listPreview } from './collection.ts';
+
+test('offline reading keeps only display fields, never actions, profile paths or the queue', () => {
+  const track = node({ pathname: '/track/' + id, innerText: 'Saved song' });
+  const doc = accountPage([track], '/collection/tracks');
+  const rows = visibleCollection(doc);
+  const original = rows[0].value;
+  assert.ok(original.profile);
+  const preview = listPreview([...rows, { key: 'person', value: { ...original, kind: 'user' } },
+    { key: 'queue', value: { ...original, queueGroup: 'Next in queue' } }]);
+  assert.equal(preview.length, 1);
+  assert.equal(preview[0].value.title, 'Saved song');
+  assert.equal(preview[0].value.offline, true);
+  for (const field of ['destination', 'profile', 'current', 'owned', 'creatorLink']) {
+    assert.equal(field in preview[0].value, false);
+  }
+  assert.deepEqual(listPreview(visibleCollection(page([track]), true)), []);
+});
+
+test('a nested folder only exposes actual Spotify children under account proof', () => {
+  const folder = node({ pathname: '/folder/' + 'B'.repeat(22), innerText: 'Nested' });
+  const list = node({ pathname: '/playlist/' + id, innerText: 'Mix' });
+  const doc = accountPage([folder, list, { ...folder, origin: 'https://example.invalid' }], '/folder/' + id);
+  assert.deepEqual(visibleCollection(doc).map(row => row.value.kind), ['folder', 'playlist']);
+  doc.querySelectorAll = () => [];
+  assert.deepEqual(visibleCollection(doc), []);
+  assert.deepEqual(visibleCollection(page([folder]), true), []);
+});
+
+test('a playlist projects only members from its collaborator region', () => {
+  const member = node({ pathname: '/user/guest', innerText: 'Collaborator' });
+  const doc = accountPage([member], '/playlist/' + id);
+  const main = doc.querySelector('main');
+  const region = node({ querySelectorAll: () => [member, { ...member, pathname: '/album/' + id }] });
+  main.querySelector = s => s.includes('playlist-collaborators') ? region : null;
+  assert.deepEqual(visibleCollection(doc).map(row => row.value.artist), ['Collaborator']);
+  doc.querySelectorAll = () => [];
+  assert.deepEqual(visibleCollection(doc), []);
+});
+
+test('ambiguous visible search inputs cannot confirm an otherwise matching route', () => {
+  const { body, input } = phoneSearch('/search/Science%20podcasts', 'Science podcasts');
+  body.querySelectorAll = () => [input, node({ value: 'Other' })];
+  assert.equal(searchSnapshot(body), undefined);
+  body.querySelectorAll = () => [input, node({ value: 'Other', getClientRects: () => [] })];
+  assert.equal(searchSnapshot(body).hits.length, 1);
+});

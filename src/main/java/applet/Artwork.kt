@@ -131,11 +131,11 @@ internal class Artwork {
 
 internal val LocalArtwork = staticCompositionLocalOf<Artwork> { error("Missing profile artwork store") }
 
-@Composable internal fun Cover(id: String, size: Dp, expandable: Boolean = false) {
+@Composable internal fun Cover(id: String, size: Dp, expandable: Boolean = false, cachedOnly: Boolean = false) {
     val store = LocalArtwork.current
     val surface = Modifier.size(size).clip(RoundedCornerShape(6.dp)).background(colors.tile)
-    key(store, id) {
-        val bitmap by produceState(store.cached(id)) { if (value == null) value = store.load(id) }
+    key(store, id, cachedOnly) {
+        val bitmap by produceState(store.cached(id)) { if (!cachedOnly && value == null) value = store.load(id) }
         val ready = bitmap
         if (ready == null) Box(surface)
         else if (!expandable) Image(ready.asImageBitmap(), null, surface, contentScale = ContentScale.Crop)

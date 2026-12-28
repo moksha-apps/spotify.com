@@ -146,6 +146,10 @@ class MainActivity : ComponentActivity() {
                 busy = false
                 watchAlbum(client)
                 client.onSignal { signal ->
+                    if (signal is SessionSignal.Account && signal.context == "main" && !signal.verified && session === client) {
+                        filters.bind(null)
+                        homeFilters.bind(null)
+                    }
                     if (signal is SessionSignal.Website && signal.context == "browse" &&
                         signal.visible && session === client) {
                         collectionOpen = false

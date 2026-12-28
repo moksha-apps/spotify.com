@@ -28,7 +28,7 @@ export function searchInput(body: Element) {
     'input[data-testid="search-input"],input[role="searchbox"],input[type="search"],input[role="combobox"][aria-label*="search" i],input[placeholder*="want to" i]');
   const visible = Array.from(fields).filter(field => field.getClientRects().length &&
     !field.closest('[hidden],[inert],[aria-hidden=true],[role=dialog]'));
-  return visible.length === 1 ? visible[0].value.trim() : undefined;
+  return visible.length === 1 ? visible[0].value.trim() : visible.length > 1 ? '' : undefined;
 }
 
 function identity(body: Element) {

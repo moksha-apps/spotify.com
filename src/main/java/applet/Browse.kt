@@ -526,7 +526,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 feed.states.first { state ->
                     if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
                     val row = (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value
-                    row != null && accepts(row, page.term) && (row.has("hits") || (row.optJSONArray("filters")?.length() ?: 0) > 0)
+                    row != null && accepts(row, page.term) && (row.has("hits") || row.optBoolean("matched"))
                 }
             }
             true
@@ -974,7 +974,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 Choices(groups, active) { category = it; scroll.requestScrollToItem(0) }
             Spacer(Modifier.height(10.dp))
             if (current == null && recognized && (failed || checkingReturn)) {
-                Note("Spotify found results for “" + query.trim() + "”. Open the results there or choose a filter.")
+                Note("Spotify opened “" + query.trim() + "”. View the results there or choose a filter.")
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     Action("View results") {
                         request?.cancel()
@@ -990,7 +990,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             }
             if (!checkingReturn && !recognized && current == null && (failed || loading) && query.trim() !in setOf("", ".", "..")) {
                 if (confirmOpen) {
-                    BasicText("Opening search in Spotify reloads the player and can stop playback.",
+                    BasicText("Opening search in Spotify can reload the player and stop playback.",
                         style = TextStyle(quiet, 15.sp))
                     Row {
                         Action("Cancel") { confirmOpen = false }

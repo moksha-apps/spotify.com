@@ -14,6 +14,9 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [x] ✅ Render verified recent plays, updates, profiles, followers and following on Home after a site visit. Read the current profile link only under independent account proof.
 - [x] ✅ Read concert links on Spotify concert pages. Filter the loaded events by artist, venue and date. Show available time and venue before the ticket handoff.
 - [x] ✅ Search loaded Library items by name, release or creator. Offer type and ownership filters, four layouts, session pins with Undo and sorting by name, creator, album, duration or date.
+- [x] ✅ Read the loaded list and cached covers in memory during a disconnect while the document still proves the account. Keep one read-only list for the current session and clear it on proof loss.
+- [x] ✅ Follow linked folders and subfolders. Read named collaborators on playlist pages. Require the owner and an unambiguous member for direct role changes.
+- [x] ✅ In Page actions, review up to 20 matching likes, saves or episode changes. Stop between items, on lost proof or at the first unconfirmed change. Review each receipt independently.
 - [x] ✅ Show available playlist artwork, title, creator, summary and current row. Jump to the playing item and follow linked artists and albums.
 - [x] ✅ Offer Page actions and item management for a verified account. Confirm recognized save, like, pin, follow, taste, hide, episode and alert changes. Offer Undo only for an available inverse.
 - [x] ✅ Require matching owner, playlist header and complete order for inline Add, single removal and adjacent moves. Refuse duplicate recordings and incomplete lists. Gate visibility changes on ownership. Exclude recommendations when the playlist grid is missing.
@@ -38,10 +41,10 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 ### Items, Library and playlists
 
 - [ ] Support overflow-only commands when a menu identifies its own target. The current native commands require named controls scoped to a visible item or header. Use Spotify for radio, credits, reporting, recent removal and playlist selection.
-- [ ] Add saved folder trees, folder moves, playlist and Blend creation, contributor management and invitation review. Create currently opens Spotify's Library. Choosing Playlist there can create a list immediately.
-- [ ] Support bulk Liked Songs and playlist changes, duplicate selection and drag ordering once individual occurrences and the full list can be proved. Do not infer a duplicate from a track ID alone.
+- [ ] Add folder moves, playlist and Blend creation, role menus and invitation review when Spotify provides unambiguous targets. Create currently opens Spotify's Library. Choosing Playlist there can create a list immediately.
+- [ ] Support removing several playlist occurrences, duplicate selection and drag ordering once individual occurrences and the full list can be proved. Do not infer a duplicate from a track ID alone.
 - [ ] Add owned playlist name, description and photo editing, move, deletion and non-owner copy. Verify the confirmation dialog belongs to the correct playlist. Check the proposed 90-day recovery period.
-- [ ] Add offline list and cover reading with owner isolation. The memory cache is not offline storage. Never download songs. Confirm custom order, site recency and any four-pin limit separately.
+- [ ] For offline reading across restarts, require an encrypted owner cache and fresh proof. Current list and cover copies end with the session. Never download songs. Confirm custom order, site recency and any four-pin limit separately.
 
 ### Artists, spoken audio and playback
 
@@ -63,6 +66,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [ ] Check theme and text size after restart and profile switching. Verify settings from a failed startup and switch browsers with a compatible installation. Check WebView protected playback separately.
 - [ ] Check live Home shelves, manual account recovery, Create handoffs and first search after a slow response. A guest Jazz search timed out on an earlier emulator build. On Samsung, mixed search opened a blank field and a manually completed search was missed on return. Verify both query paths and return with the Podcasts & Shows filter.
 - [ ] Check every search category, suggestions, removals and Back. Verify duplicate row identity, episode sorting, creator and ownership filters, all layouts and Undo.
+- [ ] Disconnect while reading a verified list, then reconnect and change accounts. Verify that the old list stays hidden after proof loss. Check nested folder navigation, collaborator controls and stopping a group of changes partway through.
 - [ ] Check mobile widget proof, the private session switch, delayed results across owner changes, loaded profile and concert pages, date and venue combinations, queue sections and playlist metadata.
 - [ ] With controlled data, verify both directions of offered commands. Interrupt after dispatch, restart, switch accounts and restore the original account. Check rejected edits and review of uncertain receipts without replay.
 - [ ] Test actual local seek, episode speed, shuffle, repeat and timer cancellation. Check the current item on automatic advance and the website handoff after a transfer.

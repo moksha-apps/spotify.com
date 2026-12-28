@@ -26,6 +26,11 @@ import java.util.UUID
 
 private data class Option(val path: String, val title: String, val label: String, val inverse: String, val token: String)
 
+private val batchLabels = setOf(
+    "Add to Liked Songs", "Remove from Liked Songs", "Save to Your Library", "Remove from Your Library",
+    "Save to Your Episodes", "Remove from Your Episodes", "Mark as played", "Mark as unplayed",
+)
+
 private fun resource(path: String) = MessageDigest.getInstance("SHA-256")
     .digest(path.toByteArray()).joinToString("") { "%02x".format(it) }
 
@@ -66,8 +71,9 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
         }
     }
 
-    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false) {
-        if (working) return
+    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false): Boolean {
+        if (working) return false
+        var confirmed = false
         working = true
         val expected = owner
         val generation = epoch
@@ -77,8 +83,8 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
         review = false
         try {
             actionLock.withLock {
-                val scope = session.accountScope("main") ?: run { invalidate(); return }
-                if (generation != epoch || (expected != null && scope != expected)) return
+                val scope = session.accountScope("main") ?: run { invalidate(); return false }
+                if (generation != epoch || (expected != null && scope != expected)) return false
                 owner = scope
                 val stored = withContext(Dispatchers.IO) { prefs.getString(scope, null)?.let { JSONObject(it) } }
                 requireOwner(scope, generation)
@@ -108,16 +114,16 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
                     }
                 } else {
                     blocked = false
-                    return
+                    return false
                 }
                 requireOwner(scope, generation)
                 when (status) {
                     null -> message = "No change recorded. Check Spotify before trying again."
-                    "dispatched" -> { message = "Waiting for Spotify. Check again shortly."; return }
+                    "dispatched" -> { message = "Waiting for Spotify. Check again shortly."; return false }
                     "uncertain" -> if (!mayReview) {
                         message = "Spotify may have made the change. Check the player before acknowledging. Nothing will be repeated."
                         review = true
-                        return
+                        return false
                     } else message = "Reviewed. No further input sent."
                     "confirmed" -> {
                         message = "Change visible on Spotify."
@@ -133,6 +139,7 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
                     session.markReviewed(key)
                 }
                 save(scope, null)
+                confirmed = status == "confirmed" && stored == null && scope == owner && generation == epoch
                 blocked = false
             }
         } catch (e: CancellationException) { throw e }
@@ -141,6 +148,7 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
         } finally {
             working = false
         }
+        return confirmed
     }
 }
 
@@ -150,6 +158,11 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
     val tasks = rememberCoroutineScope()
     var options by remember(session, path) { mutableStateOf(emptyList<Option>()) }
     var chosen by remember(session, path) { mutableStateOf<Option?>(null) }
+    var batch by remember(session, path, changes.epoch) { mutableStateOf(emptyList<Option>()) }
+    var confirming by remember(session, path, changes.epoch) { mutableStateOf(false) }
+    var running by remember(session, path) { mutableStateOf(false) }
+    var stopped by remember(session, path) { mutableStateOf(false) }
+    var completed by remember(session, path) { mutableIntStateOf(0) }
     var refresh by remember(session) { mutableIntStateOf(0) }
     val dismiss by rememberUpdatedState(close)
     LaunchedEffect(session) {
@@ -168,6 +181,8 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
     LaunchedEffect(session, changes.epoch, refresh, path) {
         options = emptyList()
         chosen = null
+        batch = emptyList()
+        confirming = false
         if (path == null && withContext(Dispatchers.IO) {
                 runCatching { changes.prefs.all.isEmpty() }.getOrDefault(false)
             }) return@LaunchedEffect
@@ -188,6 +203,11 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
                         }
                     } else emptyList()
                     chosen = chosen?.takeIf { it in options }
+                    if (!running && batch.any { it !in options }) {
+                        batch = emptyList()
+                        confirming = false
+                        changes.message = "The available items changed. Select them again."
+                    }
                 }
             }
         } catch (e: CancellationException) { throw e }
@@ -197,19 +217,69 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
         if (changes.owner != null && changes.blocked && changes.message.isNotBlank()) Note(changes.message)
         return
     }
-    Dialog(onDismissRequest = { if (!changes.working) close() }) {
+    Dialog(onDismissRequest = { if (!changes.working && !running) close() }) {
         Column(Modifier.fillMaxWidth().background(colors.bar, colors.shape).padding(18.dp)) {
             Title("Page actions")
-            if (changes.working) Note("Checking Spotify…")
+            if (running) {
+                Note("Confirmed " + completed + " of " + batch.size + ".")
+                if (!stopped) Link("Stop after this item") { stopped = true }
+            } else if (changes.working) Note("Checking Spotify…")
             else {
                 if (changes.message.isNotBlank()) Note(changes.message)
                 val pick = chosen
                 if (changes.review) Link("I checked Spotify") { tasks.launch { changes.reconcile(acknowledge = true) } }
                 if (changes.owner == null) Note("A visible account link is required. Open your account menu in Spotify and return.")
-                else if (pick != null && !changes.blocked) {
+                else if (batch.isNotEmpty() && !changes.blocked) {
+                    val label = batch.first().label
+                    Title(label, size = 18)
+                    Note(if (confirming) "Review all selected items. Changes stop at the first unconfirmed result."
+                        else "Select up to 20 items. Changes are checked one at a time.")
+                    val candidates = if (confirming) batch else options.filter { it.label == label }
+                    LazyColumn(Modifier.weight(1f, fill = false)) {
+                        items(candidates, key = { it.token }) { item ->
+                            if (confirming) Note(item.title, Modifier.padding(vertical = 6.dp))
+                            else Link((if (item in batch) "✓ " else "") + item.title) {
+                                if (item in batch) batch = batch - item
+                                else if (batch.size < 20 && batch.none { it.path == item.path }) batch = batch + item
+                            }
+                        }
+                    }
+                    if (confirming) Link("Confirm " + batch.size + " changes") {
+                        val selected = batch
+                        val account = changes.owner
+                        val epoch = changes.epoch
+                        if (!running && account != null && selected.isNotEmpty() && selected.all { it in options }) {
+                            running = true
+                            completed = 0
+                            stopped = false
+                            tasks.launch {
+                                try {
+                                    for (item in selected) {
+                                        ensureActive()
+                                        if (stopped || account != changes.owner || epoch != changes.epoch ||
+                                            item !in options || !changes.reconcile(item)) break
+                                        completed++
+                                    }
+                                    if (account == changes.owner && epoch == changes.epoch) {
+                                        val extra = if (changes.blocked) " " + changes.message else ""
+                                        changes.message = "Confirmed " + completed + " of " + selected.size + " changes." + extra
+                                        changes.undo = null
+                                    }
+                                } finally {
+                                    batch = emptyList()
+                                    confirming = false
+                                    running = false
+                                }
+                            }
+                        }
+                    } else Link("Review " + batch.size + " selected") { confirming = true }
+                    Link("Cancel selection") { batch = emptyList(); confirming = false }
+                } else if (pick != null && !changes.blocked) {
                     Note(pick.title)
                     Note(when (pick.label) {
                         "Clear queue" -> "Remove every manually queued item? You cannot undo this here."
+                        "Make collaborator" -> "This person may be able to change the playlist."
+                        "Remove as collaborator" -> "This person may lose editing access."
                         "Make public" -> "Other people may be able to see this playlist."
                         "End private session" -> "Your usual Spotify listening visibility will resume."
                         else -> "This changes Spotify for the signed-in account."
@@ -248,13 +318,18 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
                             Column {
                                 Note(option.title)
                                 Link(option.label) { chosen = option }
+                                if (path.isEmpty() && option.label in batchLabels && options.any {
+                                        it.label == option.label && it.path != option.path
+                                    }) Link("Select several") { batch = listOf(option) }
                             }
                         }
                     }
                 }
-                Link("Refresh") { refresh++ }
-                Link("Check in Spotify") { close(); visit(null) }
-                Link("Close", close)
+                if (batch.isEmpty()) {
+                    Link("Refresh") { refresh++ }
+                    Link("Check in Spotify") { close(); visit(null) }
+                    Link("Close", close)
+                }
             }
         }
     }
