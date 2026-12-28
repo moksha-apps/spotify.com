@@ -487,16 +487,12 @@ internal class CollectionFilters {
                     Title("Explore", Modifier.padding(vertical = 12.dp), 18)
                     val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "Focus", "Workout")
                     for ((index, pair) in topics.chunked(2).withIndex()) {
-                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             pair.forEachIndexed { column, topic ->
-                                Row(Modifier.weight(1f).background(colors.tile, colors.shape)
-                                    .border(1.dp, colors.line, colors.shape).clickable(role = Role.Button, onClickLabel = "Search Spotify") {
-                                        explore(topic)
-                                    }.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    TopicArt(index * 2 + column)
-                                    Text(topic, Modifier.padding(8.dp), TextStyle(colors.ink, 14.sp, FontWeight.Bold))
-                                }
+                                CategoryTile(topic, index * 2 + column,
+                                    Modifier.weight(1f).aspectRatio(1.6f)) { explore(topic) }
                             }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                     Title("On Spotify", Modifier.padding(top = 18.dp), 18)

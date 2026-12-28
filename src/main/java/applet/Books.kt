@@ -80,7 +80,8 @@ internal fun readBook(data: JSONObject, author: Boolean): BookPage {
                     if (page.rows.isEmpty()) Note("No separate links appeared. Check Spotify for the full list.")
                     else {
                         FilterField(filter, if (author) "Find a book" else "Find a chapter", update)
-                        Note(rows.size.toString() + " of " + page.rows.size + " loaded")
+                        Label(rows.size.toString() + " of " + page.rows.size + " loaded",
+                            Modifier.padding(start = 10.dp, top = 4.dp, bottom = 8.dp), colors.muted)
                     }
                 }
             }

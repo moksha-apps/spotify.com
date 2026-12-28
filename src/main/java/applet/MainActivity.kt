@@ -535,11 +535,16 @@ class MainActivity : ComponentActivity() {
                 { target = null }) { val path = links.getValue(label)
                     visit(if (collectionPath.matches(path)) PlayerPage.Entry(path) else PlayerPage.Destination(path)) }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        var more by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically) {
             Link(if (visited) "Player" else "Sign in on Spotify") { visit() }
-            Link("Page actions") { actionTarget = "" }
-            if (collectionOpen) Link("Queue") { target = "Queue" }
-            for (label in links.keys) Link(label) { target = label }
+            Link(if (more) "Fewer" else "More") { more = !more }
+            if (more) {
+                Link("Page actions") { actionTarget = "" }
+                if (collectionOpen) Link("Queue") { target = "Queue" }
+                for (label in links.keys) Link(label) { target = label }
+            }
         }
     }
 

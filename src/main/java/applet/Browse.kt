@@ -1316,9 +1316,19 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             }
                         }
                         if (query.isBlank()) item {
-                            Title("Browse", Modifier.padding(vertical = 12.dp), 18)
-                            for (topic in listOf("New releases", "Podcasts", "Audiobooks", "Focus", "Workout", "Jazz", "Sleep")) {
-                                Link(topic) { query = topic; kind = SearchKind.All; category = "All"; search() }
+                            Title("Browse all", Modifier.padding(vertical = 12.dp), 18)
+                            val topics = listOf("New releases", "Podcasts", "Audiobooks", "Focus", "Workout", "Jazz", "Sleep")
+                            topics.chunked(2).forEachIndexed { rowIndex, pair ->
+                                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    pair.forEachIndexed { column, topic ->
+                                        CategoryTile(topic, rowIndex * 2 + column,
+                                            Modifier.weight(1f).aspectRatio(1.6f)) {
+                                            query = topic; kind = SearchKind.All; category = "All"; search()
+                                        }
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
