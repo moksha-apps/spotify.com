@@ -586,6 +586,29 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
     }
 
+    fun explore(topic: String, visited: Boolean) {
+        request?.cancel()
+        clearReturn()
+        interrupted = false
+        confirmOpen = false
+        showLink = false
+        showId = null
+        show = null
+        artist = null
+        releases = null
+        album = null
+        origins.clear()
+        detail = null
+        kind = SearchKind.All
+        category = "All"
+        query = topic
+        hits = emptyList()
+        failed = false
+        loading = false
+        scroll = LazyListState()
+        if (visited) searchPlayer() else load()
+    }
+
     fun hide() {
         confirmOpen = false
         stop()
@@ -595,6 +618,11 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun stop() {
+        if (checkingReturn) {
+            request?.cancel()
+            clearReturn()
+            returnMissed = true
+        }
         if (failed) request?.cancel()
         if (!loading) return
         request?.cancel()
@@ -813,9 +841,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val recovery = if (failed || loading) Modifier.verticalScroll(rememberScrollState()) else Modifier
         Column(Modifier.fillMaxSize().safeDrawingPadding()
             .imePadding().padding(horizontal = 20.dp, vertical = 12.dp).then(recovery)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 Action(if (current != null && origins.isEmpty()) "Results" else "Back", exit)
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
                 if (current == null && !loading && !checkingReturn) Action("Podcast link") {
                     focus.clearFocus(force = true)
                     request?.cancel()

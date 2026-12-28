@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -105,6 +106,19 @@ internal val colors: Theme @Composable get() = LocalTheme.current
                     val radial = Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat())
                     drawLine(tint, center + radial * (8 * unit), center + radial * (10 * unit), stroke * 1.6f)
                 }
+            }
+        }
+    }
+}
+
+@Composable internal fun TopicArt(index: Int) {
+    val palette = listOf(0xff4e1430, 0xffa0322f, 0xffd8673f, 0xffeba985, 0xfff2d6c4, 0xfff6ebe0)
+    Canvas(Modifier.size(54.dp)) {
+        val edge = size.width
+        val center = Offset(edge * if (index % 2 == 0) .32f else .68f, edge * if (index < 3) .38f else .62f)
+        clipRect {
+            for (band in 0..5) {
+                drawCircle(Color(palette[(index + band) % palette.size]), edge * (1f - .17f * band), center)
             }
         }
     }

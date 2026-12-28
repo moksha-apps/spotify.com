@@ -604,14 +604,17 @@ class MainActivity : ComponentActivity() {
                     if (home && album != null) Link("Return to album") { albumDismissed = false }
                     if (home && albumFailed) Link("Retry album details") { watchAlbum(client) }
                     if (resumed && !websiteVisible && !busy) {
-                        CollectionScreen(client, filters, home, { selectTab("Search") }, ::visit)
+                        CollectionScreen(client, filters, home, { selectTab("Search") }, { topic ->
+                            selectTab("Search")
+                            browse?.explore(topic, visited)
+                        }, ::visit)
                     } else Note("Opening Spotify…", Modifier.padding(16.dp))
                 }
             }
             return
         }
         if (!profilesOpen && creating && ready) {
-            Create()
+            Column { error?.let { Note(it) }; Create() }
             return
         }
         if (!profilesOpen && searching && ready) {
@@ -644,8 +647,15 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().safeDrawingPadding()
             .verticalScroll(rememberScrollState()).padding(24.dp)) {
             if (!ready) {
-                if (busy) Note("Opening profile…") else Button("Reconnect", true) { recreate() }
-                error?.let { Note(it) }
+                Title("Spotify", size = 32)
+                if (busy) {
+                    Note("Opening profile " + (active + 1) + "…", Modifier.padding(vertical = 16.dp))
+                    Note("Browse without signing in. Spotify will ask separately before protected playback.")
+                    return@Column
+                }
+                error?.let { Note(it, Modifier.padding(vertical = 16.dp)) }
+                Button("Reconnect", true) { recreate() }
+                Link("Moksha Settings") { MokshaSettings.show(this@MainActivity) }
             }
             Title("Appearance")
             Choices(Theme.entries.map { it.label }, theme.label) { selected ->

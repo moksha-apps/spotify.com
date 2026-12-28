@@ -142,7 +142,8 @@ internal class CollectionFilters {
 }
 
 @Composable internal fun CollectionScreen(
-    session: Session, filters: CollectionFilters, home: Boolean, search: () -> Unit, open: (PlayerPage?) -> Unit,
+    session: Session, filters: CollectionFilters, home: Boolean, search: () -> Unit, explore: (String) -> Unit,
+    open: (PlayerPage?) -> Unit,
 ) {
     var attempt by remember { mutableIntStateOf(0) }
     var entries by remember(attempt) { mutableStateOf(emptyList<Entry>()) }
@@ -248,13 +249,33 @@ internal class CollectionFilters {
     }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
         if (entries.isEmpty()) {
-            Note(status, Modifier.padding(vertical = 12.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                Link("Retry") { attempt++ }
-                Link("Search", search)
-                Link("Open Spotify") { open(null) }
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                if (home) {
+                    Title("Explore", Modifier.padding(vertical = 12.dp), 18)
+                    val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "Focus", "Workout")
+                    for ((index, pair) in topics.chunked(2).withIndex()) {
+                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pair.forEachIndexed { column, topic ->
+                                Row(Modifier.weight(1f).background(colors.tile, colors.shape)
+                                    .border(1.dp, colors.line, colors.shape).clickable(role = Role.Button, onClickLabel = "Search Spotify") {
+                                        explore(topic)
+                                    }.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    TopicArt(index * 2 + column)
+                                    BasicText(topic, Modifier.padding(8.dp), TextStyle(colors.ink, 14.sp, FontWeight.Bold))
+                                }
+                            }
+                        }
+                    }
+                    Title("On Spotify", Modifier.padding(top = 18.dp), 18)
+                }
+                Note(status, Modifier.padding(vertical = 12.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    Link("Retry") { attempt++ }
+                    Link("Search", search)
+                    Link("Open Spotify") { open(null) }
+                }
+                if (!home) Note("Liked Songs and Your Episodes appear after you save items on Spotify.")
             }
-            if (!home) Note("Liked Songs and Your Episodes appear after you save items on Spotify.")
         } else if (home) Shelves(entries, { selected = it }, search)
         else {
             if (entries.first().source == "page") Title("On this page", size = 18)
