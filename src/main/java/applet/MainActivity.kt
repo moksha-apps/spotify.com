@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
         if (origin != null && browse?.inDetail != true) selectTab(origin)
         else if (!more) searching = false
     }
+    private var actionTarget by mutableStateOf<String?>(null)
     private val filters = CollectionFilters()
     private var creating by mutableStateOf(false)
     private var albumDismissed by mutableStateOf(false)
@@ -476,6 +477,10 @@ class MainActivity : ComponentActivity() {
                     .clickable(role = Role.Button) { MokshaSettings.show(this@MainActivity) },
                     contentAlignment = Alignment.Center) { Glyph("Settings", colors.ink) }
             }
+            val activeClient = session
+            if (ready && activeClient != null && resumed && !websiteVisible && !busy) {
+                ItemActions(activeClient, actionTarget, { actionTarget = null }, ::visit)
+            } else if (actionTarget != null) SideEffect { actionTarget = null }
             Box(Modifier.weight(1f)) { Accounts() }
             if (ready && !websiteVisible && resumed) PlayerControls()
             if (ready && !keyboard) {
@@ -507,6 +512,7 @@ class MainActivity : ComponentActivity() {
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             Link(if (visited) "Player" else "Sign in on Spotify") { visit() }
+            Link("Page actions") { actionTarget = "" }
             for (label in links.keys) Link(label) { target = label }
         }
     }
@@ -618,7 +624,7 @@ class MainActivity : ComponentActivity() {
                             collectionOpen = false
                             searching = true
                             browse?.openPublic(path, title)
-                        }, ::visit)
+                        }, ::visit) { actionTarget = it }
                     } else Note("Opening Spotify…", Modifier.padding(16.dp))
                 }
             }

@@ -162,7 +162,7 @@ internal class CollectionFilters {
 
 @Composable internal fun CollectionScreen(
     session: Session, filters: CollectionFilters, home: Boolean, search: () -> Unit, explore: (String) -> Unit,
-    detail: (String, String) -> Unit, open: (PlayerPage?) -> Unit,
+    detail: (String, String) -> Unit, open: (PlayerPage?) -> Unit, actions: (String) -> Unit,
 ) {
     var attempt by remember { mutableIntStateOf(0) }
     var entries by remember(attempt) { mutableStateOf(emptyList<Entry>()) }
@@ -260,6 +260,7 @@ internal class CollectionFilters {
                     "artist" -> Link("Browse releases") { resolve(true) }
                     "show" -> Link("Browse episodes") { resolve(true) }
                 }
+                if (verified != null) Link("Manage on this page") { selected = null; actions(target.path) }
                 Link("Open in Spotify") { resolve(false) }
                 ShareLink(target.kind, target.path.substringAfterLast("/"), target.title)
                 if (!home && verified != null) {

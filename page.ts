@@ -1,3 +1,4 @@
+import { actionReader } from './actions';
 import { linkedResults, rememberLinks } from './search';
 import { pauseLocal, playback } from './playback';
 import { currentOwner, visibleCollection } from './collection';
@@ -345,7 +346,9 @@ function results(body: Element, returning = false) {
   return hits.size ? { payload: JSON.stringify({ term, kind, hits: [...hits.values()] }) } : waiting('category');
 }
 
-function collectionFeed(publicHome: boolean) {
+const actions = actionReader(currentOwner);
+
+function collectionFeed(publicHome: boolean, editing = false) {
   return feed({
       keyed: true, max: 100,
       load(_, signal, output) {
@@ -358,7 +361,8 @@ function collectionFeed(publicHome: boolean) {
           timer = undefined;
           if (signal.aborted) return;
           const rows = (publicHome || (owner && owner === currentOwner(doc))) && address === doc.location.href
-            ? visibleCollection(doc, publicHome) : [];
+            ? editing ? actions.options(doc).map(value => ({ key: value.token, value }))
+              : visibleCollection(doc, publicHome) : [];
           const next = JSON.stringify(rows);
           if (next === previous) return;
           previous = next;
@@ -368,7 +372,7 @@ function collectionFeed(publicHome: boolean) {
           if (timer === undefined) timer = window.setTimeout(publish, 450);
         });
         observer.observe(doc, { subtree: true, childList: true, attributes: true,
-          attributeFilter: ['href', 'hidden', 'aria-hidden', 'aria-disabled', 'src', 'data-testid'] });
+          attributeFilter: ['href', 'hidden', 'aria-hidden', 'aria-disabled', 'aria-label', 'aria-rowcount', 'aria-rowindex', 'disabled', 'src', 'data-testid'] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);
@@ -400,7 +404,10 @@ startAgent(definePageModule({
     doc.addEventListener('play', silenceHidden, true);
   },
   controls: { playback },
+  commands: { changeItem: actions.plan },
   readers: {
+    changeResult: value(actions.evidence),
+    itemActions: collectionFeed(false, true),
     currentOwner: value(currentOwner),
     guestHome: collectionFeed(true),
     collection: collectionFeed(false),

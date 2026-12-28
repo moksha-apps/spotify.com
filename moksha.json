@@ -33,6 +33,11 @@
       "cache": "private",
       "accountReader": "currentOwner"
     },
+    "itemActions": {
+      "context": "main",
+      "cache": "private",
+      "accountReader": "currentOwner"
+    },
     "catalogue": {
       "context": "main",
       "fields": {
@@ -52,7 +57,14 @@
       }
     }
   },
-  "commands": {},
+  "commands": {
+    "changeItem": {
+      "context": "main",
+      "actionClass": "once",
+      "accountReader": "currentOwner",
+      "evidenceReader": "changeResult"
+    }
+  },
   "services": [],
   "classification": "memory"
 }

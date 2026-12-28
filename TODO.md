@@ -9,13 +9,13 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Compare startup and first live content on the same emulator before and after the changes. Check Home topic shortcuts during a delayed load and after failure.
 - [x] ✅ Open Moksha Settings while signed out and return to Home. WebView was the default, diagnostics were off and GeckoView required the missing Dev companion.
 - [ ] Check Settings during failed startup, then switch browsers with a compatible installation. Verify WebView protected playback separately.
-- [ ] ⚠️ The default Moksha theme and switch to Classic dark passed on the emulator. Check text size and theme after reopening and switching profiles.
+- [ ] The default Moksha theme and switch to Classic dark passed on the emulator. Check text size and theme after reopening and switching profiles.
 
 ## 1. Entry and consent
 
 - [ ] Sign in for the first time.
 - [ ] Allow protected audio.
-- [ ] ⚠️ The emulator showed topic shortcuts and a locked Library without private rows. Check live Home shelves and guest search after a slow response.
+- [ ] The emulator showed topic shortcuts and a locked Library without private rows. Check live Home shelves and guest search after a slow response.
 - [ ] Sign in again after the session ends.
 - [ ] Start and end a private session.
 - [ ] Check or change the plan.
@@ -23,7 +23,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 2. Home and recent activity
 
-- [ ] ⚠️ Check the Music, Podcasts and Audiobooks filters against loaded Home shelves. Check shows without a heading separately.
+- [ ] Check the Music, Podcasts and Audiobooks filters against loaded Home shelves. Check shows without a heading separately.
 - [ ] Open and play a personal mix.
 - [ ] Look back at what you played.
 - [ ] See what's new.
@@ -31,6 +31,11 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Find and follow people.
 
 ## 3. Item menus and recommendations
+
+- [x] ✅ Add Page actions and item management for a verified account. Show only recognized inline controls. Confirm once and check the changed state or list order.
+- [x] ✅ Exercise owner switches, stale controls, duplicate recordings, incomplete grids, playlist Add, queue moves and inverse like controls with synthetic pages.
+- [ ] Verify receipt recovery after losing a reply, switching owners and restarting. Check that review never submits a second change.
+- [ ] Check support on Spotify for each native action below. When no unique direct control is present, open the item in Spotify.
 
 - [ ] Save a song to Liked Songs.
 - [ ] Remove a song from Liked Songs.
@@ -40,27 +45,27 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Start a radio.
 - [ ] Go to a song's artist or album.
 - [ ] Read the credits.
-- [ ] ⚠️ Check the Android chooser for a public song, album, artist, show and episode. Verify only the canonical link is offered and cancel.
+- [ ] Check the Android chooser for a public song, album, artist, show and episode. Verify only the canonical link is offered and cancel.
 - [ ] Deal with a song that isn't available.
 
 ## 4. Browse, search and events
 
 - [ ] Browse a genre or mood.
-- [ ] ⚠️ A guest Jazz search timed out on the emulator. Retest the mobile title and type reader and the first-search website fallback. Check All results against linked tracks, albums, artists, shows, episodes, playlists, books, genres and profiles. Verify the current term and reject old rows.
-- [ ] ⚠️ Check session suggestions, Remove and Clear all. A site visit or backgrounding discards recent terms.
+- [ ] A guest Jazz search timed out on the emulator. Retest the mobile title and type reader and the first-search website fallback. Check All results against linked tracks, albums, artists, shows, episodes, playlists, books, genres and profiles. Verify the current term and reject old rows.
+- [ ] Check session suggestions, Remove and Clear all. A site visit or backgrounding discards recent terms.
 - [ ] Find a concert and tickets.
 - [ ] Use another site's page.
 
 ## 5. Personal library
 
-- [ ] ⚠️ Verify filters, list and grid sizes, title, creator, date and duration order on a verified collection. Check site recency and custom order separately.
-- [ ] ⚠️ Check name and creator search against the loaded collection. Verify that switching accounts clears filters.
-- [ ] ⚠️ Check session pins and Undo. Spotify pins and their limits still need site verification.
+- [ ] Verify filters, list and grid sizes, title, creator, date and duration order on a verified collection. Check site recency and custom order separately.
+- [ ] Check name and creator search against the loaded collection. Verify that switching accounts clears filters.
+- [ ] Check session pins and Undo. Spotify pins and their limits still need site verification.
 - [ ] Save or remove an album, playlist, show or book.
 - [ ] Make a folder.
 - [ ] Organize folders.
-- [ ] ⚠️ Cancelling the playlist prompt returned to Create without sending a change. Verify the Your Library handoff and creation once with a controlled account.
-- [ ] ⚠️ Check Blend availability through Create in Spotify. Leave invitations unsent.
+- [ ] Cancelling the playlist prompt returned to Create without sending a change. Verify the Your Library handoff and creation once with a controlled account.
+- [ ] Check Blend availability through Create in Spotify. Leave invitations unsent.
 - [ ] Play and filter Liked Songs.
 - [ ] Act on all Liked Songs.
 - [ ] Start a new library.
@@ -84,8 +89,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 7. Artists and albums
 
 - [ ] Follow or unfollow an artist.
-- [ ] ⚠️ Open an artist from Home, Library and Search. Check Popular and releases and return to the original screen. Verify biography and related artists in Spotify.
-- [ ] ⚠️ Check a release from artist details and Back to the same artist, then to the source list. Verify long lists and missing covers.
+- [ ] Open an artist from Home, Library and Search. Check Popular and releases and return to the original screen. Verify biography and related artists in Spotify.
+- [ ] Check a release from artist details and Back to the same artist, then to the source list. Verify long lists and missing covers.
 - [ ] Stop hearing an artist.
 - [ ] Report an artist.
 - [ ] Play an album.
@@ -95,7 +100,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 - [ ] Find a podcast.
 - [ ] Follow a show and get told about episodes.
-- [ ] ⚠️ Check title search, reverse order and name order on the confirmed episode list.
+- [ ] Check title search, reverse order and name order on the confirmed episode list.
 - [ ] Rate a show.
 - [ ] Learn about a show, hide it or report it.
 - [ ] Play or continue an episode.
@@ -107,7 +112,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 9. Player and devices
 
 - [ ] Play and control music.
-- [ ] ⚠️ Check seek against a local clock and one matching timeline. Reject volume sliders and transferred playback.
+- [ ] Check seek against a local clock and one matching timeline. Reject volume sliders and transferred playback.
 - [ ] Shuffle or repeat.
 - [ ] Follow the lyrics.
 - [ ] Learn about the current song.
@@ -117,7 +122,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Play on another device.
 - [ ] Control a podcast or audiobook.
 - [ ] Change the speed.
-- [ ] ⚠️ Check the episode timer, cancellation, local pause on expiry and background handling.
+- [ ] Check the episode timer, cancellation, local pause on expiry and background handling.
 
 ## 10. Profiles and settings
 
@@ -125,18 +130,18 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] See your top artists and songs.
 - [ ] Follow or unfollow someone.
 - [ ] Block, unblock or report someone.
-- [ ] ⚠️ Search device and Spotify settings. Verify account-specific controls in the visible browser.
+- [ ] Search device and Spotify settings. Verify account-specific controls in the visible browser.
 - [ ] Tune the sound.
 - [ ] Choose what others see.
 - [ ] Free up space.
 
 ## Interaction details
 
-- [ ] ⚠️ Check one verified Spotify owner per active browser profile. Reject missing proof and discard private rows on account changes.
+- [ ] Check one verified Spotify owner per active browser profile. Reject missing proof and discard private rows on account changes.
 - [ ] Let people hold items or use the menu to start artist radio, queue a release, add it to a playlist, remove a recent item or share.
 - [ ] Show the shared song and taste match for a daily Blend.
 - [ ] Keep the current row visible in album and playlist views.
-- [ ] ⚠️ Check enlarged covers, artist, title and duration sorting on albums. Verify dates in collections and add album order when Spotify exposes that column.
+- [ ] Check enlarged covers, artist, title and duration sorting on albums. Verify dates in collections and add album order when Spotify exposes that column.
 - [ ] Confirm wider changes such as making a playlist public, deleting folders, removing duplicates, clearing the queue or signing out.
 - [ ] Offer Undo on reversible edits.
 
@@ -149,7 +154,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Configure compact layout, play counts, screen wake during lyrics, motion and text size.
 - [ ] Manage artist, podcast, playlist and concert notifications and lock-screen controls.
 - [ ] Show storage used by lists and covers.
-- [ ] ⚠️ Verify the cover cache size, clear confirmation and resulting bytes. Check that in-flight reads do not repopulate the cleared cache.
+- [ ] Verify the cover cache size, clear confirmation and resulting bytes. Check that in-flight reads do not repopulate the cleared cache.
 
 ## Recovery and decisions
 

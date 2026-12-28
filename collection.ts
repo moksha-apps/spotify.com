@@ -13,8 +13,20 @@ export function currentOwner(doc: Document) {
   if (guest(doc)) return false;
   const widget = doc.querySelectorAll<HTMLAnchorElement>(
     'a[data-testid="user-widget-link"], [data-testid="user-widget"] a[href*="/user/"]');
-  if (widget.length !== 1 || doc.querySelector('[data-testid="login-button"]')) return null;
-  const profile = widget[0];
+  if (doc.querySelector('[data-testid="login-button"]') || widget.length > 1) return null;
+  let profile = widget[0];
+  if (!profile) {
+    // Accept only an explicitly associated, open account menu. A profile
+    // suggestion or a creator elsewhere on the page cannot identify the owner.
+    const controls = doc.querySelectorAll('button[data-testid="user-widget-link"][aria-expanded="true"][aria-controls]');
+    if (controls.length !== 1 || !visible(controls[0])) return null;
+    const id = controls[0].getAttribute('aria-controls');
+    const menu = id && doc.getElementById(id);
+    if (!menu || !menu.matches('[role="menu"]') || !visible(menu)) return null;
+    const links = menu.querySelectorAll<HTMLAnchorElement>('a[href*="/user/"]');
+    if (links.length !== 1 || links[0].innerText?.trim() !== 'Profile') return null;
+    profile = links[0];
+  }
   if (profile.origin !== origin || profile.username || profile.password || !visible(profile)) return null;
   const id = /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})\/?$/.exec(profile.pathname)?.[1] ?? null;
   return id === "." || id === ".." ? null : id;

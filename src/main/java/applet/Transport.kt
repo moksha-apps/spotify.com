@@ -23,7 +23,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.selects.onTimeout
 import org.json.JSONObject
 
-private object ControlJson : Codec<JSONObject> {
+internal object ControlJson : Codec<JSONObject> {
     override fun encode(value: JSONObject) = value.toString()
     override fun decode(json: String) = JSONObject(json)
 }

@@ -176,3 +176,20 @@ test('a mobile title needs a visible explicit type and a fresh row', () => {
   body.querySelectorAll = () => [{ value: 'other' }];
   assert.deepEqual(linkedResults(body, 'other'), []);
 });
+
+test('a menu profile proves the owner only inside the visibly expanded widget’s own menu', () => {
+  const doc = page([]);
+  const button = node({ getAttribute: key => key === 'aria-controls' ? 'account-menu' : null });
+  const profile = node({ pathname: '/user/demo', innerText: 'Profile' });
+  const menu = node({ matches: s => s === '[role="menu"]', querySelectorAll: () => [profile] });
+  doc.querySelectorAll = s => s.startsWith('button') ? [button] : [];
+  doc.getElementById = key => key === 'account-menu' ? menu : null;
+  assert.equal(currentOwner(doc), 'demo');
+  profile.innerText = 'Recommended';
+  assert.equal(currentOwner(doc), null);
+  profile.innerText = 'Profile';
+  menu.querySelectorAll = () => [profile, profile];
+  assert.equal(currentOwner(doc), null);
+  doc.getElementById = () => null;
+  assert.equal(currentOwner(doc), null);
+});

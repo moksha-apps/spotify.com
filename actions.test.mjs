@@ -1,0 +1,208 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { actionReader, completeList } from './actions.ts';
+
+const origin = 'https://open.spotify.com';
+const song = '/track/' + 'A'.repeat(22);
+const other = '/track/' + 'B'.repeat(22);
+const playlist = '/playlist/' + 'C'.repeat(22);
+function element(attrs = {}) {
+  return {
+    getClientRects: () => [{ width: 40, height: 40 }], closest: () => null,
+    querySelectorAll: () => [], querySelector: () => null, matches: () => false,
+    getAttribute: name => attrs[name] ?? null, hasAttribute: name => name in attrs,
+  };
+}
+function fixture() {
+  const rows = [];
+  const attrs = { 'aria-rowcount': '0', 'aria-label': 'Next in queue' };
+  const grid = { ...element(attrs), contains: e => entries.includes(e), querySelectorAll: () => entries };
+  const entries = [];
+  const creator = { ...element(), origin, pathname: '/user/owner' };
+  const header = { ...element({ 'data-uri': 'spotify:playlist:' + playlist.split('/')[2] }),
+    querySelector: () => ({ textContent: 'Demo list' }),
+    querySelectorAll: s => s.includes('creator-link') ? [creator] : [] };
+  const doc = {
+    location: { origin, href: origin + playlist, pathname: playlist }, owner: 'owner',
+    querySelectorAll: s => s.includes('entity-header') ? [header] : s.includes('queue-tracklist')
+      ? (doc.queue ? [grid] : []) : s.includes('playlist-tracklist') ? (doc.queue ? [] : [grid]) : rows,
+  };
+  function add(path, name, group = 'catalog') {
+    const link = { ...element(), origin, pathname: path, innerText: 'Song' };
+    const attributes = { 'aria-rowindex': String(entries.length + 1) };
+    const row = { ...element(attributes), closest: s => s.startsWith('main') ||
+      (group === 'inline' && s.includes('inline-curation')) ? grid : null,
+      querySelectorAll: s => s === 'a[href]' ? [link] : row.controls };
+    const labels = { 'aria-label': name };
+    const button = { ...element(labels), parentElement: row, closest: s => s.includes('track-row') ? row : null };
+    row.children = row.controls = [button];
+    rows.push(row);
+    if (group === 'list') {
+      entries.push(row);
+      attrs['aria-rowcount'] = String(entries.length);
+    }
+    return { row, button, labels, link, attributes };
+  }
+  const reader = actionReader(d => d.owner);
+  function plan(label) {
+    const option = reader.options(doc).find(x => x.label === label);
+    assert.ok(option, label);
+    const args = { target: 'item', submissionId: 'one', attemptId: 'attempt', token: option.token };
+    return { args, plan: reader.plan({ document: doc }, args) };
+  }
+  return { doc, rows, add, plan, reader, entries, attrs, grid, creator };
+}
+
+test('commands require the original visible button, unchanged account and current document', () => {
+  const f = fixture();
+  const item = f.add(song, 'Add to Liked Songs');
+  const { plan, args } = f.plan('Add to Liked Songs');
+  assert.equal(plan.steps.length, 1);
+  assert.equal(plan.steps[0].input, 'trusted');
+  assert.equal(plan.guard({ ...item.button }), false);
+  f.doc.owner = 'new';
+  assert.equal(plan.guard(item.button), false);
+  assert.throws(() => f.reader.plan({ document: f.doc }, args));
+  f.doc.owner = null;
+  assert.deepEqual(f.reader.options(f.doc), []);
+  f.doc.owner = 'owner';
+  item.link.pathname = other;
+  assert.equal(plan.guard(item.button), false);
+  item.link.pathname = song;
+  assert.throws(() => f.reader.plan({ document: f.doc }, args));
+  const fresh = f.plan('Add to Liked Songs');
+  f.doc.location.href += '?different';
+  assert.equal(fresh.plan.guard(item.button), false);
+});
+
+test('stale, ambiguous and hidden toggles offer no input', () => {
+  const f = fixture();
+  const item = f.add(song, 'Add to Liked Songs');
+  const pending = f.plan('Add to Liked Songs');
+  item.labels['aria-label'] = 'Remove from Liked Songs';
+  assert.equal(pending.plan.guard(item.button), false);
+  assert.deepEqual(f.reader.evidence(f.doc, pending.args), { revision: '1' });
+  item.row.controls.push(item.button);
+  assert.deepEqual(f.reader.options(f.doc), []);
+  item.row.controls.pop();
+  item.button.getClientRects = () => [];
+  assert.deepEqual(f.reader.options(f.doc), []);
+});
+
+test('both toggle directions require the inverse on the same item and exact submission', () => {
+  const f = fixture();
+  const item = f.add(song, 'Add to Liked Songs');
+  for (const inverse of ['Remove from Liked Songs', 'Add to Liked Songs']) {
+    const { plan, args } = f.plan(item.labels['aria-label']);
+    assert.equal(plan.guard(item.button), true);
+    const baseline = f.reader.evidence(f.doc);
+    assert.equal(plan.until(), false);
+    item.labels['aria-label'] = inverse;
+    assert.equal(plan.until(), true);
+    assert.deepEqual(f.reader.evidence(f.doc, { ...args, attemptId: 'old' }), baseline);
+    f.doc.owner = 'new';
+    assert.deepEqual(f.reader.evidence(f.doc, args), baseline);
+    f.doc.owner = 'owner';
+    const answer = f.reader.evidence(f.doc, args);
+    assert.equal(answer.accepted, true);
+    assert.equal(+answer.revision, +baseline.revision + 1);
+    assert.equal(f.reader.evidence(f.doc, args).accepted, undefined);
+  }
+});
+
+test('playlist edits reject a different creator, virtualized rows and duplicate recordings', () => {
+  const f = fixture();
+  const item = f.add(song, 'Remove from this playlist', 'list');
+  const { plan } = f.plan('Remove from this playlist');
+  f.creator.pathname = '/user/other';
+  assert.equal(plan.guard(item.button), false);
+  assert.deepEqual(f.reader.options(f.doc), []);
+  f.creator.pathname = '/user/owner';
+  f.attrs['aria-rowcount'] = '3';
+  assert.equal(completeList(f.grid), undefined);
+  assert.deepEqual(f.reader.options(f.doc), []);
+  f.add(song, 'Remove from this playlist', 'list');
+  assert.deepEqual(f.reader.options(f.doc), []);
+  assert.equal(plan.guard(item.button), false);
+});
+
+test('inline playlist Add verifies the exact resulting order and blocks a second Add', () => {
+  const f = fixture();
+  f.add(other, '', 'list');
+  const item = f.add(song, 'Add', 'inline');
+  const { plan } = f.plan('Add to this playlist');
+  assert.ok(plan.guard(item.button));
+  const inserted = f.add(other, '', 'list');
+  assert.equal(plan.until(), false);
+  inserted.link.pathname = song;
+  assert.equal(plan.until(), true);
+  assert.equal(plan.guard(item.button), false);
+  assert.deepEqual(f.reader.options(f.doc), []);
+});
+
+test('queue moves need a complete list, adjacent row and exact resulting order', () => {
+  const f = fixture();
+  f.doc.queue = true;
+  const first = f.add(song, 'Move down', 'list');
+  const second = f.add(other, 'Move down', 'list');
+  assert.equal(f.reader.options(f.doc).length, 1);
+  const { plan } = f.plan('Move down');
+  assert.ok(plan.guard(first.button));
+  f.entries.reverse();
+  assert.equal(plan.until(), false);
+  first.attributes['aria-rowindex'] = '2';
+  second.attributes['aria-rowindex'] = '1';
+  assert.equal(plan.until(), true);
+});
+
+test('queue clear, removal and addition require the manual queue and changed membership', () => {
+  for (const label of ['Clear queue', 'Remove from queue', 'Add to queue']) {
+    const f = fixture();
+    f.doc.queue = true;
+    const item = f.add(song, label, label === 'Add to queue' ? 'catalog' : 'list');
+    if (label === 'Clear queue') {
+      item.row.controls = [];
+      item.button.closest = () => null;
+      f.grid.querySelectorAll = s => s.startsWith('button') ? [item.button] : f.entries;
+    }
+    f.attrs['aria-label'] = 'Next from album';
+    assert.deepEqual(f.reader.options(f.doc), []);
+    f.attrs['aria-label'] = 'Next in queue';
+    const { plan } = f.plan(label);
+    assert.ok(plan.guard(item.button));
+    assert.equal(plan.until(), false);
+    if (label === 'Add to queue') f.add(song, '', 'list');
+    else {
+      f.entries.pop();
+      f.attrs['aria-rowcount'] = '0';
+    }
+    assert.equal(plan.until(), true);
+  }
+});
+
+test('playlist visibility is bound to its header, URI and unique creator', () => {
+  const f = fixture();
+  const header = f.doc.querySelectorAll('entity-header')[0];
+  const original = header.querySelectorAll;
+  const button = { ...element({ 'aria-label': 'Make public' }), parentElement: header };
+  header.children = [button];
+  header.querySelectorAll = s => s.startsWith('button') ? [button] : original(s);
+  const { plan } = f.plan('Make public');
+  f.creator.pathname = '/user/other';
+  assert.equal(plan.guard(button), false);
+  f.creator.pathname = '/user/owner';
+  header.getAttribute = () => 'spotify:playlist:' + 'Z'.repeat(22);
+  assert.equal(plan.guard(button), false);
+  assert.deepEqual(f.reader.options(f.doc), []);
+});
+
+test('a missing result and a repeated grant cannot masquerade as a confirmed edit', () => {
+  const f = fixture();
+  const item = f.add(song, 'Save to Your Library');
+  const { plan, args } = f.plan('Save to Your Library');
+  assert.ok(plan.guard(item.button));
+  item.row.controls = [];
+  assert.deepEqual(f.reader.evidence(f.doc, args), { revision: '1' });
+  assert.equal(plan.guard(item.button), false);
+  assert.equal(plan.until(), false);
+});
