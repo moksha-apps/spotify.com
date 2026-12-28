@@ -14,11 +14,12 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [x] ✅ Search loaded Library items by name, release or creator. Offer type and ownership filters, four layouts, session pins with Undo and sorting by name, creator, album, duration or date.
 - [x] ✅ Show available playlist artwork, title, creator, summary and current row. Jump to the playing item and follow linked artists and albums.
 - [x] ✅ Offer Page actions and item management for a verified account. Confirm recognized save, like, pin, follow, taste, hide, episode and alert changes. Offer Undo only for an available inverse.
-- [x] ✅ Require matching owner, playlist header and complete order for inline Add and single removal. Refuse duplicate recordings and incomplete lists. Gate visibility changes on ownership.
+- [x] ✅ Require matching owner, playlist header and complete order for inline Add, single removal and adjacent moves. Refuse duplicate recordings and incomplete lists. Gate visibility changes on ownership. Exclude recommendations when the playlist grid is missing.
 - [x] ✅ Separate labeled queue groups. Check the full manual queue for add, move, remove and clear. Require confirmation and the resulting order.
 - [x] ✅ Save the receipt key under the verified account before input. Check uncertain changes after reopening. Review without sending another command.
 - [x] ✅ Add public item sharing, album art enlargement, track ordering, artist releases, episode search and episode sorting.
 - [x] ✅ Check local playback against the visible media clock. Support pause, seek, labeled skips, shuffle, repeat, visible episode speeds and a cancellable sleep timer. Show available cover and title.
+- [x] ✅ Start or end a private session only through a state-labeled switch in the current account menu. Confirm the opposite state before reporting success.
 - [x] ✅ Add searchable settings, separate Spotify preferences from device controls and confirm clearing the memory cover cache.
 - [x] ✅ Run synthetic owner, guest, stale-row, duplicate, command evidence, event, search and playback cases with `node --test *.test.mjs`.
 
@@ -27,7 +28,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 ### Account, Home and discovery
 
 - [ ] Identify signed-in mobile layouts with stable proof beyond a unique visible widget profile or its explicitly controlled Profile menu. Keep private rows hidden when no link can be verified.
-- [ ] Add native setup progress, expiry and sign-out confirmation. Login, account changes, private sessions, plans and protected media requests currently use Spotify's visible flow.
+- [ ] Add native setup progress, expiry and sign-out confirmation. Login, account changes, plans and protected media requests currently use Spotify's visible flow.
 - [ ] Add friend activity and Blend details when a named panel identifies the person, shared song and taste match. Verify whether invitations expire after seven days and private sessions after six hours.
 - [ ] Add full genre and mood browsing and remote suggestions. Current shortcuts start searches. Retain the history privacy boundary.
 - [ ] Add event seller failure and return states. Spotify handles external seller links. Do not treat an event listing as ticket availability.
@@ -60,7 +61,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [ ] Check theme and text size after restart and profile switching. Verify settings from a failed startup and switch browsers with a compatible installation. Check WebView protected playback separately.
 - [ ] Check live Home shelves, manual account recovery, Create handoffs and first search after a slow response. A guest Jazz search timed out on an earlier emulator build. Retest the mobile title and type reader.
 - [ ] Check every search category, suggestions, removals and Back. Verify duplicate row identity, episode sorting, creator and ownership filters, all layouts and Undo.
-- [ ] Check mobile widget proof, delayed results across owner changes, loaded profile and concert pages, date and venue combinations, queue sections and playlist metadata.
+- [ ] Check mobile widget proof, the private session switch, delayed results across owner changes, loaded profile and concert pages, date and venue combinations, queue sections and playlist metadata.
 - [ ] With controlled data, verify both directions of offered commands. Interrupt after dispatch, restart, switch accounts and restore the original account. Check rejected edits and review of uncertain receipts without replay.
 - [ ] Test actual local seek, episode speed, shuffle, repeat and timer cancellation. Check the current item on automatic advance and the website handoff after a transfer.
 - [ ] Verify cache bytes before and after clearing. Check in-flight cover cancellation and cancellation of the Android share chooser.

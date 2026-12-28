@@ -66,6 +66,12 @@ export function completeList(root: Element): ListState | undefined {
 }
 
 const handles = new WeakMap<Element, { stamp: string; token: string }>();
+const nodeIds = new WeakMap<Element, string>();
+function nodeId(element?: Element) {
+  if (!element) return '';
+  if (!nodeIds.has(element)) nodeIds.set(element, crypto.randomUUID());
+  return nodeIds.get(element)!;
+}
 function handle(element: Element, stamp: string) {
   const old = handles.get(element);
   if (old?.stamp === stamp) return old.token;
@@ -83,9 +89,8 @@ function grid(doc: Document, queue: boolean) {
   return root && completeList(root);
 }
 
-function scan(doc: Document, owner: string) {
+function entity(doc: Document, owner: string) {
   const page = normalize(doc.location.pathname);
-  const choices: Choice[] = [];
   const headers = Array.from(doc.querySelectorAll('main [data-testid="entity-header"]')).filter(drawn);
   const header = unique(headers);
   const creators = header && Array.from(header.querySelectorAll<HTMLAnchorElement>('a[data-testid="creator-link"]')).filter(drawn);
@@ -96,11 +101,36 @@ function scan(doc: Document, owner: string) {
   const bound = header && title && (header.getAttribute('data-uri') === 'spotify:' + page.slice(1).replace('/', ':') ||
     Array.from(header.querySelectorAll<HTMLAnchorElement>('a[href]')).some(a => pathOf(a) === page));
   const owned = !!(bound && /^\/playlist\/[a-zA-Z0-9]{22}$/.test(page) && creator && pathOf(creator) === '/user/' + owner);
+  return { page, header, bound, owned, title };
+}
+
+function privateSession(doc: Document, owner: string): Choice | undefined {
+  const widget = unique(Array.from(doc.querySelectorAll(
+    'button[data-testid="user-widget-link"][aria-expanded="true"][aria-controls]')).filter(drawn));
+  const menuId = widget?.getAttribute('aria-controls');
+  if (!menuId) return;
+  const scope = doc.getElementById(menuId);
+  if (!scope || !scope.matches('[role="menu"]') || !drawn(scope)) return;
+  const element = unique(Array.from(scope.querySelectorAll('[role="menuitemcheckbox"],[role="switch"]'))
+    .filter(e => drawn(e) && clean(e.getAttribute('aria-label') || e.textContent) === 'Private session'));
+  const state = element?.getAttribute('aria-checked');
+  if (!element || (state !== 'true' && state !== 'false')) return;
+  const start = 'Start private session';
+  const end = 'End private session';
+  return { element, scope, key: 'Private session', path: '/settings', title: 'Listening privacy',
+    label: state === 'true' ? end : start, inverse: state === 'true' ? start : end,
+    token: handle(element, JSON.stringify([owner, doc.location.href, nodeId(scope), state])) };
+}
+
+function scan(doc: Document, owner: string) {
+  const { page, header, bound, owned, title } = entity(doc, owner);
+  const privacy = privateSession(doc, owner);
+  const choices: Choice[] = privacy ? [privacy] : [];
   const playlist = owned ? grid(doc, false) : undefined;
   const queue = grid(doc, true);
   const rows = Array.from(doc.querySelectorAll(rowSelector));
   const candidates = rows.slice(0, 160).flatMap(scope => {
-    if (!drawn(scope) || scope.closest('nav,footer,[role="dialog"]') ||
+    if (!drawn(scope) || scope.querySelector(rowSelector) || scope.closest('nav,footer,[role="dialog"]') ||
         !scope.closest('main,[role="main"],[data-testid="queue-tracklist"],[data-testid="your-library"]')) return [];
     const item = primary(scope);
     return item ? [{ ...item, scope }] : [];
@@ -111,13 +141,14 @@ function scan(doc: Document, owner: string) {
   for (const { scope, path, title } of candidates) {
     if (choices.length >= 100) break;
     if (scope !== header && candidates.some(x => x.path === path && x.scope !== scope && x.scope !== header &&
-        !!x.scope.closest('[data-testid="queue-tracklist"]') === !!scope.closest('[data-testid="queue-tracklist"]'))) continue;
+        !!queue?.root.contains(x.scope) === !!queue?.root.contains(scope))) continue;
     const controls = buttons(scope);
     const inline = !!scope.closest('[data-testid="playlist-inline-curation-loaded-results"]');
     const inQueue = !!queue?.root.contains(scope);
     const inPlaylist = !!playlist?.root.contains(scope);
     function add(button: Button, key: string, inverse = '', before?: ListState, after?: string[], queue = false) {
-      const stamp = JSON.stringify([owner, doc.location.href, path, title, key, button.label, before?.paths]);
+      const stamp = JSON.stringify([owner, doc.location.href, path, title, key, button.label,
+        nodeId(scope), nodeId(before?.root), before?.paths]);
       choices.push({ ...button, key, scope, token: handle(button.element, stamp), path, title, inverse, before, after, queue });
     }
     for (const [yes, no] of pairs) {
@@ -131,7 +162,19 @@ function scan(doc: Document, owner: string) {
     }
     if (!/^\/(?:track|episode)\//.test(path)) continue;
     const named = (label: string) => unique(controls.filter(b => b.label === label));
+    const moves = (list: ListState, isQueue: boolean) => {
+      const index = list.paths.indexOf(path);
+      if (index < 0 || index !== list.paths.lastIndexOf(path)) return;
+      for (const [label, step] of [['Move up', -1], ['Move down', 1]] as const) {
+        const move = named(label);
+        if (!move || !list.paths[index + step]) continue;
+        const order = list.paths.slice();
+        [order[index], order[index + step]] = [order[index + step], path];
+        add(move, (isQueue ? 'Queue ' : 'Playlist ') + label, '', list, order, isQueue);
+      }
+    };
     if (playlist && (inline || inPlaylist)) {
+      if (inPlaylist && !inline) moves(playlist, false);
       const button = named(inline ? 'Add' : 'Remove from this playlist');
       const count = playlist.paths.filter(x => x === path).length;
       if (button && count === (inline ? 0 : 1)) {
@@ -143,22 +186,13 @@ function scan(doc: Document, owner: string) {
       if (button && queue.paths.filter(x => x === path).length === (inQueue ? 1 : 0)) {
         add(button, 'Queue', '', queue, inQueue ? queue.paths.filter(x => x !== path) : [...queue.paths, path], true);
       }
-      if (inQueue && queue.paths.indexOf(path) === queue.paths.lastIndexOf(path)) {
-        for (const [label, step] of [['Move up', -1], ['Move down', 1]] as const) {
-          const move = named(label);
-          const index = queue.paths.indexOf(path);
-          const order = queue.paths.slice();
-          if (!move || index < 0 || !order[index + step]) continue;
-          [order[index], order[index + step]] = [order[index + step], path];
-          add(move, 'Queue ' + label, '', queue, order, true);
-        }
-      }
+      if (inQueue) moves(queue, true);
     }
   }
   if (queue?.paths.length) {
     const clear = unique(buttons(queue.root).filter(b => b.label === 'Clear queue'));
     if (clear) choices.push({ ...clear, key: 'Queue', scope: queue.root, path: '/queue', title: 'Added to queue',
-      token: handle(clear.element, JSON.stringify([owner, doc.location.href, queue.paths])), inverse: '',
+      token: handle(clear.element, JSON.stringify([owner, doc.location.href, nodeId(queue.root), queue.paths])), inverse: '',
       before: queue, after: [], queue: true });
   }
   return choices.filter(c => choices.filter(x => x.key === c.key && x.path === c.path).length === 1);
@@ -197,6 +231,7 @@ export function actionReader(ownerOf: Owner) {
     const matches = () => {
       if (doc.location.href !== href || ownerOf(doc) !== owner) return false;
       if (choice.before) {
+        if (!choice.queue && !entity(doc, owner).owned) return false;
         const next = grid(doc, !!choice.queue);
         return next?.root === choice.before.root && JSON.stringify(next.paths) === JSON.stringify(choice.after);
       }

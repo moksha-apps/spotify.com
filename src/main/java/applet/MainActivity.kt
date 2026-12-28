@@ -587,6 +587,7 @@ class MainActivity : ComponentActivity() {
         if (ready && matches.isNotEmpty()) {
             Title("In Spotify", Modifier.padding(top = 16.dp), 18)
             Note("Available options depend on your account and browser. Use Spotify’s profile menu to manage your account.")
+            if ("Privacy" in matches) Link("Private session") { actionTarget = "/settings" }
             var selected by remember { mutableStateOf<String?>(null) }
             for ((name, description) in matches) Column(Modifier.fillMaxWidth().clickable(role = Role.Button) {
                 selected = name

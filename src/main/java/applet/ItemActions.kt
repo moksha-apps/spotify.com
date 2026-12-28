@@ -168,6 +168,9 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
     LaunchedEffect(session, changes.epoch, refresh, path) {
         options = emptyList()
         chosen = null
+        if (path == null && withContext(Dispatchers.IO) {
+                runCatching { changes.prefs.all.isEmpty() }.getOrDefault(false)
+            }) return@LaunchedEffect
         while (changes.working) delay(100)
         changes.reconcile()
         val owner = changes.owner ?: return@LaunchedEffect
@@ -205,7 +208,12 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
                 if (changes.owner == null) Note("A visible account link is required. Open your account menu in Spotify and return.")
                 else if (pick != null && !changes.blocked) {
                     Note(pick.title)
-                    Note("This changes Spotify for the signed-in account.")
+                    Note(when (pick.label) {
+                        "Clear queue" -> "Remove every manually queued item? You cannot undo this here."
+                        "Make public" -> "Other people may be able to see this playlist."
+                        "End private session" -> "Your usual Spotify listening visibility will resume."
+                        else -> "This changes Spotify for the signed-in account."
+                    })
                     Link("Confirm · " + pick.label) {
                         if (chosen == pick && pick in options) {
                             chosen = null
@@ -214,7 +222,22 @@ private class Changes(val session: Session, val prefs: SharedPreferences) {
                     }
                     Link("Cancel") { chosen = null }
                 } else if (!changes.blocked) {
-                    if (options.isEmpty()) Note("No unambiguous controls here. Use the item's menu in Spotify.")
+                    if (options.isEmpty()) {
+                        Note(when (path) {
+                            "/settings" -> "Open Spotify’s account menu and return with Private session visible. If unavailable, check Privacy in Spotify."
+                            "" -> "No supported controls on this page. Check the item’s menu in Spotify."
+                            else -> "No direct control for this item. Opening it in Spotify may stop playback."
+                        })
+                        if (collectionPath.matches(path)) Link("Open item in Spotify") {
+                            tasks.launch {
+                                val owner = changes.owner ?: return@launch
+                                val current = try { session.accountScope("main") }
+                                    catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                                if (owner == current && changes.owner == owner) { close(); visit(PlayerPage.Entry(path)) }
+                                else { changes.invalidate(); close() }
+                            }
+                        }
+                    }
                     changes.undo?.let { last ->
                         options.singleOrNull { it.path == last.path && it.label == last.inverse }?.let { reverse ->
                             Link("Undo · " + last.label) { chosen = reverse }

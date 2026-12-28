@@ -304,8 +304,13 @@ internal class CollectionFilters {
             "Opening your profile can stop playback. Select Following or Followers in Spotify, then return to Home to browse the loaded list.",
             { profilePrompt = false }) {
             scope.launch {
-                if (runCatching { session.accountScope("main") }.getOrNull() == verified && verified != null &&
-                    entries.firstOrNull()?.profile == profile) open(PlayerPage.Entry(profile))
+                val expected = verified ?: return@launch
+                val current = try { session.accountScope("main") }
+                    catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                ensureActive()
+                if (current == expected && verified == expected && entries.firstOrNull()?.profile == profile)
+                    open(PlayerPage.Entry(profile))
+                else attempt++
             }
         }
         if (home && profile != null) Link("Profile and following") { profilePrompt = true }

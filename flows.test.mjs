@@ -14,7 +14,9 @@ function node(overrides = {}) {
 }
 
 function page(links, pathname = '/') {
-  const region = node({ querySelectorAll: () => links });
+  const grid = node({ querySelectorAll: () => links });
+  const region = node({ querySelectorAll: () => links, querySelector: s =>
+    s.includes('playlist-tracklist') && pathname.startsWith('/playlist/') ? grid : null });
   const login = node();
   const doc = {
     location: { origin, pathname },
@@ -311,4 +313,12 @@ test('shuffle and repeat reject ambiguous names and stale desired state', () => 
   const next = playback({}, doc);
   assert.equal(next.shuffleLabel, '');
   assert.equal(next.repeatLabel, '');
+});
+
+test('an empty playlist never shows recommendations as its own tracks', () => {
+  const song = node({ pathname: '/track/' + id, innerText: 'Recommendation' });
+  const doc = accountPage([song], '/playlist/' + id);
+  const main = doc.querySelector('main');
+  main.querySelector = () => null;
+  assert.deepEqual(visibleCollection(doc), []);
 });

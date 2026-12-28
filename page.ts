@@ -372,7 +372,7 @@ function collectionFeed(publicHome: boolean, editing = false) {
           if (timer === undefined) timer = window.setTimeout(publish, 450);
         });
         observer.observe(doc, { subtree: true, childList: true, attributes: true,
-          attributeFilter: ['href', 'hidden', 'aria-hidden', 'aria-disabled', 'aria-label', 'aria-rowcount', 'aria-rowindex', 'disabled', 'src', 'data-testid'] });
+          attributeFilter: ['href', 'hidden', 'aria-hidden', 'aria-disabled', 'aria-label', 'aria-rowcount', 'aria-rowindex', 'aria-checked', 'aria-expanded', 'aria-current', 'data-playing', 'disabled', 'src', 'data-testid'] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);

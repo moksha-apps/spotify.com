@@ -68,6 +68,7 @@ export function visibleCollection(doc: Document, publicHome = false) {
   const occurrences = new Map<string, number>();
   let budget = 36000;
   const playlist = main.querySelector('[data-testid="playlist-tracklist"]');
+  if (!queue && path.startsWith('/playlist/') && (!playlist || !visible(playlist))) return [];
   const source = queue ?? (playlist && path.startsWith('/playlist/') ? playlist : main);
   const anchors = source.querySelectorAll<HTMLAnchorElement>('a[href]');
   for (let i = 0; i < Math.min(anchors.length, 400) && entries.length < 100; i++) {

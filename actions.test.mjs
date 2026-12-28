@@ -206,3 +206,68 @@ test('a missing result and a repeated grant cannot masquerade as a confirmed edi
   assert.equal(plan.guard(item.button), false);
   assert.equal(plan.until(), false);
 });
+
+test('a recycled button moved to an identical row loses its previous handle', () => {
+  const f = fixture();
+  const item = f.add(song, 'Save to Your Library');
+  const { args } = f.plan('Save to Your Library');
+  const clone = { ...item.row };
+  f.rows[0] = clone;
+  item.button.parentElement = clone;
+  item.button.closest = s => s.includes('track-row') ? clone : null;
+  assert.throws(() => f.reader.plan({ document: f.doc }, args));
+  assert.notEqual(f.reader.options(f.doc)[0].token, args.token);
+});
+
+test('manual playlist order needs matching tracks and a continuing creator link', () => {
+  const f = fixture();
+  const first = f.add(song, 'Move down', 'list');
+  const second = f.add(other, 'Move up', 'list');
+  const { plan, args } = f.plan('Move up');
+  assert.ok(plan.guard(second.button));
+  f.entries.reverse();
+  first.attributes['aria-rowindex'] = '2';
+  second.attributes['aria-rowindex'] = '1';
+  f.creator.pathname = '/user/another';
+  assert.equal(plan.until(), false);
+  assert.equal(f.reader.evidence(f.doc, args).accepted, undefined);
+  f.creator.pathname = '/user/owner';
+  assert.equal(plan.until(), true);
+});
+
+test('private session reads only the linked account switch and verifies both states', () => {
+  const f = fixture();
+  const query = f.doc.querySelectorAll;
+  const widget = element({ 'aria-controls': 'account' });
+  const state = { 'aria-label': 'Private session', 'aria-checked': 'false' };
+  const control = element(state);
+  const menu = { ...element(), matches: s => s === '[role="menu"]', querySelectorAll: () => [control], children: [control] };
+  control.parentElement = menu;
+  f.doc.querySelectorAll = s => s.includes('user-widget-link') ? [widget] : query(s);
+  f.doc.getElementById = () => null;
+  assert.deepEqual(f.reader.options(f.doc), []);
+  f.doc.getElementById = id => id === 'account' ? menu : null;
+  for (const label of ['Start private session', 'End private session']) {
+    const { plan } = f.plan(label);
+    assert.ok(plan.guard(control));
+    assert.equal(plan.until(), false);
+    state['aria-checked'] = state['aria-checked'] === 'true' ? 'false' : 'true';
+    assert.ok(plan.until());
+  }
+  state['aria-checked'] = 'mixed';
+  assert.deepEqual(f.reader.options(f.doc), []);
+});
+
+test('only visible, exact and reversible episode controls qualify', () => {
+  const f = fixture();
+  const item = f.add('/episode/' + 'D'.repeat(22), 'Mark as played');
+  const { plan } = f.plan('Mark as played');
+  assert.equal(plan.guard(item.button), true);
+  item.labels['aria-label'] = 'Mark as unplayed';
+  assert.equal(plan.until(), true);
+  item.labels['aria-label'] = 'Mark all as played';
+  assert.deepEqual(f.reader.options(f.doc), []);
+  item.labels['aria-label'] = 'Save to Your Episodes';
+  item.link.pathname = song;
+  assert.deepEqual(f.reader.options(f.doc), []);
+});
