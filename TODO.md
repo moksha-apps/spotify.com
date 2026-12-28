@@ -42,8 +42,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 4. Browse, search and events
 
 - [ ] Browse a genre or mood.
-- [ ] Search all of Spotify.
-- [ ] Manage recent searches.
+- [ ] ⚠️ Check All results against linked tracks, albums, artists, shows, episodes, playlists, books, genres and profiles. Verify the current term and reject old rows.
+- [ ] ⚠️ Check session suggestions, Remove and Clear all. A site visit or backgrounding discards recent terms.
 - [ ] Find a concert and tickets.
 - [ ] Use another site's page.
 
@@ -91,7 +91,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 - [ ] Find a podcast.
 - [ ] Follow a show and get told about episodes.
-- [ ] Sort, filter or search a show's episodes.
+- [ ] ⚠️ Check title search, reverse order and name order on the confirmed episode list.
 - [ ] Rate a show.
 - [ ] Learn about a show, hide it or report it.
 - [ ] Play or continue an episode.
@@ -132,7 +132,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Let people hold items or use the menu to start artist radio, queue a release, add it to a playlist, remove a recent item or share.
 - [ ] Show the shared song and taste match for a daily Blend.
 - [ ] Keep the current row visible in album and playlist views.
-- [ ] Support enlarged artwork, search within collections and artist, album, title, date or duration ordering where applicable.
+- [ ] ⚠️ Check enlarged covers, artist, title and duration sorting on albums. Verify dates in collections and add album order when Spotify exposes that column.
 - [ ] Confirm wider changes such as making a playlist public, deleting folders, removing duplicates, clearing the queue or signing out.
 - [ ] Offer Undo on reversible edits.
 

@@ -29,7 +29,7 @@ internal enum class Theme(
     Dark("Classic dark", Color(0xff121212), Color(0xff191919), Color(0xff282828), Color.White,
         Color(0xffbcbcbc), Color(0xff50e79a), Color(0xff101312), Color(0xff777777));
 
-    val shape = RoundedCornerShape(if (this == Moksha) 3.dp else 16.dp)
+    val shape get() = RoundedCornerShape(if (this == Moksha) 3.dp else 16.dp)
 }
 
 internal val LocalTheme = staticCompositionLocalOf { Theme.Moksha }

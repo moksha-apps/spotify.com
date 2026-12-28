@@ -1,3 +1,4 @@
+import { linkedResults, rememberLinks } from './search';
 import { pauseLocal, playback } from './playback';
 import { currentOwner, visibleCollection } from './collection';
 import { definePageModule, feed, value, list, startAgent } from '@moksha/page';
@@ -49,7 +50,10 @@ function album(body: Element) {
       id: link.pathname.split('/').filter(Boolean).pop()!, name: text(link),
     })).filter((credit, index, all) => credit.name && all.findIndex(other => other.id === credit.id) === index);
     const time = text(row.querySelector('[role="gridcell"]:last-child'));
-    const track = { credits, id: link.pathname.split('/').filter(Boolean).pop(), number: /^\d{1,4}$/.test(number) ? number : '', name,
+    const track = {
+      explicit: !!row.querySelector('[data-testid="explicit-label"],[aria-label="Explicit"]'),
+      unavailable: row.matches('[aria-disabled=true]'),
+      credits, id: link.pathname.split('/').filter(Boolean).pop(), number: /^\d{1,4}$/.test(number) ? number : '', name,
       duration: /^(?:\d+:)?\d+:\d{2}$/.test(time) ? time : '' };
     remaining -= encoder.encode(JSON.stringify(JSON.stringify(track))).length + 1;
     if (remaining < 0) { clipped = true; break; }
@@ -124,7 +128,7 @@ function playerSearch(body: Element) {
   const path = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/');
   const list = searchList(body);
   if (list) freshList(doc, list);
-  if (/^\/search\/(?:album|track)\//.test(path)) return results(body, true);
+  if (/^\/search\/(?:(?:album|track)\/)?[^/]+\/?$/.test(path)) return results(body, true);
   const root = /^\/search\/?$/.test(path);
   return { payload: JSON.stringify({ player: true, searchRoot: root && !list,
     reset: /^\/search(?:\/|$)/.test(path) && (!root || !!list) }) };
@@ -261,6 +265,15 @@ function results(body: Element, returning = false) {
   if (/^\/(?:intl-[a-z-]+\/)?search\/?$/.test(location.pathname)) {
     return { payload: JSON.stringify({ ready: true }) };
   }
+  const mixed = /^\/(?:intl-[a-z-]+\/)?search\/([^/]+)\/?$/.exec(location.pathname);
+  if (mixed) {
+    let term: string;
+    try { term = decodeURIComponent(mixed[1]); } catch { return { payload: '' }; }
+    const hits = linkedResults(body, term);
+    const notice = searchNotice(body);
+    return { payload: JSON.stringify({ term, kind: 'all', ...(notice ? { notice } :
+      hits.length ? { hits } : { pending: 'rows' }) }) };
+  }
   if (!route) {
     const show = /^\/(?:intl-[a-z-]+\/)?show\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
     if (!returning && show) return showPage(body, show[1]);
@@ -373,6 +386,7 @@ startAgent(definePageModule({
     // Capture existing occurrences before the site handles a category tap or edit.
     const rememberSearch = () => {
       if (!doc.body || !/^\/(?:intl-[a-z-]+\/)?search(?:\/|$)/.test(doc.location.pathname)) return;
+      if (doc.location.pathname.includes('/search/')) rememberLinks(doc.body);
       const previous = searchList(doc.body);
       if (previous) freshList(doc, previous);
     };

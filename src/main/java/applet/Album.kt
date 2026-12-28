@@ -37,7 +37,9 @@ import computer.nirvana.moksha.sdk.Session
 import org.json.JSONObject
 
 internal data class Credit(val id: String, val name: String)
-internal data class Track(val id: String, val number: String, val name: String, val duration: String, val credits: List<Credit>) {
+internal data class Track(val id: String, val number: String, val name: String, val duration: String, val credits: List<Credit>,
+    val explicit: Boolean = false, val unavailable: Boolean = false,
+) {
     val artists = credits.joinToString(", ") { it.name }
 }
 internal data class Album(val id: String, val title: String, val artist: String, val tracks: List<Track>, val art: String, val clipped: Boolean)
@@ -61,7 +63,7 @@ internal fun parseAlbum(album: JSONObject): Album {
                 val artistId = credit.getString("id")
                 require(artistId.matches(Regex("[A-Za-z0-9]{22}")))
                 Credit(artistId, credit.getString("name"))
-            })
+            }, row.optBoolean("explicit"), row.optBoolean("unavailable"))
     }
     return Album(album.getString("id"), album.getString("title"), album.getString("byline"), tracks, album.optString("art"), album.optBoolean("clipped"))
 }
@@ -79,6 +81,7 @@ internal suspend fun Session.observeAlbum(update: (Album?) -> Unit) {
 // Keep the filter in this composition only. Never save it in the Activity bundle.
 internal class AlbumViewState {
     var query by mutableStateOf("")
+    var order by mutableStateOf("Track order")
     val scroll = LazyListState()
 }
 
@@ -110,6 +113,9 @@ internal class AlbumViewState {
                 TextStyle(colors.ink, 22.sp, FontWeight.Bold))
             if (track.artists.isNotBlank()) BasicText(track.artists,
                 Modifier.padding(top = 4.dp), TextStyle(colors.muted, 16.sp))
+            ShareLink("track", track.id, track.name)
+            if (track.unavailable) Note("Unavailable here. Check Spotify for account or regional restrictions.")
+            Note("Use the song menu on Spotify for likes, playlists, queue, radio and credits when available.")
             val notice = if (visited && nativeArtist) "Opening the track can stop playback. Artist releases open separately."
                 else if (visited && track.credits.isEmpty()) "Opening the track can stop playback. Choose Play in Spotify."
                 else if (visited) "Opening a track or artist reloads Spotify and can stop playback. Choose Play in Spotify."
@@ -152,10 +158,20 @@ internal class AlbumViewState {
     }
     val quiet = colors.muted
     val query = state.query
-    val matches = remember(album.tracks, query) {
+    val matches = remember(album.tracks, query, state.order) {
         val term = query.trim()
-        album.tracks.withIndex().filter { (_, track) ->
+        val rows = album.tracks.withIndex().filter { (_, track) ->
             track.name.contains(term, ignoreCase = true) || track.artists.contains(term, ignoreCase = true)
+        }
+        when (state.order) {
+            "Title" -> rows.sortedBy { it.value.name.lowercase() }
+            "Artist" -> rows.sortedBy { it.value.artists.lowercase() }
+            "Duration" -> rows.sortedBy { row ->
+                row.value.duration.takeIf { it.isNotEmpty() }?.split(":")?.fold(0) { sum, part ->
+                    sum * 60 + (part.toIntOrNull() ?: 0)
+                } ?: Int.MAX_VALUE
+            }
+            else -> rows
         }
     }
     LazyColumn(modifier.fillMaxWidth(), state = state.scroll) {
@@ -180,6 +196,9 @@ internal class AlbumViewState {
             }
         }
         item("filter") {
+            val options = listOf("Track order", "Title", "Artist") +
+                listOfNotNull("Duration".takeIf { album.tracks.any { it.duration.isNotBlank() } })
+            Choices(options, state.order) { state.order = it; state.scroll.requestScrollToItem(1) }
             BasicTextField(
                 value = query,
                 onValueChange = {
@@ -216,6 +235,8 @@ internal class AlbumViewState {
                     if (track.number.isNotBlank()) BasicText(track.number, Modifier.widthIn(min = 32.dp), TextStyle(quiet, 14.sp))
                     Column(Modifier.weight(1f)) {
                         BasicText(track.name, style = TextStyle(colors.ink, 16.sp, FontWeight.Medium))
+                        if (track.explicit || track.unavailable) Note(listOfNotNull(
+                            "Explicit".takeIf { track.explicit }, "Unavailable".takeIf { track.unavailable }).joinToString(" · "))
                         if (track.artists.isNotBlank()) {
                             BasicText(track.artists, style = TextStyle(quiet, 14.sp))
                         }

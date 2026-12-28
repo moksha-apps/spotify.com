@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
                         browse?.requireSignIn()
                     }
                     if (signal is SessionSignal.Website && signal.context == "main" && session === client) {
+                        if (signal.visible) browse?.forgetRecent()
                         websiteVisible = signal.visible
                         if (!websiteVisible) soundDialog?.dismiss()
                         if (signal.visible && resumed && needsSoundCheck) explainMute()
@@ -393,6 +394,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        browse?.forgetRecent()
         browse?.stop()
         pauseOutput()
         super.onStop()

@@ -4,6 +4,7 @@ import android.net.Uri
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
@@ -34,7 +35,7 @@ import kotlinx.coroutines.flow.*
 import org.json.JSONObject
 
 internal enum class SearchKind(val path: String, val label: String) {
-    Albums("album", "Albums"), Songs("track", "Songs")
+    All("all", "All"), Albums("album", "Albums"), Songs("track", "Songs")
 }
 
 internal sealed class PlayerPage(val path: String) {
@@ -45,7 +46,10 @@ internal sealed class PlayerPage(val path: String) {
     class Artist(id: String) : PlayerPage("/artist/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Song(id: String) : PlayerPage("/track/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Release(id: String) : PlayerPage("/album/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
-    class Search(val term: String, val kind: SearchKind, val keepPlayer: Boolean = false) : PlayerPage("/search/" + kind.path + "/" + Uri.encode(term.also {
+    class Profile(id: String) : PlayerPage("/user/" + id.also {
+        require(it.matches(Regex("[A-Za-z0-9_.-]{1,80}")) && it != "." && it != "..")
+    })
+    class Search(val term: String, val kind: SearchKind, val keepPlayer: Boolean = false) : PlayerPage("/search/" + (if (kind == SearchKind.All) "" else kind.path + "/") + Uri.encode(term.also {
         require(it.isNotBlank() && it != "." && it != ".." && it.length <= 90)
     }))
 }
@@ -68,7 +72,14 @@ private enum class Stage(val label: String) {
     Rows("Waiting for search results…"),
 }
 
-private data class Hit(val id: String, val title: String, val byline: String, val art: String)
+private data class Hit(val id: String, val title: String, val byline: String, val art: String, val type: String = "album") {
+    val group get() = when (type) {
+        "show" -> if (byline == "Audiobook") "Books" else "Shows"
+        "track" -> "Songs"
+        "user" -> "Profiles"
+        else -> type.replaceFirstChar { it.uppercase() } + "s"
+    }
+}
 
 internal class Browse(private val session: Session, private val host: FrameLayout, private val scope: CoroutineScope) {
     private var remount = false
@@ -133,7 +144,10 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         remount = false
         started = true
     }
-    private var kind by mutableStateOf(SearchKind.Albums)
+    private var kind by mutableStateOf(SearchKind.All)
+    private var category by mutableStateOf("All")
+    private var recent by mutableStateOf(emptyList<String>())
+    fun forgetRecent() { recent = emptyList() }
     private var query by mutableStateOf("")
     private var detail by mutableStateOf<Hit?>(null)
     private var album by mutableStateOf<Album?>(null)
@@ -196,7 +210,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             }
                             if (showStatus.isNotEmpty()) return@map null
                             val rows = data.getJSONArray("episodes")
-                            require(rows.length() in 1..30)
+                            require(rows.length() in 1..72)
                             Show(data.getString("title"), List(rows.length()) { i ->
                                 val row = rows.getJSONObject(i)
                                 val key = row.getString("id")
@@ -223,6 +237,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val result = show
         val quiet = colors.muted
         var input by remember { mutableStateOf("") }
+        var order by remember(id) { mutableStateOf("Site order") }
         var filter by remember(id) { mutableStateOf("") }
         var selected by remember(result, visited) { mutableStateOf<Episode?>(null) }
         val focus = LocalFocusManager.current
@@ -285,7 +300,15 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             if (result != null) {
-                val rows = result.episodes.filter { it.title.contains(filter.trim(), ignoreCase = true) }
+                Choices(listOf("Site order", "Reverse", "Name"), order) { order = it }
+                val rows = remember(result, filter, order) {
+                    val filtered = result.episodes.filter { it.title.contains(filter.trim(), ignoreCase = true) }
+                    when (order) {
+                        "Name" -> filtered.sortedBy { it.title.lowercase() }
+                        "Reverse" -> filtered.reversed()
+                        else -> filtered
+                    }
+                }
                 BasicText(rows.size.toString() + " of " + result.episodes.size + " loaded episodes",
                     style = TextStyle(quiet, 15.sp))
                 LazyColumn(Modifier.weight(1f)) {
@@ -312,7 +335,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
     private var releases by mutableStateOf<Discography?>(null)
     private var artistScroll = LazyListState()
-    private data class Origin(val hit: Hit, val album: Album, val view: AlbumViewState, val credit: Credit, val releases: Discography, val scroll: LazyListState)
+    private data class Origin(val hit: Hit?, val album: Album?, val view: AlbumViewState, val credit: Credit, val releases: Discography, val scroll: LazyListState)
     private val origins = ArrayDeque<Origin>()
 
     @OptIn(FlowPreview::class)
@@ -395,7 +418,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
         LazyColumn(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp), state = artistScroll) {
             item {
-                Action("Back to album", exit)
+                Action(if (detail != null) "Back to album" else "Back to results", exit)
                 message?.let { BasicText(it, style = TextStyle(quiet, 15.sp)) }
                 BasicText(credit.name, Modifier.semantics { heading() }, TextStyle(colors.ink, 26.sp, FontWeight.Bold))
                 val label = when {
@@ -428,8 +451,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
                 items(catalogue.albums, key = { it.id }) { hit ->
                     Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
-                        val current = detail ?: return@clickable
-                        val source = album ?: return@clickable
+                        val current = detail
+                        val source = album
                         if (origins.size == 6) origins.removeFirst()
                         origins.addLast(Origin(current, source, filter, credit, catalogue, artistScroll))
                         artist = null
@@ -449,12 +472,19 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     private fun parseHits(data: JSONObject): List<Hit> {
         val rows = data.getJSONArray("hits")
-        require(rows.length() in 1..30)
+        require(rows.length() in 1..72)
         return List(rows.length()) { index ->
             val item = rows.getJSONObject(index)
             val id = item.getString("id")
-            require(id.matches(Regex("[A-Za-z0-9]{22}")))
-            Hit(id, item.getString("title"), item.getString("byline"), item.optString("art"))
+            val type = item.optString("kind").ifBlank { kind.path }
+            require(type in listOf("track", "album", "artist", "playlist", "show", "episode", "genre", "user"))
+            val pattern = when (type) {
+                "user" -> "[A-Za-z0-9_.-]{1,80}"
+                "genre" -> "[A-Za-z0-9_-]{1,80}"
+                else -> "[A-Za-z0-9]{22}"
+            }
+            require(id.matches(Regex(pattern)) && id != "." && id != "..")
+            Hit(id, item.getString("title"), item.getString("byline"), item.optString("art"), type)
         }
     }
 
@@ -471,6 +501,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun playerOpened(page: PlayerPage?) {
+        forgetRecent()
         if (failed) request?.cancel()
         clearReturn()
         fallbackTerm = (page as? PlayerPage.Search)?.term
@@ -747,10 +778,22 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         val green = colors.accent
         val quiet = colors.muted
         val current = detail
-        val songs = kind == SearchKind.Songs
+        val hint = when (kind) {
+            SearchKind.All -> "What do you want to hear?"
+            SearchKind.Songs -> "Song or artist"
+            SearchKind.Albums -> "Album or artist"
+        }
+        val groups = remember(hits) { listOf("All") + hits.map { it.group }.distinct() }
+        val active = category.takeIf { it in groups } ?: "All"
+        val visibleHits = remember(hits, active) { hits.filter { active == "All" || it.group == active } }
         var pick by remember(kind, query) { mutableStateOf<Hit?>(null) }
         pick?.takeIf { it in hits }?.let { hit ->
-            TrackPrompt(Track(hit.id, "", hit.title, "", emptyList()), visited, { pick = null }, false, {}) {
+            if (hit.type != "track") {
+                ConfirmVisit(hit.title, "Opening this " + hit.byline.lowercase() +
+                    " can stop playback. Spotify shows available options and any restrictions.", { pick = null }) {
+                    player(if (hit.type == "user") PlayerPage.Profile(hit.id) else PlayerPage.Entry("/" + hit.type + "/" + hit.id))
+                }
+            } else TrackPrompt(Track(hit.id, "", hit.title, "", emptyList()), visited, { pick = null }, false, {}) {
                 pick = null
                 player(if (visited) PlayerPage.Song(hit.id) else null)
             }
@@ -758,6 +801,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         fun search() {
             focus.clearFocus(force = true)
             if (loading || checkingReturn) return
+            val term = query.trim()
+            if (term in setOf("", ".", "..")) return
+            recent = (listOf(term) + recent.filterNot { it.equals(term, true) }).take(10)
             if (hits.isNotEmpty() && !failed) {
                 scroll.requestScrollToItem(0)
                 return
@@ -799,9 +845,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             if (current == null) {
-                BasicText("Search music", Modifier.semantics { heading() }.padding(vertical = 14.dp),
-                    TextStyle(colors.ink, 30.sp, FontWeight.Bold))
-                Row {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
                     SearchKind.values().forEach { option ->
                         Box(Modifier.semantics { selected = option == kind }) {
                             Action(if (option == kind) "✓ " + option.label else option.label) {
@@ -813,6 +857,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                     loading = false
                                     confirmOpen = false
                                     hits = emptyList()
+                                    category = "All"
                                     kind = option
                                     if (query.isNotBlank()) search()
                                 }
@@ -830,22 +875,34 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             hits = emptyList()
                             confirmOpen = false
                             clearReturn()
+                            category = "All"
                             query = next.take(90)
                         }
-                    }, Modifier.weight(1f).semantics { contentDescription = if (songs) "Song or artist" else "Album or artist" }
+                    }, Modifier.weight(1f).semantics { contentDescription = hint }
                         .padding(14.dp), singleLine = true, textStyle = TextStyle(colors.ink, 16.sp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { search() }),
                         cursorBrush = SolidColor(green), decorationBox = { field ->
                             Box {
-                                if (query.isEmpty()) BasicText(if (songs) "Song or artist" else "Album or artist", style = TextStyle(quiet, 16.sp))
+                                if (query.isEmpty()) BasicText(hint, style = TextStyle(quiet, 16.sp))
                                 field()
                             }
                         })
-                    Action("Search", ::search)
+                    if (query.isNotEmpty()) Action("Clear") {
+                        request?.cancel()
+                        clearReturn()
+                        query = ""
+                        hits = emptyList()
+                        loading = false
+                        failed = false
+                        category = "All"
+                    }
+                    Action("Go", ::search)
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            if (current == null && hits.isNotEmpty() && kind == SearchKind.All)
+                Choices(groups, active) { category = it; scroll.requestScrollToItem(0) }
+            Spacer(Modifier.height(10.dp))
             if (visited && current == null && !checkingReturn && !loading && hits.isEmpty() && !failed)
                 BasicText("Search uses the current Spotify player without reloading it.", style = TextStyle(quiet, 15.sp))
             if (visited && current == null && failed && !checkingReturn && !confirmOpen &&
@@ -908,8 +965,37 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
                 current != null -> album?.let { AlbumDetails(it, filter, visited, player, Modifier.weight(1f), ::openArtist) }
                 else -> LazyColumn(state = scroll, modifier = Modifier.weight(1f)) {
-                    items(hits, key = { it.id }) { hit ->
-                        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { if (songs) pick = hit else load(hit) }
+                    if (hits.isEmpty()) {
+                        val suggestions = recent.filter { it.contains(query.trim(), true) }
+                        if (suggestions.isNotEmpty()) item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Title("Recent searches", Modifier.weight(1f), 18)
+                                Link("Clear all", ::forgetRecent)
+                            }
+                        }
+                        items(suggestions, key = { "term-" + it }) { term ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) { Link(term) { query = term; search() } }
+                                Link("Remove") { recent = recent - term }
+                            }
+                        }
+                        if (query.isBlank()) item {
+                            Title("Browse", Modifier.padding(vertical = 12.dp), 18)
+                            for (topic in listOf("New releases", "Podcasts", "Audiobooks", "Focus", "Workout", "Jazz", "Sleep")) {
+                                Link(topic) { query = topic; kind = SearchKind.All; category = "All"; search() }
+                            }
+                        }
+                    }
+                    items(visibleHits, key = { it.type + ":" + it.id }) { hit ->
+                        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
+                            focus.clearFocus(force = true)
+                            when (hit.type) {
+                                "album" -> load(hit)
+                                "artist" -> openArtist(Credit(hit.id, hit.title))
+                                "show" -> if (hit.group == "Books") pick = hit else openShow(hit.id)
+                                else -> pick = hit
+                            }
+                        }
                             .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Cover(hit.art, 56.dp)
                             Spacer(Modifier.width(14.dp))
@@ -917,7 +1003,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                                 BasicText(hit.title, style = TextStyle(colors.ink, 17.sp, FontWeight.Medium))
                                 BasicText(hit.byline, Modifier.padding(top = 4.dp), TextStyle(quiet, 14.sp))
                             }
-                            if (songs) ShareLink("track", hit.id, hit.title)
+                            ShareLink(hit.type, hit.id, hit.title)
                         }
                     }
                 }
