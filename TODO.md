@@ -1,42 +1,45 @@
 # Spotify tasks
 
-The [specification](SPEC.md) describes the target. The [applet overview](README.md) shows how to start. The lists below distinguish what the code offers, what Spotify handles and what has been observed. Site content and controls depend on the current page. Private lists and edits require proof of the current account.
+The [specification](SPEC.md) defines the target. The [applet overview](README.md) explains how to try it. The implementation notes describe the code at `03f0f90`. Checkmarks record only the host checks and device observations below.
 
 ## In the applet
 
+Available content and controls depend on the current Spotify page. Private lists and edits require proof of the current account.
+
 ### Entry, Home and Search
 
-- [x] ✅ Offer Log in, Look around first and Moksha Settings on first use. Keep the actions below the scrollable wave illustration. Use Zen Maru Gothic in three weights and IBM Plex Mono for small labels. Wait for the browser before enabling login. Offer Reconnect and browser settings after startup failure.
-- [x] ✅ Keep Home, Search, Library and Create in the bottom bar. Show separate setup checks for account identity, loaded Library rows and a matching player clock. Explain cookie choices, offers, session expiry and optional protected playback separately.
-- [x] ✅ Show illustrated two-column topic grids on guest Home and in Browse all. Keep extra Home and Library shortcuts behind More. On Home, Podcasts selects Podcasts & Shows. Browse all starts an All search. Show public genre links when Spotify provides them.
-- [x] ✅ Show up to six links from Home or Quick access, horizontal shelves in site order, See all and Music, Podcasts and Audiobooks filters. Under More, offer Spotify Home, What's new, Recents, Browse and Concerts.
-- [x] ✅ Read loaded updates, recent plays, profile links, followers and following under account proof. Filter loaded concerts by artist, date and city or venue. Show available venue and time before opening the event.
-- [x] ✅ Offer All, Albums, Songs, Podcasts & Shows, Artists, Playlists, Episodes, Audiobooks, Profiles and Genres & moods before searching. Filter mixed mobile results by verified type. Offer Try mobile search after four seconds on a slow desktop search without replacing the player.
-- [x] ✅ Ask before enabling live suggestions. Send the query after at least three characters and a pause. Keep up to ten submitted terms in memory. Offer Remove and Clear all. Clear recent terms on backgrounding or a website visit.
-- [x] ✅ Keep the submitted query on return. Use the visible search term to disambiguate category names. Recognize matching site filters without an All chip. Accept only identified shows when a mixed mobile page offers Podcasts & Shows for a show search. If links cannot be read, offer View results on the existing page. Require an explicit message naming the query before showing no results.
+- Welcome puts Log in, Look around first and Moksha Settings below a scrollable wave illustration. It uses three weights of Zen Maru Gothic and IBM Plex Mono for small labels. Log in waits for the browser. Startup failure offers Reconnect and browser settings.
+- The bottom bar has Home, Search, Library and Create. Setup checks account identity, Library rows and a matching player clock separately. The applet explains cookie choices, offers, session expiry and optional protected playback.
+- Guest Home and Browse all use illustrated two-column grids. Podcasts on Home selects Podcasts & Shows. Browse all starts an All search and includes public genre links when available.
+- Home takes up to six links from Home or Quick access. It keeps shelves in site order and offers See all and filters for Music, Podcasts and Audiobooks. More opens shortcuts to Spotify Home, What's new, Recents, Browse and Concerts.
+- Updates, recent plays, profile links, followers and following require current account proof. Concert filters use artist, date and city or venue. Listings include venue and time when available.
+- Search offers All, Albums, Songs, Podcasts & Shows, Artists, Playlists, Episodes, Audiobooks, Profiles and Genres & moods before submission. After four seconds on a slow desktop search, the user can choose Try mobile search to retry in the browse window without replacing the player.
+- Live suggestions require opt-in, at least three characters and a pause. Search keeps up to ten submitted terms in memory with Remove and Clear all. Backgrounding or visiting Spotify clears the history.
+- The submitted query survives a site visit. The reader uses the visible term to distinguish a query such as "artist" from a category. It recognizes matching filters without an All chip and checks each row's type in mixed mobile results for a specific category. For Podcasts & Shows on a mixed page, it requires that filter and accepts only identified shows. Unreadable links lead to View results on the existing page. An empty result requires a site message naming the query.
 
 ### Collections and changes
 
-- [x] ✅ Open item options by tap or long press on collection cards. Mark explicit and unavailable tracks when labeled. Offer another search for unavailable collection items and follow verified artist and album links.
-- [x] ✅ Offer Your Library, Liked Songs, Your Episodes and Queue under More in Library. Without account proof, keep private rows hidden and offer Search or a visit to Spotify.
-- [x] ✅ Search loaded rows by name, album or creator. Filter by type or ownership, clear the selection, choose four layouts and pin or unpin for the session with Undo. Offer site order, name, creator and available album, date and duration fields.
-- [x] ✅ Keep one read-only list and available covers in memory during a disconnect while the page still proves the account. Clear the list on loss of proof. Follow folder and subfolder links through Spotify.
-- [x] ✅ Show available playlist cover, title, creator, visibility, track count and duration. Offer Show current item for a marked row in the filtered collection.
-- [x] ✅ In Page actions, review visible, item-specific controls for likes, saves, pins, follows, notifications, taste, hiding and episode status. Offer Undo only with an available inverse. Check private session changes against the account menu switch.
-- [x] ✅ Verify the owner and target before offering playlist visibility or collaborator changes. For inline Add, single removal and adjacent moves, require the complete playlist order and reject ambiguous duplicates.
-- [x] ✅ Separate labeled queue groups. Confirm additions, adjacent moves, removals and clearing against the complete manual queue and resulting order.
-- [x] ✅ Review up to 20 matching likes, saves or episode changes. Check each result separately and stop on lost proof or an uncertain change. Allow stopping between items. Store the receipt key under the account before input and review uncertain changes without replay.
-- [x] ✅ Review a display name or playlist name in an identified editor. Check the input and updated heading for a name-only save. Leave combined forms as drafts for review in Spotify.
+- Tapping or holding a collection card opens item options. The applet marks labeled explicit and unavailable tracks, offers another search for unavailable items and follows verified artist and album links.
+- More in Library offers Your Library, Liked Songs, Your Episodes and Queue. Without account proof, Library hides private rows and offers Search or a visit to Spotify.
+- Library searches loaded names, albums and creators. It offers type and ownership filters, a reset, four layouts and session pins with Undo. Sort options include site order, name, creator and available album, date and duration fields.
+- During a disconnect, Library keeps one read-only list and available covers in memory while the page proves the account. Loss of proof clears the list. Folder and subfolder links open in Spotify.
+- Playlists show the available cover, title, creator, visibility, track count and duration. Show current item targets a marked row in the filtered collection.
+- The Page actions menu lists visible controls for likes, saves, pins, follows, notifications, taste, hiding and episode status for the identified item. Undo requires an available inverse. The applet checks private session changes against the switch in the account menu.
+- Playlist visibility and collaborator changes require a verified owner and target. Inline Add, single removal and adjacent moves require complete playlist order and reject ambiguous duplicates.
+- Queue separates labeled groups. It checks additions, adjacent moves, removals and clearing against the complete manual queue and resulting order.
+- A batch can include up to 20 matching likes, saves or episode changes. The applet records a receipt key for the account before input and checks each result. Users can stop between items. Lost proof or an uncertain change stops the batch. Uncertain receipts allow review without replay.
+- Name edits require an identified display name or playlist editor. The applet checks the input and updated heading for a name-only save. Combined forms stay as drafts for review in Spotify.
 
 ### Artists, spoken audio and player
 
-- [x] ✅ Filter album tracks, change order, enlarge covers and share public links. Mark a unique current track from a verified account's visible player link. Offer a jump in the selected order or an explicit choice to clear a filter hiding the track. Read popular tracks, releases, appearances, related artists and biographies from named sections. Keep up to six return points through artists and albums.
-- [x] ✅ Accept show and author links. Show available descriptions, ratings, episode dates and durations. Filter or sort loaded episodes and preserve the filter and position on Back.
-- [x] ✅ Search up to 48 linked transcript lines of up to 160 characters each and list up to 100 linked chapters within the shared size limit. After a Spotify visit, read the selected Transcript or Chapters panel for the same episode. Ask before opening a timestamp.
-- [x] ✅ Browse up to 32 linked books or 100 chapters per page within the size limit. Refresh expanded lists on return when the title, address and earlier rows match. Filter titles, keep up to six return points and confirm before opening a chapter. Label samples, previews or trailers only for a single enabled header control.
-- [x] ✅ In Library, read a labeled chapter progress bar on the verified account's open book page. Require a separate completion label for Completed. Leave position storage to Spotify.
-- [x] ✅ Expand the player bar. Require an identified item and one matching media clock for native transport. Offer available artwork, pause, seek, labeled skips, shuffle, repeat, episode speeds and a cancellable episode sleep timer. Explain unconfirmed commands and offer the Spotify player.
-- [x] ✅ Default to the Moksha theme and remember a switch to Classic dark. Save text size on the device. Search settings, show the applet version and confirm clearing the in-memory cover cache. Report freed cover bytes.
+- Albums support filtering, sorting, enlarged covers and public link sharing. A current track marker requires account proof, a visible player link and one matching occurrence in the complete album before filtering. The jump keeps the selected order and asks before clearing a filter that hides the track.
+- The artist reader looks for named sections with popular tracks, releases, appearances, related artists and biographies. Navigation keeps up to six return points through artists and albums.
+- Search accepts show and author links. Show details include available descriptions, ratings, episode dates and durations. Episodes support filtering and sorting. Back restores the filter and position.
+- The episode reader accepts up to 48 searchable transcript links of up to 160 characters each and up to 100 linked chapters within a shared size limit. On return it reads the Transcript or Chapters panel the user selected in Spotify for the same episode. Opening a timestamp requires confirmation.
+- The book reader accepts up to 32 linked books or 100 chapters per page within the size limit. After the user expands a list in Spotify, the reader checks the title, address and earlier rows before accepting more chapters. It offers title filtering, up to six return points and confirmation before opening a chapter. A sample, preview or trailer label requires a single enabled header control.
+- Library reads a labeled chapter progress bar on the verified account's open book page. Completed requires a separate completion label. Spotify stores the position.
+- The player bar expands to show available artwork and controls. Native transport requires an identified item and a single matching media clock. Controls include pause, seek, labeled skips, shuffle, repeat, episode speeds and a cancellable episode sleep timer. The applet explains unconfirmed commands and offers the Spotify player.
+- Moksha is the default theme. The applet saves the theme choice, including Classic dark, and text size on the device. Settings include search, the applet version and a confirmation before clearing the in-memory cover cache. The result reports freed bytes.
 
 ## What Spotify handles
 
@@ -48,9 +51,18 @@ The [specification](SPEC.md) describes the target. The [applet overview](README.
 
 ## Recorded host checks
 
-- [x] ✅ All 74 Node tests passed, including direct filters, player identity, selected tabs, long chapter lists and size limits. JVM checks cover album sorting and reveal, duplicate recordings, filter matching, first launch, existing profiles, a pending choice and startup failure. Strict TypeScript, applet prepare and check and the default Dev build passed. Lint reported 13 warnings and no errors.
-- [x] ✅ The Dev APK signature verified and its DEX contains the LicenseNoticesKt class. The browser trust file, both Reader scripts, four fonts and two font notices matched the source bytes. The [screenshots](README.md) are Android Layoutlib renders with sample data. Device checks remain open.
-- [x] ✅ Synthetic pages cover account changes, stale rows, duplicate occurrences, commands and receipts, events, search filters and media clocks. Transcript cases allow a chapter and a line at the same time and reject other episodes, ambiguous sections and repeated or decreasing times. Book cases distinguish a full bar from completion and reject stale links and conflicting progress.
+- [x] ✅ All 74 Node tests passed. Synthetic cases included account changes, stale rows, duplicate occurrences, commands and receipts, events, search routes and filters, player identity and media clocks.
+- [x] ✅ Transcript fixtures accepted a chapter and a line at the same time and rejected other episodes, ambiguous sections and repeated or decreasing times. Tests covered selected panels, expanded chapter lists and size limits. Book fixtures distinguished a full bar from completion and rejected stale links and conflicting progress.
+- [x] ✅ JVM checks passed for album order, filtered positions, duplicate recordings, incomplete lists, category matching and the first-visit decision for existing profiles, pending choices and startup failures.
+- [x] ✅ Strict TypeScript checks, applet preparation, applet checks and the default Dev build passed. Lint reported 13 warnings and no errors.
+- [x] ✅ The Dev APK signature verified. Its DEX contained `LicenseNoticesKt`. The browser trust file, both Reader scripts, four fonts and two font notices matched the source bytes.
+- [x] ✅ Android Studio's host render of the [Search preview](docs/screenshots/search.png) at `03f0f90` matched the README image byte for byte. The preview uses sample data. The four new filters lie beyond the visible part of the horizontal row.
+
+## Samsung startup at `03f0f90`
+
+- [x] ✅ After an in-place update to the signed Dev v0 APK, one cold launch with `am start -W` took 1,946 ms to first display. The protected activity reached the foreground. Android classified 26 of 30 frames as janky over ten seconds.
+
+The build was debuggable and network conditions varied. This run measured startup only. It did not establish when live content appeared, whether audio played or how performance changed.
 
 ## Earlier device observations
 
@@ -104,10 +116,14 @@ The [specification](SPEC.md) describes the target. The [applet overview](README.
 
 ### Search and details
 
-- [ ] Diagnose the first native timeout separately from the successful website handoff. Try mobile search before and after timeout. Check direct filters on both layouts, including a site filter without links, late results and an interrupted retry. Check every category, live suggestions, individual removal, Clear all and Back. Verify Songs with the markup added after `be33fc2`. Check an explicit no-results message because unusual terms can produce approximate matches.
+- [ ] Scroll the filter row to Episodes, Audiobooks, Profiles and Genres & moods. Check that each is reachable and selectable in both themes with large text and TalkBack.
+- [ ] Diagnose the initial native timeout. Try mobile search before and after timeout without replacing the player. Interrupt a retry and check that late results cannot replace the current query.
+- [ ] Check every category on desktop and mobile layouts. Search for a category name as text. Return from a mixed page with Podcasts & Shows and no All chip. Verify the submitted term, the result types and View results when links are missing. Check Songs with the markup added after `be33fc2`.
+- [ ] Check live suggestion consent, individual removal, Clear all and Back. Verify a no-results message that names the query. Unusual terms can produce approximate matches.
 - [ ] Repeat [search after a player visit](docs/verification.md#search-after-a-player-visit) with and without playback. Check the existing document, a confirmed reload and cancellation. Verify scroll restoration, an interrupted load and renderer recovery after Playback disabled.
 - [ ] Exercise rapid edits, late rows, cancellation and a changed query during the return read. Earlier checks rejected a [changed category](docs/verification.md#search-return-on-89a446a) and a [changed term](docs/verification.md#early-handoff-on-6d83956). Check rows first observed after a route change, including the 30-row boundary.
-- [ ] Repeat the five-track album journey on long albums and duplicate tracks. Verify current track changes, sorting, reveal after filtering, proof loss and return from the player. Check that Player preserves the current document, Open album warns before replacing it and Cancel leaves playback untouched. Check the filter and keyboard on return. Inspect album and track share previews without sending. Earlier checks reached Cancel.
+- [ ] Repeat the five-track album journey on long albums and duplicate tracks. Check that a unique current track stays marked after sorting. Hide it with a filter and try both clearing and keeping the filter. Verify that duplicate matches, incomplete lists and loss of account proof suppress the marker. Check track changes and return from the player.
+- [ ] Check that Player preserves the current document, Open album warns before replacing it and Cancel leaves playback untouched. Check the filter and keyboard on return. Inspect album and track share previews without sending. Earlier checks reached Cancel.
 - [ ] Check artist identity and sections on initial and delayed renders, another locale and a long discography. Open a release and check the artist, filter and scroll position after Back.
 - [ ] Check show metadata, episode titles, sorting, incoming links and resume. Check separate Transcript and Chapters tabs, a delayed panel, a switch to another episode and an episode without a transcript. Check the first and last chapter and transcript timestamps against the player. Verify cancellation and the episode, position and playing state on return.
 - [ ] Follow an author to a book and back. Expand the list in Spotify and check linked chapters beyond the first 48 on return. Verify filter and scroll restoration, sample labels and locked chapters without a purchase. Check incomplete and completed chapters after reopening and after disconnection, proof loss or a profile change.
@@ -122,6 +138,6 @@ The [specification](SPEC.md) describes the target. The [applet overview](README.
 
 - [ ] Verify 30 seconds of audible local playback and two transitions over ten minutes of navigation. Compare pause and seek with the actual output. Verify that a Connect mirror cannot receive local controls.
 - [ ] Check 15-second skips, episode speed, shuffle, repeat, timer expiry and cancellation, automatic advance and device transfer. Verify the player bar across tabs, ads, interruptions, mute and explicit restore, backgrounding, headset use and the lock screen.
-- [ ] Measure the same startup, first live content and scrolling journey before and after the changes. No matched measurement exists for the current build. Check blank frames on first launch and reconnect.
+- [ ] Repeat the same cold launch and scrolling journey before and after the changes under comparable conditions. Record first display, time to first live content and janky frames separately. The single Samsung run has no matched baseline. Check blank frames on first launch and reconnect.
 - [ ] Repeat the [filtered album baseline](docs/verification.md#filter-return-and-frame-baseline) and [second frame run](docs/verification.md#album-covers-and-player-visits-on-android-11). Separate opening and closing the player. Isolate sheet animation and browser drawing before attributing the higher counts on `0e31c89`.
 - [ ] Check cache bytes before and after clearing. Interrupt cover loading during fast scrolling and confirm that cancellation releases a slot and a transient failure gets one delayed retry. DNS resolution can outlast the socket deadline.
