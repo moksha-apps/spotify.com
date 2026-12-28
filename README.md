@@ -1,6 +1,6 @@
 # Spotify for Android
 
-This Kotlin and Jetpack Compose applet opens Spotify's web player in separate Moksha browser profiles. It is an early development build. The [website map](docs/website-map.md) records desktop observations. The [implementation plan](docs/plan.md) lists native journeys and their acceptance checks. A website control does not establish native support.
+This Kotlin and Jetpack Compose applet opens Spotify's web player in separate Moksha browser profiles. It is an early development build. The [website map](docs/site.md) records desktop observations. The [product spec](SPEC.md) describes intended journeys. See [verification](docs/verification.md) for observed device behavior. A website control does not establish native support.
 
 ## Build the default Dev APK
 
@@ -16,6 +16,10 @@ node "$cli" applet build .
 ```
 
 Use only the standalone developer APK in `build/outputs/apk/standalone/developer/`. Its package is `app.moksha.a0fa3d40aff36fa2be290.dev`. Do not install over a differently signed app.
+
+## Source map
+
+[The page entry](page.ts) connects [collection reads](collection.ts) and [playback observations](playback.ts) to the [Compose screens](src/main/java/applet/). Keep playback on open.spotify.com and authentication on the visible site. A Connect mirror can advance without playing local audio. Require a local media clock for transport. Confirm before replacing a playing document.
 
 ## Verify a profile
 
