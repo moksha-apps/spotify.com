@@ -48,7 +48,7 @@ private fun matches(item: Item, choice: String) = when (choice) {
         val shelves = remember(shown) { shown.filterNot { it in quick }.groupBy { it.section } }
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
             if (home.isEmpty()) {
-                if (!app.member) item("explore") { Explore(app) }
+                if (!app.member && site.account != Account.Checking) item("explore") { Explore(app) }
                 item("wait") {
                     if (app.member || site.account == Account.Checking) Waiting(app, "/") { Column { ShelfBones(); ShelfBones() } }
                     else Text("More from Spotify appears here as its page loads.", Modifier.padding(Gutter), small())

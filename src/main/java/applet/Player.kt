@@ -1,5 +1,6 @@
 package applet
 
+import android.os.SystemClock
 import androidx.compose.runtime.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -29,6 +30,9 @@ internal suspend fun Session.pauseLocalMedia(): LocalPause {
         else -> LocalPause.Failed
     }
 }
+
+/** True once the page confirms that nothing on it is playing. */
+internal suspend fun Session.idle(): Boolean = transport(JSONObject().put("action", "idle")).optBoolean("idle")
 
 internal data class TransportState(
     val generation: String, val item: String, val label: String, val elapsed: String, val duration: String,
@@ -100,6 +104,9 @@ internal class Player(private val client: Session) {
     var muted by mutableStateOf(false)
     /** Tells the person what a shuffle or repeat press did, once the site agrees. */
     var said: (String) -> Unit = {}
+    /** Runs a step on Spotify's page while it is covered and nothing else is moving it. */
+    var unseen: suspend (suspend () -> Unit) -> Unit = {}
+    private var opened = 0L
 
     val pending get() = asked != null
     val now: TransportState? get() = confirmed?.let { state ->
@@ -134,6 +141,12 @@ internal class Player(private val client: Session) {
     }
 
     fun dismiss() { unknown = false }
+
+    /** Whether something is playing right now, asked at once and not at the next regular look. */
+    suspend fun sounding(): Boolean {
+        show(try { read() } catch (e: CancellationException) { throw e } catch (_: Exception) { null })
+        return confirmed?.let { it.playing && it.at > 0 } == true
+    }
 
     suspend fun run(lifecycle: Lifecycle) = lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
         val inbox = Channel<Pair<String, TransportState>>(1)
@@ -226,6 +239,11 @@ internal class Player(private val client: Session) {
     private suspend fun read(): Pair<DeviceControls, TransportState?>? {
         val result = withTimeoutOrNull(2500) { client.transport(JSONObject()) } ?: return null
         val output = Output.from(result.optString("output"))
+        // The phone layout keeps its clock in the full player, so that one is opened behind the applet.
+        if (result.optBoolean("folded") && SystemClock.elapsedRealtime() - opened > 4000) {
+            opened = SystemClock.elapsedRealtime()
+            unseen { client.transport(JSONObject().put("action", "Open")) }
+        }
         val controls = DeviceControls(output, result.optBoolean("picker"), result.optBoolean("volume"))
         if (!output.allowsClock || !result.has("generation")) return controls to null
         return controls to TransportState(

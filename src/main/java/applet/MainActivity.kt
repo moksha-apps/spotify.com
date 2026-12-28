@@ -29,6 +29,7 @@ import computer.nirvana.moksha.runtime.*
 import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import org.json.JSONObject
 import java.security.SecureRandom
 
 /** Owns the browser session, its sound and the profile it belongs to. Screens reach it as [Host]. */
@@ -78,7 +79,8 @@ class MainActivity : ComponentActivity() {
         override fun website(page: PlayerPage?, title: String) = visit(page, title)
         override fun login() = logIn()
         override fun timer(minutes: Int) = setTimer(minutes)
-        override fun mute() = pauseOutput()
+        override fun permit(done: (Boolean) -> Unit) = askProtected(done)
+        override fun mute() { prefs.edit().putBoolean("mute-$active", true).apply(); pauseOutput() }
         override fun unmute() { session?.let(::restoreSound) }
         override fun switchTo(profile: Int, add: Boolean) = this@MainActivity.switchTo(profile)
     }
@@ -123,7 +125,8 @@ class MainActivity : ComponentActivity() {
         root.removeAllViews()
         val catalogHost = FrameLayout(this).also(root::addView)
         val playerHost = FrameLayout(this).also(root::addView)
-        client.mount("main", playerHost, surface, theme.page.toArgb(), SiteOptions(protectedMedia = webView)) { }
+        client.mount("main", playerHost, surface, theme.page.toArgb(),
+            SiteOptions(protectedMedia = webView)) { }
         if (webView && prefs.getBoolean("quiet-$active", false)) {
             needsSoundCheck = true
             muted = client.setAudioMuted("main", true)
@@ -132,6 +135,7 @@ class MainActivity : ComponentActivity() {
         val over = Overlay()
         val player = Player(client)
         val site = Site(client, scope, player)
+        player.unseen = { step -> site.alone { if (!site.visible || permitting) step() } }
         val catalog = Catalog(client, catalogHost, scope)
         val actions = Actions(client, getSharedPreferences("item-receipts", MODE_PRIVATE), site, over, scope)
         app = App(host, site, catalog, Search(client, catalog, scope), actions, over, player, scope)
@@ -153,10 +157,11 @@ class MainActivity : ComponentActivity() {
         }
         if (signal.context != "main") return
         websiteVisible = signal.visible
+        app.site.visible = signal.visible
         seen = true
         if (signal.visible) {
             app.search.siteOpened()
-            if (resumed && needsSoundCheck) explainMute()
+            settleSound()
             return
         }
         soundDialog?.dismiss()
@@ -291,13 +296,50 @@ class MainActivity : ComponentActivity() {
         scope.launch {
             try {
                 if (page is PlayerPage.Search) app.search.open(page)
-                else if (page != null) check(client.openPath("main", page.path) || client.loadPath("main", page.path))
+                else if (page != null) app.site.alone {
+                    // An open full player would cover the page being asked for.
+                    try { withTimeoutOrNull(1000) { client.control("main", "playback", JSONObject().put("action", "Close"), ControlJson, ControlJson) } }
+                    catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
+                    check(app.site.slide(page.path) || client.loadPath("main", page.path))
+                } else app.site.alone { }
                 if (!client.showWebsite("main", WebsiteSheet(title))) app.over.say("Spotify didn’t open. Try again.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 app.over.say("Spotify isn’t ready yet. Try again.")
             } finally {
+                busy = false
+            }
+        }
+    }
+
+    /** Set while Spotify's page is in front only for Android's question about protected audio. */
+    private var permitting = false
+
+    /** The page goes away by itself once music plays. Closing it early counts as no. */
+    private fun askProtected(done: (Boolean) -> Unit) {
+        val client = session ?: return
+        val app = app ?: return
+        if (busy) return
+        busy = true
+        permitting = true
+        scope.launch {
+            try {
+                if (!client.showWebsite("main", WebsiteSheet("Allow protected audio"))) return@launch app.over.say("Spotify didn’t open. Try again.")
+                val heard = withTimeoutOrNull(90_000) {
+                    while (websiteVisible) { if (app.player.sounding()) return@withTimeoutOrNull true; delay(500) }
+                    // The answer can come just before the page is closed by hand.
+                    delay(1500)
+                    app.player.sounding()
+                } == true
+                if (heard && websiteVisible) client.showWebsite("main", false)
+                done(heard)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                app.over.say("Spotify isn’t ready yet. Try again.")
+            } finally {
+                permitting = false
                 busy = false
             }
         }
@@ -355,13 +397,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Leaving the applet turns its sound off. Coming back restores it at once when nothing was left
+     * playing, and asks only when a song would start sounding. Sound the person turned off stays off.
+     */
+    private fun settleSound() {
+        val client = session ?: return
+        if (!resumed || !needsSoundCheck || prefs.getBoolean("mute-$active", false)) return
+        scope.launch {
+            quietJob?.join()
+            val idle = try { withTimeoutOrNull(2_500) { client.idle() } == true }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { false }
+            if (session !== client) return@launch
+            if (idle) restoreSound(client) else explainMute()
+        }
+    }
+
     private fun explainMute() {
         val client = session ?: return
         if (!resumed || !websiteVisible || !needsSoundCheck || soundDialog?.isShowing == true) return
         val epoch = soundEpoch
         soundDialog = AlertDialog.Builder(this)
-            .setTitle(if (muted) "Sound is off here" else "Check the sound")
-            .setMessage("Turning it on may make a playing song audible.")
+            .setTitle(if (muted) "Turn the sound back on?" else "Check the sound")
+            .setMessage("Spotify still seems to be playing. Its sound went off when you left.")
             .setNegativeButton(if (muted) "Keep off" else "Cancel", null)
             .setPositiveButton("Turn on") { _, _ ->
                 if (websiteVisible && epoch == soundEpoch) restoreSound(client)
@@ -380,7 +439,7 @@ class MainActivity : ComponentActivity() {
             if (restored) {
                 muted = false
                 needsSoundCheck = false
-                prefs.edit().remove("quiet-$active").apply()
+                prefs.edit().remove("quiet-$active").remove("mute-$active").apply()
             } else app?.over?.say("Couldn’t confirm the sound. Check it on Spotify.", "Open") { visit() }
         }
     }
@@ -424,7 +483,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        if (websiteVisible && needsSoundCheck) explainMute()
+        settleSound()
         app?.search?.resume()
     }
 

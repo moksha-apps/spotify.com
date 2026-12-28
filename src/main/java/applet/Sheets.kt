@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 
 internal class Message(val text: String, val action: String, val act: () -> Unit)
 internal class Question(
-    val title: String, val note: String, val yes: String, val no: String, val danger: Boolean, val act: () -> Unit,
+    val title: String, val note: String, val yes: String, val no: String, val danger: Boolean, val other: () -> Unit, val act: () -> Unit,
 )
 
 /**
@@ -59,8 +59,8 @@ internal class Overlay {
 
     fun open(title: String = "", content: @Composable ColumnScope.() -> Unit) { sheet = Sheet(title, content) }
     fun close() { sheet = null }
-    fun ask(title: String, note: String, yes: String, no: String = "Cancel", danger: Boolean = false, act: () -> Unit) {
-        question = Question(title, note, yes, no, danger, act)
+    fun ask(title: String, note: String, yes: String, no: String = "Cancel", danger: Boolean = false, other: () -> Unit = {}, act: () -> Unit) {
+        question = Question(title, note, yes, no, danger, other, act)
     }
     fun answer() { question = null }
     fun say(text: String, action: String = "", act: () -> Unit = {}) { message = Message(text, action, act) }
@@ -150,7 +150,7 @@ internal val LocalOverlay = staticCompositionLocalOf { Overlay() }
                 Text(asked.note, Modifier.padding(top = 8.dp, bottom = 18.dp), body(colors.muted))
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp, Alignment.End), Arrangement.spacedBy(6.dp)) {
-                    if (asked.no.isNotEmpty()) Button(asked.no, look = Look.Quiet, height = 44.dp, action = over::answer)
+                    if (asked.no.isNotEmpty()) Button(asked.no, look = Look.Quiet, height = 44.dp) { over.answer(); asked.other() }
                     Button(asked.yes, look = if (asked.danger) Look.Danger else Look.Primary, height = 44.dp) {
                         over.answer(); asked.act()
                     }

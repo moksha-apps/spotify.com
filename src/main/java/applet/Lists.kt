@@ -139,6 +139,8 @@ private val unfilled = mapOf(
     val page = app.site.page(path)
     when {
         app.site.offline -> Empty("You’re offline", "This loads when you’re connected again.", art = "sleep", action = "Try again") { app.site.want(path, true) }
+        app.site.account == Account.Checking && app.site.unsure -> Empty("Spotify hasn’t said who’s signed in", "Your lists stay hidden until it does. Its page may be waiting for an answer from you.",
+            action = "Try again", second = "Open Spotify", other = { app.host.website() }) { app.site.reload() }
         page.held -> Empty("Spotify kept its page open", "Opening this list would stop what’s playing. You can wait until the music ends.",
             action = "Open it anyway") { app.site.want(path, true) }
         page.stuck && path in unfilled -> unfilled.getValue(path).let { (title, note, action) ->

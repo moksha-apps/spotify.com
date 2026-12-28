@@ -24,6 +24,8 @@ internal interface Host {
     fun login()
     /** Stops playback after [minutes], at the [END] of what is playing, or never when 0. */
     fun timer(minutes: Int)
+    /** Shows Spotify's page so that Android can ask about protected audio. Answers whether music then started. */
+    fun permit(done: (Boolean) -> Unit)
     fun mute()
     fun unmute()
     fun switchTo(profile: Int, add: Boolean = false)
@@ -92,8 +94,31 @@ internal class App(
         start = scope.launch {
             starting = item ?: path
             try {
-                if (!site.start(path, item)) over.say("Spotify didn’t start it", "Open Spotify") { visit(item ?: path) }
+                when (site.start(path, item)) {
+                    Start.Playing -> Unit
+                    Start.Silent -> permit = path to item
+                    Start.Refused -> over.say("Spotify didn’t start it", "Open Spotify") { visit(item ?: path) }
+                }
             } finally { starting = null }
+        }
+    }
+
+    /** What waits for protected audio to be allowed, while the applet explains it. */
+    var permit by mutableStateOf<Pair<String, String?>?>(null); private set
+
+    fun refuse() {
+        val (path, item) = permit ?: return
+        permit = null
+        over.say("Playback is off", "Turn on") { permit = path to item }
+    }
+
+    fun allow() {
+        val (path, item) = permit ?: return
+        permit = null
+        host.permit { started ->
+            if (!started) over.ask("This can’t play here",
+                "Protected audio wasn’t allowed, or it isn’t working on this phone. Browsing, saving and playlists still work, and you can play on another device.",
+                "Try again", "Pick a device", other = { deviceSheet(over, player, playerActions()) }) { play(path, item) }
         }
     }
 

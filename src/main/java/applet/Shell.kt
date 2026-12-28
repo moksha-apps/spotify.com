@@ -47,6 +47,7 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
             // The player covers the usual place for messages, so it shows them itself.
             if (door.full) MessageHost(app.over, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 60.dp))
             CoverPage(app)
+            ProtectedPage(app)
             Overlays(app.over)
         }
     }
