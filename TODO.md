@@ -10,6 +10,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [x] ✅ Show six available quick links, horizontal Home shelves, topic filters and full shelf views. Fall back to search shortcuts when the site has no usable rows.
 - [x] ✅ Keep search and topic shortcuts on guest Home. Explain offers, cookie choices and optional protected playback separately. Browse public linked genres when the signed-out page exposes them.
 - [x] ✅ Preserve the submitted search across a website visit. Accept a matching Podcasts & Shows filter without an All chip. Reopen that page without reloading when links are missing.
+- [x] ✅ Confirm guest Home’s cookie prompt and the Samsung guest search handoff. After native search timed out, Spotify showed results for “Science podcasts”. Return preserved the full query and offered the matching results and Podcasts & Shows filter.
 - [x] ✅ Add session search history, suggestions, individual removal and Clear all. Discard terms on backgrounding and site visits.
 - [x] ✅ Render verified recent plays, updates, profiles, followers and following on Home after a site visit. Read the current profile link only under independent account proof.
 - [x] ✅ Read concert links on Spotify concert pages. Filter the loaded events by artist, venue and date. Show available time and venue before the ticket handoff.
@@ -23,6 +24,8 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [x] ✅ Separate labeled queue groups. Check the full manual queue for add, move, remove and clear. Require confirmation and the resulting order.
 - [x] ✅ Save the receipt key under the verified account before input. Check uncertain changes after reopening. Review without sending another command.
 - [x] ✅ Add public item sharing, album art enlargement, track ordering, artist releases, episode search and episode sorting.
+- [x] ✅ Read public artist biographies, appearances and similar artists in named sections. Keep up to six return points through related artists and albums.
+- [x] ✅ Show available descriptions, show ratings and episode dates and durations. Open verified chapter links in Spotify after confirmation. Preserve episode filters and scroll on Back.
 - [x] ✅ Check local playback against the visible media clock. Support pause, seek, labeled skips, shuffle, repeat, visible episode speeds and a cancellable sleep timer. Show available cover and title.
 - [x] ✅ Start or end a private session only through a state-labeled switch in the current account menu. Confirm the opposite state before reporting success.
 - [x] ✅ Add searchable settings, separate Spotify preferences from device controls and confirm clearing the memory cover cache.
@@ -48,8 +51,8 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 
 ### Artists, spoken audio and playback
 
-- [ ] Add artist biography, appearances, similar artists and advance saves. Confirm the difference between hiding an artist and excluding an item from taste.
-- [ ] Add native show ratings, descriptions, chapter and transcript navigation, author browsing, sample availability and progress through completion. Keep locked titles and purchases in Spotify.
+- [ ] Add advance saves. Confirm the difference between hiding an artist and excluding an item from taste.
+- [ ] Add transcript navigation, author browsing, sample availability and progress through completion. Keep locked titles and purchases in Spotify.
 - [ ] Add native lyrics, limits, song background and Android media controls. Check the monthly lyrics allowance. Resume currently requires the visible player because a paused clock can belong to a transferred item.
 - [ ] Resolve Connect or Cast identity, volume, transfer and timeout handling. A local clock alone cannot authorize a remote command. Retain explicit pause and mute recovery.
 - [ ] Add actionable failure states for missing playlists, unavailable tracks, ads, denied playback and expired proof. Distinguish missing markup from offline or empty responses.
@@ -96,4 +99,5 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [ ] Compare signed-out, Free and Premium behavior where available. Check consent dismissal and recovery, mute and explicit resume without replacing a playing document silently.
 - [ ] Check 30 seconds of local playback and two transitions during ten minutes of navigation. Compare pause and seek with the active output device and verify that a Connect mirror cannot receive local controls.
 - [ ] Verify one visible account widget before reading library links. Check a profile change during a pending action and duplicate playlist entries after a reload with controlled data.
+- [ ] Check artist, show and episode fields on current Spotify layouts. Confirm that chapter links open at the displayed time.
 - [ ] Recheck episode resume, chapter and transcript boundaries, locked books and incoming links without making purchases.

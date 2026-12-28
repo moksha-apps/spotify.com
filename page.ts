@@ -1,3 +1,4 @@
+import { artistInfo, episodeInfo, showInfo } from './details';
 import { actionReader } from './actions';
 import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
 import { pauseLocal, playback } from './playback';
@@ -130,7 +131,7 @@ function playerSearch(body: Element) {
   return results(body, true);
 }
 
-// Read public discography and Popular track links only. An artist page may also show private recommendations.
+// Only include named public sections. An artist page may also show private recommendations.
 function artistPage(body: Element, id: string) {
   const doc = body.ownerDocument;
   const pending = (stage: string) => ({payload: JSON.stringify({artistId: id, pending: stage})});
@@ -174,13 +175,14 @@ function artistPage(body: Element, id: string) {
       albums.set(key, { id: key, title, art: cover(link.querySelector('img')) });
     }
   }
-  return { payload: JSON.stringify({ artistId: id, name, releases: [...albums.values()], popular: [...songs.values()] }) };
+  return { payload: JSON.stringify({ artistId: id, name, ...artistInfo(main, id), releases: [...albums.values()], popular: [...songs.values()] }) };
 }
 
-// Match the public episode list only. Exclude recommendations, saved state and progress.
-function showPage(body: Element, id: string) {
+// Match the public show or episode. Exclude recommendations, saved state and progress.
+function podcastPage(body: Element, id: string, type: 'episode' | 'show') {
   const doc = body.ownerDocument;
-  const pending = (stage: string) => ({payload: JSON.stringify({showId: id, pending: stage})});
+  const key = type === 'episode' ? 'episodeId' : 'showId';
+  const pending = (stage: string) => ({payload: JSON.stringify({[key]: id, pending: stage})});
   const address = doc.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href ||
     performance.getEntriesByType('navigation')[0]?.name;
   if (searchNotice(body)) return pending('notice');
@@ -188,12 +190,15 @@ function showPage(body: Element, id: string) {
   let url: URL;
   try { url = new URL(address); } catch { return pending('address'); }
   if (url.origin !== doc.location.origin || url.username || url.password ||
-      url.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== '/show/' + id) return pending('address');
+      url.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== '/' + type + '/' + id) return pending('address');
   const main = body.querySelector('main,[role="main"]') ?? body;
   const visible = (node: Element) => node.getClientRects().length &&
     !node.closest('aside,nav,footer,[role="dialog"],[hidden],[inert],[aria-hidden=true]');
   const headings = Array.from(main.querySelectorAll('h1,[role="heading"][aria-level="1"]')).filter(visible);
   if (headings.length !== 1 || !text(headings[0])) return pending('heading');
+  if (type === 'episode') return {payload: JSON.stringify({
+    episodeId: id, title: text(headings[0]), ...episodeInfo(main, id)
+  })};
   const lists = Array.from(main.querySelectorAll('[data-testid="show-all-episode-list"]')).filter(visible);
   const heading = Array.from(main.querySelectorAll('h2,[role="heading"]'))
     .filter(node => visible(node) && /^(All episodes|Episodes)$/i.test(text(node)));
@@ -250,7 +255,7 @@ function showPage(body: Element, id: string) {
     if (entries.size === 30) break;
   }
   if (!entries.size) return pending(missing);
-  return {payload: JSON.stringify({showId: id, title: text(headings[0]),
+  return {payload: JSON.stringify({showId: id, title: text(headings[0]), ...showInfo(main),
     episodes: Array.from(entries, ([id, title]) => ({ id, title }))})};
 }
 
@@ -270,7 +275,9 @@ function results(body: Element, returning = false) {
   }
   if (!route) {
     const show = /^\/(?:intl-[a-z-]+\/)?show\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
-    if (!returning && show) return showPage(body, show[1]);
+    if (!returning && show) return podcastPage(body, show[1], 'show');
+    const episode = /^\/(?:intl-[a-z-]+\/)?episode\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
+    if (!returning && episode) return podcastPage(body, episode[1], 'episode');
     const artist = /^\/(?:intl-[a-z-]+\/)?artist\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
     if (!returning && artist) return artistPage(body, artist[1]);
     const response = album(body);

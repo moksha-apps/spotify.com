@@ -336,6 +336,7 @@ internal class CollectionFilters {
                     "album" -> Link("Browse tracks") { resolve(true) }
                     "artist" -> Link("Browse releases") { resolve(true) }
                     "show" -> Link("Browse episodes") { resolve(true) }
+                    "episode" -> Link("Episode details") { resolve(true) }
                 }
                 if (collectionPath.matches(target.creatorLink)) Link("Open artist in Spotify") { resolve(false, target.creatorLink) }
                 if (collectionPath.matches(target.albumLink)) Link("Open album in Spotify") { resolve(false, target.albumLink) }
