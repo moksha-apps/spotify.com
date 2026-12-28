@@ -62,11 +62,14 @@ Available content and controls depend on the current Spotify page. Private lists
 - [x] ✅ The Dev APK signature verified. Its DEX contained `LicenseNoticesKt`. The browser trust file, applet script, platform Reader in `res/raw/moksha_reader.js`, four fonts and two font notices matched their respective sources.
 - [x] ✅ Android Studio's host render of the [Search preview](docs/screenshots/search.png) at `03f0f90` matched the README image byte for byte. The preview uses sample data. The four new filters lie beyond the visible part of the horizontal row.
 
-## Samsung startup at `03f0f90`
+## Samsung startup
 
-- [x] ✅ After an in-place update to the signed Dev v0 APK, one cold launch with `am start -W` took 1,946 ms to first display. The protected activity reached the foreground. Android classified 26 of 30 frames as janky over ten seconds.
+Each signed Dev v0 build had one cold launch after an in-place update. The protected activity reached the foreground in both runs.
 
-The build was debuggable and network conditions varied. This run measured startup only. It did not establish when live content appeared, whether audio played or how performance changed.
+- [x] ✅ At `03f0f90`, `am start -W` reported 1,946 ms to first display. Android flagged 26 of 30 frames as janky over ten seconds.
+- [x] ✅ At `79b5ebe`, first display took 2,263 ms. Android flagged 21 of 34 frames as janky over ten seconds.
+
+Both builds were debuggable and network conditions varied. These observations cannot establish a performance change. The latest check read no user content and did not test playback or device transfer.
 
 ## Earlier device observations
 
@@ -144,6 +147,6 @@ The build was debuggable and network conditions varied. This run measured startu
 - [ ] Compare the player bar, expanded player and Setup with Spotify’s active device on Connect and Cast. Confirm that a mirrored clock cannot enable local controls. Check picker and volume hints against visible enabled controls. Confirm that opening Spotify preserves the page and leaves the choice to the user.
 - [ ] Observe a pending transfer, failure and timeout on a controlled account. Check the timer, lost proof, a retained clock, return to this device and a profile change. Verify that no command repeats and that device names stay out of the applet and diagnostics.
 - [ ] Check 15-second skips, episode speed, shuffle, repeat, timer expiry and cancellation, automatic advance and device transfer. Verify the player bar across tabs, ads, interruptions, mute and explicit restore, backgrounding, headset use and the lock screen.
-- [ ] Repeat the same cold launch and scrolling journey before and after the changes under comparable conditions. Record first display, time to first live content and janky frames separately. The single Samsung run has no matched baseline. Check blank frames on first launch and reconnect.
+- [ ] Repeat the same cold launch and scrolling journey before and after the changes under comparable conditions. Record first display, time to first live content and janky frames separately. Check blank frames on first launch and reconnect.
 - [ ] Repeat the [filtered album baseline](docs/verification.md#filter-return-and-frame-baseline) and [second frame run](docs/verification.md#album-covers-and-player-visits-on-android-11). Separate opening and closing the player. Isolate sheet animation and browser drawing before attributing the higher counts on `0e31c89`.
 - [ ] Check cache bytes before and after clearing. Interrupt cover loading during fast scrolling and confirm that cancellation releases a slot and a transient failure gets one delayed retry. DNS resolution can outlast the socket deadline.
