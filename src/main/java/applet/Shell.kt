@@ -75,6 +75,7 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
         launch { app.player.run(lifecycle) }
     }
     SideEffect { app.player.muted = app.host.quiet }
+    LaunchedEffect(app.risen) { if (app.risen > 0) app.trail.tab.path?.let { app.site.view(it).scroll.animateScrollToItem(0) } }
     val path = app.actions.subject ?: app.trail.path
     val account = app.site.account
     LaunchedEffect(path, account) {

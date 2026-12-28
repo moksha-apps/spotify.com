@@ -52,6 +52,9 @@ internal class App(
         actions.queue = { open("/queue", "Queue") }
         player.said = over::say
     }
+    /** How often the open tab was chosen again, which takes its list back to the top. */
+    var risen by mutableIntStateOf(0); private set
+
 
     val member get() = site.account == Account.Member
 
@@ -81,7 +84,7 @@ internal class App(
     fun choose(tab: Tab) {
         if (tab != trail.tab) trail.choose(tab)
         else if (trail.stack.isNotEmpty()) trail.root()
-        else tab.path?.let { path -> scope.launch { site.view(path).scroll.animateScrollToItem(0) } }
+        else risen++
     }
 
     fun loading(path: String) = starting == path
