@@ -29,7 +29,9 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [x] ✅ Save the receipt key under the verified account before input. Check uncertain changes after reopening. Review without sending another command.
 - [x] ✅ Add public item sharing, album art enlargement, track ordering, artist releases, episode search and episode sorting.
 - [x] ✅ Read public artist biographies, appearances and similar artists in named sections. Keep up to six return points through related artists and albums.
-- [x] ✅ Show available descriptions, show ratings and episode dates and durations. Open verified chapter links in Spotify after confirmation. Preserve episode filters and scroll on Back.
+- [x] ✅ Show available descriptions, show ratings and episode dates and durations. Preserve episode filters and scroll on Back.
+- [x] ✅ The Dev build for 7386af1c includes search across up to 48 loaded podcast transcript lines, each limited to 160 characters. The applet lists chapter jumps separately and asks before opening a timestamp in Spotify.
+- [x] ✅ All 59 host tests passed on 7386af1c. Synthetic episodes verified that a chapter and a transcript line can share a timestamp. The reader ignores links to other episodes and rejects ambiguous transcript sections and repeated or decreasing times.
 - [x] ✅ Check local playback against the visible media clock. Support pause, seek, labeled skips, shuffle, repeat, visible episode speeds and a cancellable sleep timer. Show available cover and title.
 - [x] ✅ Start or end a private session only through a state-labeled switch in the current account menu. Confirm the opposite state before reporting success.
 - [x] ✅ Add searchable settings, separate Spotify preferences from device controls and confirm clearing the memory cover cache.
@@ -54,7 +56,8 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 ### Artists, spoken audio and playback
 
 - [ ] Add advance saves. Confirm the difference between hiding an artist and excluding an item from taste.
-- [ ] Add transcript navigation, author browsing, sample availability and progress through completion. Keep locked titles and purchases in Spotify.
+- [ ] Handle episodes where Spotify offers a transcript only in a separate tab. The applet currently needs visible timestamped links for that episode.
+- [ ] Add audiobook author browsing, sample availability and chapter progress through completion. Keep locked titles and purchases in Spotify.
 - [ ] Add native lyrics, limits, song background and Android media controls. Check the monthly lyrics allowance. Resume currently requires the visible player because a paused clock can belong to a transferred item.
 - [ ] Resolve Connect or Cast identity, volume, transfer and timeout handling. A local clock alone cannot authorize a remote command. Retain explicit pause and mute recovery.
 - [ ] Add actionable failure states for missing playlists, ads and denied playback. Distinguish missing markup from offline or empty responses.
@@ -102,5 +105,7 @@ The [product specification](SPEC.md) describes target behavior. Native controls 
 - [ ] Compare signed-out, Free and Premium behavior where available. Check consent dismissal and recovery, mute and explicit resume without replacing a playing document silently.
 - [ ] Check 30 seconds of local playback and two transitions during ten minutes of navigation. Compare pause and seek with the active output device and verify that a Connect mirror cannot receive local controls.
 - [ ] Verify one visible account widget before reading library links. Check a profile change during a pending action and duplicate playlist entries after a reload with controlled data.
-- [ ] Check artist, show and episode fields on current Spotify layouts. Confirm that chapter links open at the displayed time.
-- [ ] Recheck episode resume, chapter and transcript boundaries, locked books and incoming links without making purchases.
+- [ ] Check artist, show and episode fields on current Spotify layouts.
+- [ ] Check which live podcast episodes expose timestamped transcript links. Verify search and the fallback to Spotify when only a transcript tab appears or no transcript is available.
+- [ ] Check the first and last chapter and transcript links against the actual playback time in Spotify. Confirm that cancelling leaves playback untouched. After opening a link and returning, check the current episode, position and playing state.
+- [ ] Recheck episode resume, locked books and incoming links without making purchases.
