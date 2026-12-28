@@ -28,6 +28,7 @@ import computer.nirvana.moksha.client.SessionSignal
 import computer.nirvana.moksha.runtime.*
 import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import java.security.SecureRandom
 
 /** Owns the browser session, its sound and the profile it belongs to. Screens reach it as [Host]. */
@@ -75,7 +76,7 @@ class MainActivity : ComponentActivity() {
             get() = calm
             set(value) { calm = value; prefs.edit().putBoolean("still", value).apply() }
         override fun website(page: PlayerPage?, title: String) = visit(page, title)
-        override fun login() = visit(null, "Log in")
+        override fun login() = logIn()
         override fun timer(minutes: Int) = setTimer(minutes)
         override fun mute() = pauseOutput()
         override fun unmute() { session?.let(::restoreSound) }
@@ -161,10 +162,26 @@ class MainActivity : ComponentActivity() {
         soundDialog?.dismiss()
         app.search.siteClosed()
         app.site.moved()
+        if (signing) { signing = false; scope.launch { checkLogin(client, app) } }
         if (webView) scope.launch {
             val saved = try { client.flushProfile() } catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
             if (!saved && session === client) app.over.say("Spotify may ask you to log in again after a restart")
         }
+    }
+
+    private var signing = false
+
+    private fun logIn() {
+        if (busy) return
+        visit(null, "Log in")
+        signing = true
+    }
+
+    /** Spotify can take a moment to name the account after its page closes. */
+    private suspend fun checkLogin(client: Session, app: App) {
+        val member = withTimeoutOrNull(8_000) { snapshotFlow { app.member }.first { it } }
+        if (member == null && session === client && !websiteVisible)
+            app.over.say("You’re not logged in yet. Nothing was changed.", "Try again") { logIn() }
     }
 
     /** The session is gone. A fresh view explains it, since the old one belonged to the browser. */
@@ -222,7 +239,7 @@ class MainActivity : ComponentActivity() {
         if (!welcome || !resumed || (login && (app == null || busy))) return
         welcome = false
         prefs.edit().putBoolean("welcome", false).apply()
-        if (login) visit(null, "Log in")
+        if (login) logIn()
     }
 
     private fun profileFor(index: Int): String {
@@ -270,6 +287,7 @@ class MainActivity : ComponentActivity() {
         val app = app ?: return
         if (busy) return
         busy = true
+        signing = false
         scope.launch {
             try {
                 if (page is PlayerPage.Search) app.search.open(page)
