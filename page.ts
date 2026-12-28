@@ -332,6 +332,39 @@ function results(body: Element, returning = false) {
   return hits.size ? { payload: JSON.stringify({ term, kind, hits: [...hits.values()] }) } : waiting('category');
 }
 
+function collectionFeed(publicHome: boolean) {
+  return feed({
+      keyed: true, max: 100,
+      load(_, signal, output) {
+        const doc = document;
+        const owner = publicHome ? false : currentOwner(doc);
+        const address = doc.location.href;
+        let previous = '';
+        let timer: number | undefined;
+        function publish() {
+          timer = undefined;
+          if (signal.aborted) return;
+          const rows = (publicHome || (owner && owner === currentOwner(doc))) && address === doc.location.href
+            ? visibleCollection(doc, publicHome) : [];
+          const next = JSON.stringify(rows);
+          if (next === previous) return;
+          previous = next;
+          output.publish(rows, { complete: false });
+        }
+        const observer = new MutationObserver(() => {
+          if (timer === undefined) timer = window.setTimeout(publish, 450);
+        });
+        observer.observe(doc, { subtree: true, childList: true, attributes: true,
+          attributeFilter: ['href', 'hidden', 'aria-hidden', 'aria-disabled', 'src', 'data-testid'] });
+        signal.addEventListener('abort', () => {
+          observer.disconnect();
+          window.clearTimeout(timer);
+        }, {once: true});
+        publish();
+      },
+  });
+}
+
 startAgent(definePageModule({
   start(page) {
     const doc = page.document;
@@ -355,36 +388,8 @@ startAgent(definePageModule({
   controls: { playback },
   readers: {
     currentOwner: value(currentOwner),
-    collection: feed({
-      keyed: true, max: 100,
-      load(_, signal, output) {
-        const doc = document;
-        const owner = currentOwner(doc);
-        const address = doc.location.href;
-        let previous = '';
-        let timer: number | undefined;
-        function publish() {
-          timer = undefined;
-          if (signal.aborted) return;
-          const rows = owner && owner === currentOwner(doc) && address === doc.location.href
-            ? visibleCollection(doc) : [];
-          const next = JSON.stringify(rows);
-          if (next === previous) return;
-          previous = next;
-          output.publish(rows, { complete: false });
-        }
-        const observer = new MutationObserver(() => {
-          if (timer === undefined) timer = window.setTimeout(publish, 450);
-        });
-        observer.observe(doc, { subtree: true, childList: true, attributes: true,
-          attributeFilter: ['href', 'hidden', 'aria-hidden'] });
-        signal.addEventListener('abort', () => {
-          observer.disconnect();
-          window.clearTimeout(timer);
-        }, {once: true});
-        publish();
-      },
-    }),
+    guestHome: collectionFeed(true),
+    collection: collectionFeed(false),
     returnedAlbums: list({
       root: 'html', items: 'body', key: () => 'returned-albums',
       read: playerSearch,

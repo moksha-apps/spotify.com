@@ -27,6 +27,7 @@
     "diagnostics"
   ],
   "feeds": {
+    "guestHome": { "context": "main" },
     "collection": {
       "context": "main",
       "cache": "private",

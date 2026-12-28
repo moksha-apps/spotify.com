@@ -11,7 +11,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 - [ ] Sign in for the first time.
 - [ ] Allow protected audio.
-- [ ] Look around without an account.
+- [ ] ⚠️ Check signed-out Home shelves and public search. Home requires a visible login button and no account widget.
 - [ ] Sign in again after the session ends.
 - [ ] Start and end a private session.
 - [ ] Check or change the plan.
@@ -19,7 +19,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 2. Home and recent activity
 
-- [ ] Narrow Home to one kind of listening.
+- [ ] ⚠️ Check the Music, Podcasts and Audiobooks filters against loaded Home shelves. Check shows without a heading separately.
 - [ ] Open and play a personal mix.
 - [ ] Look back at what you played.
 - [ ] See what's new.
@@ -36,7 +36,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Start a radio.
 - [ ] Go to a song's artist or album.
 - [ ] Read the credits.
-- [ ] Share something.
+- [ ] ⚠️ Check the Android chooser for a public song, album, artist, show and episode. Verify only the canonical link is offered and cancel.
 - [ ] Deal with a song that isn't available.
 
 ## 4. Browse, search and events
@@ -49,14 +49,14 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 5. Personal library
 
-- [ ] Filter, sort and change the layout.
-- [ ] Search the library.
-- [ ] Pin and unpin an item.
+- [ ] ⚠️ Verify filters, list and grid sizes, title, creator, date and duration order on a verified collection. Check site recency and custom order separately.
+- [ ] ⚠️ Check name and creator search against the loaded collection. Verify that switching accounts clears filters.
+- [ ] ⚠️ Check session pins and Undo. Spotify pins and their limits still need site verification.
 - [ ] Save or remove an album, playlist, show or book.
 - [ ] Make a folder.
 - [ ] Organize folders.
-- [ ] Make a playlist.
-- [ ] Start a Blend with a friend.
+- [ ] ⚠️ Check the Create handoff to Your Library. Spotify owns creation and naming. Verify creation once with a controlled account.
+- [ ] ⚠️ Check Blend availability through Create in Spotify. Leave invitations unsent.
 - [ ] Play and filter Liked Songs.
 - [ ] Act on all Liked Songs.
 - [ ] Start a new library.
@@ -128,7 +128,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## Interaction details
 
-- [ ] Resolve the single-account product scope against existing browser profiles without exposing another listener's library.
+- [ ] ⚠️ Check one verified Spotify owner per active browser profile. Reject missing proof and discard private rows on account changes.
 - [ ] Let people hold items or use the menu to start artist radio, queue a release, add it to a playlist, remove a recent item or share.
 - [ ] Show the shared song and taste match for a daily Blend.
 - [ ] Keep the current row visible in album and playlist views.

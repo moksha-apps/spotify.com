@@ -9,7 +9,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -62,11 +61,19 @@ class MainActivity : ComponentActivity() {
         if (browse?.back() != true) searching = false
     }
     private val filters = CollectionFilters()
+    private var creating by mutableStateOf(false)
+    private var albumDismissed by mutableStateOf(false)
     private var collectionOpen by mutableStateOf(false)
     private var profilesOpen by mutableStateOf(false)
     private val dismissProfiles = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
-            if (collectionOpen) collectionOpen = false else if (searching) leaveSearch() else profilesOpen = false
+            when {
+                profilesOpen -> profilesOpen = false
+                creating -> creating = false
+                collectionOpen -> collectionOpen = false
+                searching -> leaveSearch()
+                else -> albumDismissed = true
+            }
         }
     }
     private var resumed by mutableStateOf(false)
@@ -170,6 +177,7 @@ class MainActivity : ComponentActivity() {
                 surface.disposeComposition()
                 searching = false
                 collectionOpen = false
+                creating = false
                 profilesOpen = false
                 websiteVisible = false
                 albumJob?.cancel()
@@ -196,6 +204,7 @@ class MainActivity : ComponentActivity() {
                         if (next != null) {
                             val key = next.id
                             if (albumKey != key) {
+                                albumDismissed = false
                                 albumKey = key
                                 albumView = AlbumViewState()
                             }
@@ -405,64 +414,121 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(style, style)
     }
 
+    private fun selectTab(tab: String) {
+        profilesOpen = false
+        creating = tab == "Create"
+        collectionOpen = tab == "Library"
+        searching = tab == "Search"
+        if (tab == "Home") albumDismissed = true
+        if (searching) browse?.resume() else browse?.hide()
+    }
+
     @Composable private fun App() {
-        val keyboard = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-        val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 450
+        val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val current = when {
+            profilesOpen -> "Profile"
+            !ready -> "Spotify"
+            creating -> "Create"
+            collectionOpen -> "Library"
+            searching -> "Search"
+            else -> "Home"
+        }
         Column(Modifier.fillMaxSize().background(canvas).safeDrawingPadding()) {
             if (!keyboard) Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Title(if (profilesOpen) "Profile" else "Spotify", Modifier.weight(1f))
+                Title(current, Modifier.weight(1f))
                 if (ready && !profilesOpen) Box(Modifier.size(48.dp).semantics { contentDescription = "Profile and appearance" }
-                    .clickable(role = Role.Button) {
-                        browse?.hide()
-                        searching = false
-                        collectionOpen = false
-                        profilesOpen = true
-                    }, contentAlignment = Alignment.Center) { Glyph("Profile", colors.ink) }
+                    .clickable(role = Role.Button) { profilesOpen = true },
+                    contentAlignment = Alignment.Center) { Glyph("Profile", colors.ink) }
                 Box(Modifier.size(48.dp).semantics { contentDescription = "Moksha Settings" }
                     .clickable(role = Role.Button) { MokshaSettings.show(this@MainActivity) },
                     contentAlignment = Alignment.Center) { Glyph("Settings", colors.ink) }
             }
             Box(Modifier.weight(1f)) { Accounts() }
-            if (ready && !keyboard && !compact) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { PlayerControls() }
-                Row(Modifier.fillMaxWidth().background(colors.bar)
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
-                    val current = if (collectionOpen) "Library" else if (searching) "Search" else "Home"
-                    for (tab in listOf("Home", "Search", "Library")) {
-                        val activeTab = current == tab && !(profilesOpen && tab == "Home")
-                        Box(Modifier.weight(1f).semantics { selected = activeTab }
-                            .clickable(role = Role.Tab, enabled = !busy) {
-                                if (!activeTab) {
-                                    profilesOpen = false
-                                    collectionOpen = tab == "Library"
-                                    searching = tab == "Search"
-                                    if (searching) browse?.resume() else browse?.hide()
-                                }
-                            }.heightIn(min = 56.dp), contentAlignment = Alignment.Center) {
-                            BasicText(tab, style = TextStyle(if (activeTab) mint else secondary, 16.sp,
+            if (ready && !keyboard) {
+                if (!websiteVisible && resumed) PlayerControls()
+                Row(Modifier.fillMaxWidth().background(colors.bar)) {
+                    for (tab in listOf("Home", "Search", "Library", "Create")) {
+                        val activeTab = current == tab
+                        val tint = if (activeTab) mint else secondary
+                        Column(Modifier.weight(1f).semantics { selected = activeTab }
+                            .clickable(role = Role.Tab, enabled = !busy) { selectTab(tab) },
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Spacer(Modifier.fillMaxWidth().height(2.dp).background(if (activeTab) tint else colors.bar))
+                            Spacer(Modifier.height(6.dp))
+                            Glyph(tab, tint)
+                            BasicText(tab, Modifier.padding(vertical = 4.dp), TextStyle(tint, 13.sp,
                                 if (activeTab) FontWeight.Bold else FontWeight.Medium))
                         }
                     }
                 }
-            } else if (ready && !keyboard) PlayerControls()
+            }
+        }
+    }
+
+    @Composable private fun Shortcuts(links: Map<String, String>) {
+        var target by remember { mutableStateOf<String?>(null) }
+        target?.let { label ->
+            ConfirmVisit(label, "Opening this page reloads the player and can stop playback. Sign in on Spotify if asked.",
+                { target = null }) { val path = links.getValue(label)
+                    visit(if (collectionPath.matches(path)) PlayerPage.Entry(path) else PlayerPage.Destination(path)) }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            Link(if (visited) "Player" else "Sign in on Spotify") { visit() }
+            for (label in links.keys) Link(label) { target = label }
+        }
+    }
+
+    @Composable private fun Create() {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Note("Sign in to Spotify, then choose Create in Your Library. Spotify asks for details and handles invitations.")
+            val choices = listOf(
+                "Playlist" to "Collect songs and episodes. Choosing Playlist on Spotify can create the list immediately.",
+                "Blend" to "Mix your tastes with a friend. Review the invitation on Spotify before sending it.",
+                "Folder" to "Group playlists. Look for Create folder or Move to folder in Spotify’s menu."
+            )
+            var choice by remember { mutableStateOf<Pair<String, String>?>(null) }
+            for (item in choices) Column(Modifier.fillMaxWidth().clickable(role = Role.Button) {
+                choice = item
+            }.padding(vertical = 16.dp)) {
+                Title(item.first, size = 18)
+                Note(item.second)
+            }
+            choice?.let { item ->
+                ConfirmVisit(item.first, "Opening Your Library can stop playback. Choose Create, then " + item.first +
+                    " if Spotify offers it. Nothing is created by opening the library.", { choice = null }) {
+                    visit(PlayerPage.Destination("/collection"))
+                }
+            }
+            Link("Explore without signing in") { selectTab("Search") }
         }
     }
 
     @Composable private fun Accounts() {
-        val current = album
-        SideEffect { dismissProfiles.isEnabled = collectionOpen || searching || profilesOpen }
+        val current = album.takeUnless { albumDismissed }
+        SideEffect { dismissProfiles.isEnabled = collectionOpen || searching || profilesOpen || creating || current != null }
         val client = session
-        if (collectionOpen && ready && client != null) {
-            if (resumed && !websiteVisible && !busy) {
-                CollectionScreen(client, filters, { collectionOpen = false }, ::visit)
-            } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    BasicText("Opening Spotify…", style = TextStyle(secondary, 16.sp))
+        if (!profilesOpen && ready && client != null && (collectionOpen || (!creating && !searching && current == null))) {
+            val home = !collectionOpen
+            key(home) {
+                Column(Modifier.fillMaxSize()) {
+                    Shortcuts(if (home) linkedMapOf("Spotify Home" to "/", "What’s new" to "/content-feed", "Recents" to "/recently-played",
+                        "Browse" to "/search", "Concerts" to "/concerts")
+                        else linkedMapOf("Your Library" to "/collection", "Liked Songs" to "/collection/tracks", "Your Episodes" to "/collection/episodes"))
+                    error?.let { Note(it, Modifier.padding(horizontal = 16.dp)) }
+                    if (home && album != null) Link("Return to album") { albumDismissed = false }
+                    if (home && albumFailed) Link("Retry album details") { watchAlbum(client) }
+                    if (resumed && !websiteVisible && !busy) {
+                        CollectionScreen(client, filters, home, { selectTab("Search") }, ::visit)
+                    } else Note("Opening Spotify…", Modifier.padding(16.dp))
                 }
             }
             return
         }
-        if (searching && ready) {
+        if (!profilesOpen && creating && ready) {
+            Create()
+            return
+        }
+        if (!profilesOpen && searching && ready) {
             browse?.Screen(::leaveSearch, error, visited, ::visit)
             return
         }
@@ -489,34 +555,12 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-        if (ready && !profilesOpen) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    BasicText("Spotify", Modifier.weight(1f).semantics { heading() },
-                        style = TextStyle(colors.ink, 32.sp, FontWeight.Bold))
-                    BasicText("Profile ${active + 1}", Modifier.clickable(role = Role.Button) { profilesOpen = true }
-                        .heightIn(min = 48.dp).padding(12.dp), style = TextStyle(mint, 16.sp))
-                }
-                Spacer(Modifier.height(22.dp))
-                Column(Modifier.fillMaxWidth().background(colors.tile, RoundedCornerShape(24.dp)).padding(20.dp)) {
-                    BasicText(if (visited) "Your player" else "Listen on Spotify",
-                        style = TextStyle(colors.ink, 24.sp, FontWeight.Bold))
-                    BasicText(if (visited) "Return to Spotify for playback, queue and device controls."
-                        else "Open the player to sign in and choose music or podcasts.",
-                        Modifier.padding(vertical = 10.dp), style = TextStyle(secondary, 16.sp, lineHeight = 23.sp))
-                    Button("Open Spotify player", true) { visit() }
-                }
-                Spacer(Modifier.height(18.dp))
-                Button("Search music") { searching = true; browse?.resume() }
-                Button("Home & Library from this page") { collectionOpen = true }
-                error?.let { BasicText(it, Modifier.padding(12.dp), TextStyle(secondary, 15.sp)) }
-                if (albumFailed) Button("Retry album details") { session?.let(::watchAlbum) }
-            }
-            return
-        }
         Column(Modifier.fillMaxSize().safeDrawingPadding()
             .verticalScroll(rememberScrollState()).padding(24.dp)) {
+            if (!ready) {
+                if (busy) Note("Opening profile…") else Button("Reconnect", true) { recreate() }
+                error?.let { Note(it) }
+            }
             Title("Appearance")
             Choices(Theme.entries.map { it.label }, theme.label) { selected ->
                 theme = Theme.entries.first { it.label == selected }
@@ -541,9 +585,8 @@ class MainActivity : ComponentActivity() {
             BasicText("Profile ${active + 1}", style = TextStyle(mint, 18.sp, FontWeight.Bold))
             Spacer(Modifier.height(14.dp))
             if (ready) Button("Open Spotify player", true) { visit() }
-            else if (busy) BasicText("Opening profile…", style = TextStyle(secondary, 16.sp))
-            else Button("Reconnect", true) { recreate() }
-            error?.let { BasicText(it, Modifier.padding(vertical = 16.dp), TextStyle(colors.accent, 16.sp)) }
+
+            if (ready) error?.let { BasicText(it, Modifier.padding(vertical = 16.dp), TextStyle(colors.accent, 16.sp)) }
             Spacer(Modifier.height(32.dp))
             BasicText("Switching profiles closes the current player.", style = TextStyle(secondary, 14.sp))
             repeat(count) { index ->
@@ -553,13 +596,13 @@ class MainActivity : ComponentActivity() {
             if (ready && albumFailed) {
                 Button("Retry album details") { session?.let(::watchAlbum) }
             }
-            if (ready) Button(if (current != null) "Back to album" else "Back to Home") { profilesOpen = false }
+            if (ready) Button("Back") { profilesOpen = false }
         }
     }
 
     @Composable private fun Button(title: String, primary: Boolean = false, action: () -> Unit) {
         Box(Modifier.fillMaxWidth().padding(top = 10.dp)
-            .background(if (primary) mint else colors.tile, RoundedCornerShape(28.dp))
+            .background(if (primary) mint else colors.tile, colors.shape)
             .clickable(enabled = !busy, role = Role.Button, onClick = action)
             .heightIn(min = 54.dp).padding(14.dp), contentAlignment = Alignment.Center) {
             BasicText(title, style = TextStyle(if (primary) colors.onAccent else colors.ink, 16.sp, FontWeight.Bold))

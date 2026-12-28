@@ -83,7 +83,7 @@ internal class AlbumViewState {
 }
 
 @Composable internal fun ShareLink(kind: String, id: String, title: String) {
-    if (!id.matches(Regex("[A-Za-z0-9]{22}")) || kind !in setOf("album", "track", "artist", "episode")) return
+    if (!id.matches(Regex("[A-Za-z0-9]{22}")) || kind !in setOf("album", "track", "artist", "episode", "show")) return
     val context = LocalContext.current
     Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
         .semantics { contentDescription = "Share $kind: $title" }

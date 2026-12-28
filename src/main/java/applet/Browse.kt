@@ -38,6 +38,9 @@ internal enum class SearchKind(val path: String, val label: String) {
 }
 
 internal sealed class PlayerPage(val path: String) {
+    class Destination(path: String) : PlayerPage(path.also {
+        require(it in setOf("/", "/search", "/collection", "/content-feed", "/recently-played", "/settings", "/concerts"))
+    })
     class Entry(path: String) : PlayerPage(path.also { require(collectionPath.matches(it)) })
     class Artist(id: String) : PlayerPage("/artist/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })
     class Song(id: String) : PlayerPage("/track/" + id.also { require(it.matches(Regex("[A-Za-z0-9]{22}"))) })

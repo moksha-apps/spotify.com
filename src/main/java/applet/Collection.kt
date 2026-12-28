@@ -4,18 +4,15 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import computer.nirvana.moksha.client.SessionSignal
 import computer.nirvana.moksha.contracts.Bounds
 import computer.nirvana.moksha.contracts.Query
@@ -23,88 +20,190 @@ import computer.nirvana.moksha.sdk.FeedState
 import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
 
-private data class Entry(val title: String, val kind: String, val path: String)
-internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|playlist)/[a-zA-Z0-9]{22}|collection/(?:tracks|episodes))")
+private data class Entry(
+    val title: String, val kind: String, val path: String, val section: String, val source: String,
+    val art: String, val creator: String, val duration: String, val date: String,
+    val explicit: Boolean, val unavailable: Boolean,
+) {
+    val subtitle = listOf(if (explicit) "Explicit" else "", creator.ifBlank { kind.replaceFirstChar { it.uppercase() } },
+        duration, date, if (unavailable) "Unavailable" else "").filter { it.isNotBlank() }.joinToString(" · ")
+}
 
-// Keep filters in memory across the website sheet. Never restore a pending open.
+internal val collectionPath = Regex("/(?:(?:album|artist|track|episode|show|playlist)/[a-zA-Z0-9]{22}|collection/(?:tracks|episodes)|genre/[a-zA-Z0-9_-]{1,80})")
+
 internal class CollectionFilters {
     var owner: String? = null
-    var term = ""
-    var category = ""
-    var alphabetical = false
+    var term by mutableStateOf("")
+    var category by mutableStateOf("All")
+    var order by mutableStateOf("Site order")
+    var layout by mutableStateOf("List")
+    var pins by mutableStateOf(emptySet<String>())
+    var scroll = LazyListState()
 
     fun bind(next: String?) {
-        if (owner != next) {
-            term = ""
-            category = ""
-            alphabetical = false
-            owner = next
+        if (owner == next) return
+        term = ""
+        category = "All"
+        order = "Site order"
+        layout = "List"
+        pins = emptySet()
+        scroll = LazyListState()
+        owner = next
+    }
+}
+
+@Composable internal fun ConfirmVisit(title: String, note: String, dismiss: () -> Unit, open: () -> Unit) {
+    Dialog(onDismissRequest = dismiss) {
+        Column(Modifier.fillMaxWidth().background(colors.bar, colors.shape).verticalScroll(rememberScrollState())
+            .padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Title(title)
+            Note(note)
+            Link("Continue in Spotify") { dismiss(); open() }
+            Link("Cancel", dismiss)
         }
     }
 }
 
-// Only the current player document is observed. The website owns navigation
-// and any changes to the library. Never reuse a cached or unverified list.
+@Composable private fun EntryCard(entry: Entry, compact: Boolean, grid: Boolean, pinned: Boolean, choose: () -> Unit) {
+    val label = if (pinned) "Pinned · " + entry.title else entry.title
+    val target = Modifier.fillMaxWidth().combinedClickable(role = Role.Button, onClick = choose,
+        onLongClickLabel = "Item options", onLongClick = choose).heightIn(min = 48.dp).padding(vertical = 6.dp)
+    @Composable fun Caption() {
+        BasicText(label, style = TextStyle(colors.ink, 15.sp, FontWeight.Bold), maxLines = 2)
+        Note(entry.subtitle)
+    }
+    if (grid) Column(target, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) { Cover(entry.art, maxWidth) }
+        Caption()
+    } else Row(target, verticalAlignment = Alignment.CenterVertically) {
+        if (!compact) {
+            Cover(entry.art, 52.dp)
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) { Caption() }
+        BasicText("•••", Modifier.padding(8.dp), TextStyle(colors.muted, 13.sp))
+    }
+}
+
+@Composable private fun Shelves(entries: List<Entry>, choose: (Entry) -> Unit, search: () -> Unit) {
+    var category by remember { mutableStateOf("All") }
+    var shelf by remember { mutableStateOf<String?>(null) }
+    val rows = remember(entries, category) {
+        entries.filter {
+            val book = it.section.contains("book", true)
+            when (category) {
+                "Music" -> it.kind in listOf("track", "album", "artist", "playlist") && !book
+                "Podcasts" -> it.kind in listOf("show", "episode") && !book
+                "Audiobooks" -> book
+                else -> true
+            }
+        }
+    }
+    Choices(listOf("All", "Music", "Podcasts", "Audiobooks"), category) {
+        category = it
+        shelf = null
+    }
+    val sections = remember(rows) { rows.groupBy { it.section } }
+    val expanded = sections[shelf]
+    if (rows.isEmpty()) Link("Search Spotify", search)
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (expanded != null) {
+            item { Link("Back to shelves") { shelf = null } }
+            items(expanded) { entry -> EntryCard(entry, false, false, false) { choose(entry) } }
+        } else {
+            val quick = rows.filter { it.section.equals("Quick access", true) || it.section == "Home" }.take(6)
+            items(quick.chunked(2)) { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (entry in pair) Row(Modifier.weight(1f).background(colors.tile, colors.shape)
+                        .clickable(role = Role.Button) { choose(entry) }, verticalAlignment = Alignment.CenterVertically) {
+                        Cover(entry.art, 54.dp)
+                        BasicText(entry.title, Modifier.padding(8.dp), TextStyle(colors.ink, 14.sp, FontWeight.Bold), maxLines = 2)
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+            for ((name, group) in sections) {
+                val cards = group.filterNot { it in quick }
+                if (cards.isEmpty()) continue
+                item("section-" + name) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Title(name, Modifier.weight(1f), 18)
+                        Link("See all") { shelf = name }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(cards) { entry ->
+                            Box(Modifier.width(142.dp)) { EntryCard(entry, false, true, false) { choose(entry) } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable internal fun CollectionScreen(
-    session: Session, filters: CollectionFilters, back: () -> Unit, open: (PlayerPage?) -> Unit,
+    session: Session, filters: CollectionFilters, home: Boolean, search: () -> Unit, open: (PlayerPage?) -> Unit,
 ) {
     var attempt by remember { mutableIntStateOf(0) }
     var entries by remember(attempt) { mutableStateOf(emptyList<Entry>()) }
-    var section by remember(attempt) { mutableStateOf("From Spotify") }
     var status by remember(attempt) { mutableStateOf("Checking your account…") }
-    var term by remember(attempt) { mutableStateOf("") }
-    var category by remember(attempt) { mutableStateOf("") }
-    var alphabetical by remember(attempt) { mutableStateOf(false) }
     var selected by remember(attempt) { mutableStateOf<Entry?>(null) }
     var verified by remember(attempt) { mutableStateOf<String?>(null) }
+    var undo by remember(attempt) { mutableStateOf<Set<String>?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(session, attempt) {
         val work = coroutineContext.job
         var epoch: String? = null
         fun clear() {
             filters.bind(null)
-            category = ""
-            alphabetical = false
             entries = emptyList()
-            term = ""
             selected = null
             verified = null
-            section = "From Spotify"
-            status = "This page has no verified account link. Some mobile layouts only support Home and Library in Spotify."
+            undo = null
+            status = "No verified account link. Sign in or open your library in Spotify."
         }
         try {
             session.onSignal { event ->
                 if (event is SessionSignal.Account && event.context == "main") {
-                    if (!event.verified || (epoch != null && epoch != event.epoch)) {
+                    if (verified != null && (!event.verified || (epoch != null && epoch != event.epoch))) {
                         clear()
                         work.cancel()
                     } else epoch = event.epoch
                 }
             }.use {
                 val owner = withTimeoutOrNull(5000) { session.accountScope("main") }
-                if (owner == null) { clear(); return@LaunchedEffect }
+                ensureActive()
                 filters.bind(owner)
-                term = filters.term
-                category = filters.category
-                alphabetical = filters.alphabetical
+                if (owner == null && !home) { clear(); return@LaunchedEffect }
                 verified = owner
-                status = "Choose a collection in Spotify, then return here."
-                val query = Query("main", "collection", mapOf("feedKey" to "current"), "account", emptyList(), "private")
+                val feedName = if (owner == null) "guestHome" else "collection"
+                val query = Query("main", feedName, mapOf("feedKey" to "current"),
+                    if (owner == null) "memory" else "account", emptyList(), if (owner == null) "memory" else "private")
+                status = if (home) "Loading Home…" else "Loading your library…"
+                val deadline = launch {
+                    delay(8000)
+                    status = if (home) "No Home rows on the current page. Open Home in Spotify or check your connection."
+                        else "Open a collection in Spotify and return to see the items loaded there."
+                }
                 session.observeObjects(query, Bounds(0, 100)).use { feed ->
                     feed.states.collect { state ->
                         if (state is FeedState.Closed || state is FeedState.Failed) {
+                            deadline.cancel()
                             clear()
+                            status = "Spotify stopped updating this page. Check your connection and try again."
                         } else if (state is FeedState.Rows && !state.cached && verified == owner) {
                             val next = state.items.mapNotNull { item ->
                                 val row = item.value
                                 val path = row.getString("destination")
-                                if (!collectionPath.matches(path)) null
-                                else Entry(row.getString("title"), row.getString("kind"), path)
+                                val source = row.optString("source")
+                                if (!collectionPath.matches(path) || home != (source == "home")) null
+                                else Entry(row.getString("title"), row.getString("kind"), path, row.optString("section"), source,
+                                    row.optString("art"), row.optString("artist"), row.optString("duration"),
+                                    row.optString("date"), row.optBoolean("explicit"), row.optBoolean("unavailable"))
                             }
                             ensureActive()
                             entries = next
                             selected = selected?.takeIf { it in next }
-                            section = state.items.firstOrNull()?.value?.optString("section") ?: "From Spotify"
                         } else {
                             entries = emptyList()
                             selected = null
@@ -115,86 +214,94 @@ internal class CollectionFilters {
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { clear() }
     }
-    val green = colors.accent
-    val secondary = colors.muted
-    @Composable fun action(label: String, run: () -> Unit) {
-        BasicText(label, Modifier.clickable(role = Role.Button, onClick = run)
-            .heightIn(min = 48.dp).padding(12.dp), TextStyle(green, 16.sp))
-    }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            action("Back", back)
-            action("Open Spotify") { open(null) }
-        }
-        BasicText(section, style = TextStyle(colors.ink, 26.sp, FontWeight.Bold))
-        if (entries.isEmpty()) {
-            BasicText(status, Modifier.padding(vertical = 16.dp), TextStyle(secondary, 16.sp))
-            action("Retry") { attempt++ }
-            Spacer(Modifier.weight(1f))
-        } else {
-            BasicTextField(term, {
-                term = it.take(100)
-                filters.term = term
-                selected = null
-            }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .semantics { contentDescription = "Filter loaded items" }.padding(vertical = 12.dp),
-                singleLine = true, textStyle = TextStyle(colors.ink, 17.sp), cursorBrush = SolidColor(green),
-                decorationBox = { input ->
-                    Box {
-                        if (term.isEmpty()) BasicText("Filter loaded items", style = TextStyle(secondary, 17.sp))
-                        input()
-                    }
-                })
-            val kinds = remember(entries) { entries.map { it.kind }.distinct() }
-            val active = category.takeIf { it in kinds }.orEmpty()
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                for (kind in listOf("") + kinds) {
-                    val label = kind.ifBlank { "All" }.replaceFirstChar { it.uppercase() }
-                    action(if (active == kind) "✓ $label" else label) {
-                        selected = null
-                        category = kind
-                        filters.category = kind
-                    }
-                }
-                action(if (alphabetical) "Site order" else "Sort A–Z") {
-                    alphabetical = !alphabetical
-                    filters.alphabetical = alphabetical
+    selected?.let { target ->
+        Dialog(onDismissRequest = { selected = null }) {
+            Column(Modifier.background(colors.bar, colors.shape).verticalScroll(rememberScrollState()).padding(20.dp)) {
+                Title(target.title)
+                Note(target.subtitle)
+                Note(if (target.unavailable) "Spotify marked this unavailable. Check the release or account restrictions."
+                    else "Opening this item can stop playback. Use Spotify’s menu for save, queue, radio and playlist options when available.")
+                Link("Open in Spotify") {
+                    val expected = verified
                     selected = null
+                    scope.launch {
+                        val actual = if (expected == null) null else try { session.accountScope("main") }
+                            catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                        ensureActive()
+                        if (actual == expected && verified == expected && target in entries) open(PlayerPage.Entry(target.path))
+                        else attempt++
+                    }
                 }
-            }
-            val target = selected
-            if (target != null) {
-                BasicText("Opening this item reloads Spotify and can stop playback.", style = TextStyle(secondary, 16.sp))
-                Row {
-                    action("Cancel") { selected = null }
-                    action("Open item") {
-                        val expected = verified ?: return@action
+                ShareLink(target.kind, target.path.substringAfterLast("/"), target.title)
+                if (!home && verified != null) {
+                    val pinned = target.path in filters.pins
+                    Link(if (pinned) "Unpin here" else "Pin for this session") {
+                        undo = filters.pins
+                        filters.pins = if (pinned) filters.pins - target.path else filters.pins + target.path
                         selected = null
-                        scope.launch {
-                            val actual = try { session.accountScope("main") }
-                                catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { null }
-                            ensureActive()
-                            if (expected == actual && verified == expected && target in entries) open(PlayerPage.Entry(target.path))
-                            else attempt++
+                        filters.scroll.requestScrollToItem(0)
+                    }
+                }
+                Link("Cancel") { selected = null }
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
+        if (entries.isEmpty()) {
+            Note(status, Modifier.padding(vertical = 12.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                Link("Retry") { attempt++ }
+                Link("Search", search)
+                Link("Open Spotify") { open(null) }
+            }
+            if (!home) Note("Liked Songs and Your Episodes appear after you save items on Spotify.")
+        } else if (home) Shelves(entries, { selected = it }, search)
+        else {
+            if (entries.first().source == "page") Title("On this page", size = 18)
+            Note("Loaded items only · Pins last for this session")
+            FilterField(filters.term, "Find by name or creator") { filters.term = it }
+            val kinds = remember(entries) { entries.map { it.kind }.distinct() }
+            val active = filters.category.takeIf { it in kinds } ?: "All"
+            Choices(listOf("All") + kinds, active) { filters.category = if (active == it) "All" else it }
+            var options by remember { mutableStateOf(false) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Link(filters.order + " · " + filters.layout) { options = !options }
+                undo?.let { old -> Link("Undo") { filters.pins = old; undo = null } }
+            }
+            if (options) {
+                val orders = listOf("Site order", "Name", "Creator") +
+                    listOfNotNull("Date added".takeIf { entries.any { it.date.isNotBlank() } },
+                        "Duration".takeIf { entries.any { it.duration.isNotBlank() } })
+                Choices(orders, filters.order) { filters.order = it }
+                Choices(listOf("List", "Compact", "Grid", "Small grid"), filters.layout) { filters.layout = it }
+            }
+            val matches = remember(entries, filters.term, active, filters.order, filters.pins) {
+                val term = filters.term.trim()
+                val rows = entries.filter { (active == "All" || it.kind == active) &&
+                    (it.title.contains(term, true) || it.creator.contains(term, true)) }
+                when (filters.order) {
+                    "Name" -> rows.sortedBy { it.title.lowercase() }
+                    "Creator" -> rows.sortedBy { it.creator.lowercase() }
+                    "Date added" -> rows.sortedByDescending { it.date }
+                    "Duration" -> rows.sortedBy { it.duration.split(":").fold(0) { sum, x -> sum * 60 + (x.toIntOrNull() ?: 0) } }
+                    else -> rows
+                }.sortedByDescending { it.path in filters.pins }
+            }
+            val columns = when (filters.layout) { "Grid" -> 2; "Small grid" -> 3; else -> 1 }
+            val groups = remember(matches, columns) { matches.chunked(columns) }
+            LazyColumn(Modifier.weight(1f), state = filters.scroll) {
+                if (matches.isEmpty()) item { Note("No matches in the loaded items") }
+                items(groups) { group ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        group.forEach { entry ->
+                            Box(Modifier.weight(1f)) {
+                                EntryCard(entry, filters.layout == "Compact", columns > 1, entry.path in filters.pins) { selected = entry }
+                            }
                         }
+                        repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-            }
-            val matches = remember(entries, term, active, alphabetical) {
-                val rows = entries.filter { (active.isEmpty() || it.kind == active) && it.title.contains(term.trim(), true) }
-                if (alphabetical) rows.sortedBy { it.title.lowercase() } else rows
-            }
-            LazyColumn(Modifier.weight(1f)) {
-                if (matches.isEmpty()) item { BasicText("No matches here", style = TextStyle(secondary, 15.sp)) }
-                itemsIndexed(matches) { _, item ->
-                    Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { selected = item }
-                        .padding(vertical = 12.dp)) {
-                        BasicText(item.title, style = TextStyle(colors.ink, 17.sp, FontWeight.Medium))
-                        BasicText(item.kind, style = TextStyle(secondary, 14.sp))
-                    }
-                }
-                item { action("See more in Spotify") { open(null) } }
+                item { Link("See more in Spotify") { open(null) } }
             }
         }
     }

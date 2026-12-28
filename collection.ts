@@ -1,46 +1,79 @@
-// Only the site's own account widget can establish ownership. A playlist
-// creator, byline, public profile or an arbitrary /user/ link is insufficient.
+const origin = 'https://open.spotify.com';
+const hidden = '[hidden],[inert],[aria-hidden="true"]';
+const visible = (node: Element) => node.getClientRects().length > 0 && !node.closest(hidden);
+
+export function guest(doc: Document) {
+  return doc.location.origin === origin && !doc.querySelector('[data-testid="user-widget"],[data-testid="user-widget-link"]') &&
+    Array.from(doc.querySelectorAll('[data-testid="login-button"]')).some(visible);
+}
+
+// A creator, a byline and the name on a menu button do not prove identity.
 export function currentOwner(doc: Document) {
-  if (doc.location.origin !== 'https://open.spotify.com') return null;
+  if (doc.location.origin !== origin) return null;
+  if (guest(doc)) return false;
   const widget = doc.querySelectorAll<HTMLAnchorElement>(
     'a[data-testid="user-widget-link"], [data-testid="user-widget"] a[href*="/user/"]');
   if (widget.length !== 1 || doc.querySelector('[data-testid="login-button"]')) return null;
   const profile = widget[0];
-  if (profile.origin !== doc.location.origin || !profile.getClientRects().length ||
-      profile.closest('[hidden],[aria-hidden="true"],[inert]')) return null;
+  if (profile.origin !== origin || profile.username || profile.password || !visible(profile)) return null;
   return /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})\/?$/.exec(profile.pathname)?.[1] ?? null;
 }
 
-const route = /^\/(?:intl-[a-z-]+\/)?(?:(album|artist|track|episode|show|playlist)\/([a-zA-Z0-9]{22})|collection\/(tracks|episodes))\/?$/;
+const route = /^\/(?:intl-[a-z-]+\/)?(?:(album|artist|track|episode|show|playlist)\/([a-zA-Z0-9]{22})|collection\/(tracks|episodes)|genre\/([a-zA-Z0-9_-]{1,80}))\/?$/;
+function clean(value?: string | null) {
+  return value?.trim().replace(/\s+/g, ' ').slice(0, 160) ?? '';
+}
 
-export function visibleCollection(doc: Document) {
+export function visibleCollection(doc: Document, publicHome = false) {
+  if (doc.location.origin !== origin) return [];
   const path = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/');
+  if (publicHome && (path !== '/' || !guest(doc))) return [];
   const library = /^\/collection(?:\/[a-z-]+)?\/?$/.test(path);
   const detail = /^\/(?:playlist|show|artist)\/[A-Za-z0-9]{22}\/?$/.test(path);
-  if (!library && !detail && path !== '/') return [];
+  if (!library && !detail && !['/', '/content-feed', '/recently-played', '/search'].includes(path)) return [];
   const main = doc.querySelector('main,[role="main"]');
-  if (!main || main.closest('[hidden],[inert],[aria-hidden=true]')) return [];
+  if (!main || !visible(main)) return [];
   const entries = [];
   const groups = new Set<Element>();
+  const occurrences = new Map<string, number>();
   let budget = 36000;
-  for (const anchor of main.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-    if (entries.length >= 100 || budget <= 0) break;
-    if (anchor.origin !== doc.location.origin || !anchor.getClientRects().length ||
-        anchor.closest('[hidden],[inert],[aria-hidden=true],nav,footer,[data-testid="npv-container"]')) continue;
+  const playlist = main.querySelector('[data-testid="playlist-tracklist"]');
+  const source = playlist && path.startsWith('/playlist/') ? playlist : main;
+  const anchors = source.querySelectorAll<HTMLAnchorElement>('a[href]');
+  for (let i = 0; i < Math.min(anchors.length, 400) && entries.length < 100; i++) {
+    const anchor = anchors[i];
+    if (anchor.origin !== origin || anchor.username || anchor.password || !visible(anchor) ||
+        anchor.closest('nav,aside,footer,[role="dialog"],[data-testid="npv-container"],[data-testid="playlist-inline-curation-loaded-results"]')) continue;
     const match = route.exec(anchor.pathname);
-    if (!match) continue;
+    if (!match || (publicHome && match[3])) continue;
     const parent = anchor.closest('[data-testid="track-row"],[role=row],[role=group],[data-testid="card-container"]');
     if (parent && groups.has(parent)) continue;
-    const title = (anchor.getAttribute('aria-label') || anchor.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 160);
+    const title = clean(anchor.querySelector('h3,h4,[id^=listrow-title-]')?.textContent ||
+      anchor.getAttribute('aria-label') || anchor.innerText);
     if (!title) continue;
-    const destination = match[3] ? '/collection/' + match[3] : '/' + match[1] + '/' + match[2];
+    const destination = match[3] ? '/collection/' + match[3] : match[4] ? '/genre/' + match[4] : '/' + match[1] + '/' + match[2];
     if (path === destination) continue;
     if (parent) groups.add(parent);
-    const value = { title, destination, kind: match[1] || 'collection',
-      section: library ? 'Your Library' : detail ? 'From this page' : 'Home' };
+    const section = clean(anchor.closest('section')?.querySelector('h2,[role=heading]')?.textContent);
+    const card = parent ?? anchor;
+    const image = card.querySelector<HTMLImageElement>('img');
+    const art = /^https:\/\/i\.scdn\.co\/image\/([a-f0-9]{40})$/.exec(image?.currentSrc || image?.src || '')?.[1] ?? '';
+    const creator = card.querySelector<HTMLAnchorElement>('a[href*="/artist/"],a[href*="/user/"]');
+    const artist = creator && creator !== anchor && creator.origin === origin ? clean(creator.innerText) : '';
+    const duration = clean(card.querySelector('[role="gridcell"]:last-child')?.textContent);
+    const date = card.querySelector('time')?.getAttribute('datetime') ?? '';
+    const value = { title, destination, kind: match[1] || (match[4] ? 'genre' : 'collection'), artist, art,
+      section: section || (library ? 'Your Library' : path === '/' ? 'Home' : 'From this page'),
+      source: library ? 'library' : path === '/' ? 'home' : 'page',
+      duration: /^(?:\d+:)?\d+:[0-5]\d$/.test(duration) ? duration : '',
+      date: /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10) : '',
+      explicit: !!card.querySelector('[data-testid="explicit-label"],[aria-label="Explicit"]'),
+      unavailable: card.matches('[aria-disabled="true"]') };
     budget -= JSON.stringify(value).length * 3;
     if (budget < 0) break;
-    entries.push({ key: String(entries.length), value });
+    const count = occurrences.get(destination) ?? 0;
+    occurrences.set(destination, count + 1);
+    entries.push({ key: destination + ':' + count, value });
   }
   return entries;
 }
