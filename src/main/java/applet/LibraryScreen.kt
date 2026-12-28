@@ -27,11 +27,12 @@ import androidx.compose.ui.unit.dp
         }
         if (view.searching) Field(view.term, "Find in your library", Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { view.term = it }
         val all = rows.orEmpty()
-        LibraryChips(all, view)
+        // The controls keep their place while the list loads, so no row moves under a finger.
+        if (rows == null) ToolBones() else LibraryChips(all, view)
         if (all.isNotEmpty()) SortBar(app, all, view, layout = app.host.layout) { app.host.layout = it }
         val shown = remember(all, view.term, view.kind, view.mine, view.order) { arrange(all, view) }
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
-            if (view.kind.isEmpty() && view.term.isEmpty()) {
+            if (rows != null && view.kind.isEmpty() && view.term.isEmpty()) {
                 if (all.none { it.path == "/collection/tracks" }) item("liked") { Saved("Liked Songs", "Songs you liked", Icon.Heart) { app.open("/collection/tracks", "Liked Songs") } }
                 if (all.none { it.path == "/collection/episodes" }) item("episodes") { Saved("Your Episodes", "Episodes you saved", Icon.Podcast) { app.open("/collection/episodes", "Your Episodes") } }
             }

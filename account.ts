@@ -92,6 +92,7 @@ export function checkAccount(doc: Document) {
 }
 
 async function phone(doc: Document) {
+  if (shown(doc, '[data-testid="error-page"]')) return 'broken';
   if (provenOwner(doc)) return 'member';
   const view = doc.defaultView;
   if (doc.location.origin !== origin || !view || widget(doc)) return 'unknown';

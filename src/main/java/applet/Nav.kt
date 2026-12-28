@@ -27,6 +27,9 @@ internal sealed class PlayerPage(val path: String) {
 
 internal val spotifyId = Regex("[A-Za-z0-9]{22}")
 
+/** Lists every account has, so their names tell nothing about anyone. */
+internal val shared = mapOf("/collection/tracks" to "Liked Songs", "/collection/episodes" to "Your Episodes")
+
 /** One opened screen. It keeps its scroll, filter and loaded details while it is in the stack. */
 internal class Place(val path: String, title: String = "", art: String = "", byline: String = "") {
     var title by mutableStateOf(title)

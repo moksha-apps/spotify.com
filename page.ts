@@ -4,7 +4,8 @@ import { actionReader } from './actions';
 import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
 import { playerReader } from './playback';
 import * as output from './output';
-import { currentOwner, currentTrack, landing, listPreview, visibleCollection } from './collection';
+import { currentOwner, currentTrack, emptyPlaylist, landing, listPreview, visibleCollection } from './collection';
+import { sideLibrary } from './library';
 import { definePageModule, feed, value, list, startAgent } from '@moksha/page';
 
 function text(node: Element | null): string {
@@ -357,24 +358,29 @@ function results(body: Element, returning = false) {
 }
 
 const actions = actionReader(currentOwner);
-const { playback, pauseLocal } = playerReader(currentOwner, output);
+const { playback, pauseLocal, startPlan, startEvidence } = playerReader(currentOwner, output);
 
 // Rows carry the address they were read from, so a list never appears under
 // another page's name. The route changes first and the list follows, so rows that
 // still match the previous address wait until Spotify replaces them.
 let settled = { path: '', rows: '' };
 
+const names: Record<string, string> = { '/recents': '/recently-played', '/preferences': '/settings' };
+
 function place(doc: Document, items: ReturnType<typeof visibleCollection>) {
-  const path = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/(.)\/$/, '$1');
+  const address = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/(.)\/$/, '$1');
+  const path = names[address] ?? address;
   const rows = items.map(item => item.key).join(' ');
   if (settled.path !== path && settled.rows && settled.rows === rows)
     return [{ key: 'waiting', value: { waiting: true, page: path } }];
   settled = { path, rows };
-  return items.length ? items.map(({ key, value }) => ({ key, value: { ...value, page: path } })) :
+  if (items.length) return items.map(({ key, value }) => ({ key, value: { ...value, page: path } }));
+  const empty = emptyPlaylist(doc);
+  return empty ? [{ key: 'empty', value: { ...empty, page: path } }] :
     [{ key: 'waiting', value: { waiting: true, page: path } }];
 }
 
-function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track') {
+function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track' | 'side') {
   const publicHome = mode === 'guest';
   const editing = mode === 'actions';
   return feed({
@@ -404,6 +410,10 @@ function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track') {
             return;
           }
           if (!valid) preview = [];
+          if (mode === 'side') {
+            emit(valid && owner && !offline ? sideLibrary(doc, owner) : []);
+            return;
+          }
           const chapters = watchChapters && valid && !offline && owner ?
             bookLibrary(doc, owner, currentOwner) : undefined;
           const items = valid && !offline && !editing ? chapters ?? visibleCollection(doc, publicHome) : [];
@@ -461,14 +471,16 @@ startAgent(definePageModule({
     doc.addEventListener('play', silenceHidden, true);
   },
   controls: { playback, account: async (_: unknown, doc: Document) => ({ state: await checkAccount(doc) }) },
-  commands: { changeItem: actions.plan },
+  commands: { changeItem: actions.plan, startPlaying: startPlan },
   readers: {
     changeResult: value(actions.evidence),
+    startResult: value(startEvidence),
     itemActions: collectionFeed('actions'),
     currentTrack: collectionFeed('track'),
     currentOwner: value(currentOwner),
     guestHome: collectionFeed('guest'),
     collection: collectionFeed('library'),
+    library: collectionFeed('side'),
     returnedDetails: list({
       root: 'html', items: 'body', fields: true, key: () => 'returned-details',
       read(body) {

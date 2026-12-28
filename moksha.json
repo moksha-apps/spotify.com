@@ -15,7 +15,7 @@
     },
     {
       "id": "browse",
-      "startUrl": "https://open.spotify.com/search",
+      "startUrl": "https://open.spotify.com/",
       "lazy": true
     }
   ],
@@ -29,7 +29,12 @@
   "feeds": {
     "guestHome": { "context": "main" },
     "collection": {
-      "context": "main",
+      "context": "browse",
+      "cache": "private",
+      "accountReader": "currentOwner"
+    },
+    "library": {
+      "context": "browse",
       "cache": "private",
       "accountReader": "currentOwner"
     },
@@ -39,7 +44,7 @@
       "accountReader": "currentOwner"
     },
     "itemActions": {
-      "context": "main",
+      "context": "browse",
       "cache": "private",
       "accountReader": "currentOwner"
     },
@@ -70,10 +75,16 @@
   },
   "commands": {
     "changeItem": {
-      "context": "main",
+      "context": "browse",
       "actionClass": "once",
       "accountReader": "currentOwner",
       "evidenceReader": "changeResult"
+    },
+    "startPlaying": {
+      "context": "main",
+      "actionClass": "once",
+      "accountReader": "currentOwner",
+      "evidenceReader": "startResult"
     }
   },
   "services": [],

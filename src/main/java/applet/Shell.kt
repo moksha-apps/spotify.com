@@ -70,16 +70,19 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
 @Composable private fun Work(app: App) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(app) {
+        launch { app.stage.run() }
         launch { app.site.run() }
         launch { app.actions.watch() }
         launch { app.player.run(lifecycle) }
     }
-    SideEffect { app.player.muted = app.host.quiet }
     LaunchedEffect(app.risen) { if (app.risen > 0) app.trail.tab.path?.let { app.site.view(it).scroll.animateScrollToItem(0) } }
+    SideEffect { app.player.muted = app.host.quiet }
     val path = app.actions.subject ?: app.trail.path
     val account = app.site.account
-    LaunchedEffect(path, account) {
-        if (path != null && path.startsWith("/") && (account == Account.Member || path in setOf("/", "/search", "/concerts") || path.startsWith("/genre/")))
+    // The page that lists things also loads public details. Those bring themselves.
+    val details = app.actions.subject == null && app.trail.top?.public == true && account == Account.Member
+    LaunchedEffect(path, account, details) {
+        if (!details && path != null && path.startsWith("/") && (account == Account.Member || path in setOf("/", "/search", "/concerts") || path.startsWith("/genre/")))
             app.site.want(path)
     }
     val privacy = app.actions.of(SETTINGS).firstOrNull { it.label.endsWith("private session") }?.label
@@ -104,7 +107,11 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
     val site = app.site
     when {
         site.offline -> Banner("You’re offline. Showing what was here last.", Icon.Offline, "Retry") { site.reload() }
+        site.clash -> Banner("Spotify has two different accounts open.", Icon.Person, "Log in") { app.host.login() }
         site.account == Account.Expired -> Banner("Spotify signed you out.", Icon.Person, "Log in") { app.host.login() }
+        site.shut && site.owner != null -> Banner("Your lists stopped updating.", Icon.Warning, "Restart") {
+            app.over.ask("Open your lists again?", "The applet restarts, which stops the music. You stay logged in.", "Restart", "Not now") { app.host.restart() }
+        }
         app.actions.unresolved -> Banner("A change may not have reached Spotify.", Icon.Warning, "Check") { app.actions.review() }
         site.broken -> Banner("This page stopped updating.", Icon.Warning, "Retry") { site.reload() }
         site.notice == "cookies" -> Banner("Spotify is asking about cookies.", Icon.Info, "Answer") { app.host.website() }

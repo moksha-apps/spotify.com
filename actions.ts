@@ -241,7 +241,7 @@ function scan(doc: Document, owner: string) {
   return choices.filter(c => choices.filter(x => x.key === c.key && x.path === c.path).length === 1);
 }
 
-function locator(element: Element) {
+export function locator(element: Element) {
   const parts: string[] = [];
   for (let e: Element | null = element; e?.parentElement; e = e.parentElement) {
     parts.unshift(':nth-child(' + (Array.prototype.indexOf.call(e.parentElement.children, e) + 1) + ')');

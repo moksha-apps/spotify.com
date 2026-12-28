@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
                     Title("Let Spotify play audio here", Modifier.padding(top = 28.dp), 24)
                     Text("Spotify’s audio is copy-protected. Android has to allow protected playback for this applet before a song can start.",
                         Modifier.padding(top = 12.dp), body())
-                    Text("Spotify’s page opens and Android asks there, once each time this applet starts.",
+                    Text("Spotify’s page opens and Android asks there, each time this applet starts. Your answer is up to you.",
                         Modifier.padding(top = 10.dp), small())
                 }
             }

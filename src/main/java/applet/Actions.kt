@@ -84,7 +84,7 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
     }
 
     private suspend fun requireOwner(expected: String, generation: String?) {
-        check(session.accountScope("main") == expected && owner == expected && epoch == generation)
+        check(session.accountScope("browse") == expected && owner == expected && epoch == generation)
         currentCoroutineContext().ensureActive()
     }
 
@@ -111,7 +111,7 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
         review = false
         try {
             actionLock.withLock {
-                val scope = session.accountScope("main") ?: run { invalidate(); return false }
+                val scope = session.accountScope("browse") ?: run { invalidate(); return false }
                 if (generation != epoch || (expected != null && scope != expected)) return false
                 owner = scope
                 val stored = withContext(Dispatchers.IO) { prefs.getString(scope, null)?.let { JSONObject(it) } }
@@ -128,9 +128,9 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
                     check(option.rename == (name != null))
                     undo = null
                     val target = resource(option.path)
-                    val revision = session.actionRevision("main", "changeItem", target)
+                    val revision = session.actionRevision("browse", "changeItem", target)
                     requireOwner(scope, generation)
-                    key = Submission("main", "changeItem", target, UUID.randomUUID().toString(),
+                    key = Submission("browse", "changeItem", target, UUID.randomUUID().toString(),
                         UUID.randomUUID().toString(), revision)
                     save(scope, key)
                     requireOwner(scope, generation)
@@ -220,15 +220,23 @@ internal class Actions(
     }
 
     suspend fun watch() = session.onSignal { signal ->
-        if (signal is SessionSignal.Account && signal.context == "main" && (!signal.verified || changes.epoch != signal.epoch)) {
-            if (changes.owner != null) { subject = null; over.close() }
+        if (signal is SessionSignal.Account && signal.context == "browse" && (!signal.verified || changes.epoch != signal.epoch)) {
             changes.invalidate()
             options = emptyList()
-            guesses.clear()
+            // Going to an item's page costs the proof for a moment. What was asked for there still counts.
+            if (!site.moving) forget()
             changes.epoch = if (signal.verified) signal.epoch else null
         }
     }.use {
         snapshotFlow { Triple(changes.epoch, round, site.account) }.collectLatest { read() }
+    }
+
+    /** Nothing chosen for one account may carry on under another. */
+    fun forget() {
+        subject = null
+        guesses.clear()
+        stopping = true
+        over.close()
     }
 
     private suspend fun read() {
@@ -237,7 +245,7 @@ internal class Actions(
         while (changes.working) delay(100)
         changes.reconcile()
         val owner = changes.owner ?: return
-        val query = Query("main", "itemActions", mapOf("feedKey" to "active"), "account", emptyList(), "private")
+        val query = Query("browse", "itemActions", mapOf("feedKey" to "active"), "account", emptyList(), "private")
         try {
             session.observeObjects(query, Bounds(0, 100)).use { feed ->
                 feed.states.collect { state ->

@@ -127,6 +127,8 @@ export function visibleCollection(doc: Document, publicHome = false) {
     const anchor = anchors[i];
     if (anchor.origin !== origin || anchor.username || anchor.password || !visible(anchor) ||
         (!queue && anchor.closest('nav,aside,footer,[role="dialog"],[data-testid="npv-container"],[data-testid="playlist-inline-curation-loaded-results"]'))) continue;
+    // Whoever made the list is named above it, and is not one of its rows.
+    if (library && anchor.closest('[data-testid="entity-header"]')) continue;
     const match = route.exec(anchor.pathname);
     const folder = library && owner && /^\/(?:intl-[a-z-]+\/)?folder\/[a-zA-Z0-9]{22}\/?$/.test(anchor.pathname);
     const member = i < contributors.length;
@@ -184,6 +186,19 @@ export function visibleCollection(doc: Document, publicHome = false) {
     entries.push({ key: destination + ':' + count, value });
   }
   return entries;
+}
+
+// A playlist without songs draws no list at all, only its name and a place to search.
+// Spotify's own address on the page tells it apart from one that is still opening.
+export function emptyPlaylist(doc: Document) {
+  const id = /^\/(?:intl-[a-z-]+\/)?playlist\/([A-Za-z0-9]{22})\/?$/.exec(doc.location.pathname)?.[1];
+  const page = id && doc.querySelector('[data-testid="playlist-page"][data-test-uri="spotify:playlist:' + id + '"]');
+  if (!page || !visible(page) || page.querySelector('[data-testid="playlist-tracklist"],[data-testid="track-row"],[data-testid="tracklist-row"]') ||
+      !page.querySelector('[data-testid="playlist-inline-curation-results"]')) return;
+  const header = page.querySelector('[data-testid="entity-header"]');
+  const heading = clean(header?.querySelector('h1')?.textContent);
+  if (!heading) return;
+  return { empty: true, heading, byline: clean(header?.querySelector<HTMLElement>('a[data-testid="creator-link"]')?.innerText) };
 }
 
 // Keep an offline preview in memory for this verified browser document only.

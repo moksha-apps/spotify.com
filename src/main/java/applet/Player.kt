@@ -106,10 +106,16 @@ internal class Player(private val client: Session) {
     var said: (String) -> Unit = {}
     /** Runs a step on Spotify's page while it is covered and nothing else is moving it. */
     var unseen: suspend (suspend () -> Unit) -> Unit = {}
+    /** Whether Spotify's page has proven the account the applet shows. */
+    var ours: () -> Boolean = { true }
     private var opened = 0L
+    /** What the page last named as playing, whoever it belongs to. */
+    val item get() = confirmed?.item
+    /** Spotify shows only its small bar, which has no clock. */
+    var folded = false; private set
 
     val pending get() = asked != null
-    val now: TransportState? get() = confirmed?.let { state ->
+    val now: TransportState? get() = confirmed?.takeIf { ours() }?.let { state ->
         asked?.takeIf { it.second.generation == state.generation }?.let { state.hoped(it.first) } ?: state
     }
     val summary get() = when {
@@ -122,7 +128,7 @@ internal class Player(private val client: Session) {
     private var requests: Channel<Pair<String, TransportState>>? = null
 
     fun can(action: String): Boolean {
-        val state = confirmed ?: return false
+        val state = confirmed?.takeIf { ours() } ?: return false
         if (pending || uncertain || (muted && action != "Pause")) return false
         return when (action) {
             "Play" -> !state.playing && state.resume
@@ -240,7 +246,8 @@ internal class Player(private val client: Session) {
         val result = withTimeoutOrNull(2500) { client.transport(JSONObject()) } ?: return null
         val output = Output.from(result.optString("output"))
         // The phone layout keeps its clock in the full player, so that one is opened behind the applet.
-        if (result.optBoolean("folded") && SystemClock.elapsedRealtime() - opened > 4000) {
+        folded = result.optBoolean("folded")
+        if (folded && SystemClock.elapsedRealtime() - opened > 4000) {
             opened = SystemClock.elapsedRealtime()
             unseen { client.transport(JSONObject().put("action", "Open")) }
         }

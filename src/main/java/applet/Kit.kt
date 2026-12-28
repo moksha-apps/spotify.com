@@ -407,6 +407,14 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     }
 }
 
+/** Holds the place of a row of filters and the order control under it. */
+@Composable internal fun ToolBones() = Column(Modifier.fillMaxWidth().shimmer().padding(horizontal = Gutter).clearAndSetSemantics { }) {
+    Row(Modifier.height(48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        for (width in listOf(78, 84, 72)) Bone(Modifier.size(width.dp, 34.dp))
+    }
+    Box(Modifier.height(48.dp), Alignment.CenterStart) { Bone(Modifier.size(150.dp, 34.dp)) }
+}
+
 @Composable internal fun ShelfBones() = Column(Modifier.fillMaxWidth().shimmer().padding(horizontal = Gutter)
     .semantics(true) { contentDescription = "Loading" }) {
     repeat(3) {

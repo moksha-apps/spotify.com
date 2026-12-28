@@ -1,7 +1,9 @@
 package applet
 
+import android.os.SystemClock
 import android.view.View
 import android.widget.FrameLayout
+import androidx.compose.runtime.*
 import computer.nirvana.moksha.contracts.Bounds
 import computer.nirvana.moksha.contracts.Query
 import computer.nirvana.moksha.runtime.DesktopPage
@@ -44,34 +46,32 @@ private fun <T> JSONArray.map(limit: Int, read: (JSONObject) -> T): List<T> {
 private fun JSONObject.id() = getString("id").also { require(spotifyId.matches(it)) }
 
 /**
- * Public details from a second Spotify page, so looking around never disturbs the player.
- * It does one thing at a time: a new request ends the one before it.
+ * Spotify's second page, beside the one that plays. Signed in, it stays in the desktop layout, which
+ * holds the person's lists as well as public details. It never plays: it is muted, and protected audio
+ * is refused to it. It does one thing at a time.
  */
 internal class Catalog(private val session: Session, private val host: FrameLayout, private val scope: CoroutineScope) {
-    private var remount = false
+    private class Arrival(val wide: Boolean, val job: Deferred<Unit>)
+
+    /** Whether the page has to keep the desktop layout, which is the one that names the account. */
+    var steady: () -> Boolean = { true }
+    /** The page was closed, and its account proof with it. */
+    var closed: () -> Unit = {}
+    /** Where the page is. */
+    var at by mutableStateOf("/")
+    private var arrival: Arrival? = null
+    private var stale = false
     private var mounted = false
-    private var started = false
-    private var desktopLayout = false
+    private var movedAt = 0L
+    private var trip: Job? = null
     private var request: Job? = null
-    private var retirement: Job? = null
     private var open: Place? = null
 
-    fun retire() {
-        if (retirement?.isActive == true || !mounted) return
-        retirement = scope.launch {
-            try {
-                if (session.unmount("browse")) {
-                    remount = false
-                    mounted = false
-                    started = false
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // A failed detach leaves the old context as the only mount candidate.
-            }
-        }
-    }
+    /** The applet is moving the page, which then has to prove its account again. */
+    val moving get() = resting || SystemClock.uptimeMillis() - movedAt < 1500
+    /** The page is closed while Android may ask about protected audio on the page that plays. */
+    val resting get() = rests > 0
+    private var rests by mutableIntStateOf(0)
 
     private val spec = Query("browse", "results", emptyMap(), "memory", listOf("payload"), "memory")
 
@@ -79,58 +79,144 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         Bindings.Row_results(json).field_payload.takeIf { it.isNotEmpty() }?.let(::JSONObject)
     })
 
+    /** Opens the page once for everyone who asks. Leaving a screen does not undo it halfway. */
     suspend fun mount(desktop: Boolean = false) {
-        retirement?.join()
-        if (mounted && desktopLayout != desktop) {
-            retire()
-            retirement?.join()
-            check(!mounted)
+        while (true) {
+            awake()
+            val wide = desktop || steady()
+            val last = arrival
+            if (last != null && last.wide == wide && !stale && !last.job.isCancelled) {
+                try { return last.job.await() }
+                catch (stop: CancellationException) { currentCoroutineContext().ensureActive(); continue }
+            }
+            if (last != null && !last.job.isCompleted) { last.job.join(); continue }
+            stale = false
+            arrival = Arrival(wide, scope.async { arrive(wide) })
         }
-        check(!remount || !mounted)
-        if (started) return
-        if (!mounted) {
+    }
+
+    suspend fun awake() { if (resting) snapshotFlow { resting }.first { !it } }
+
+    /**
+     * Closes the page while [work] runs. Android treats protected audio asked for by two pages of one
+     * site as a single question, so an open page would share an answer that was meant for the player.
+     * Gives null, and runs nothing, when the page could not be closed.
+     */
+    suspend fun <T : Any> rest(work: suspend () -> T): T? {
+        rests++
+        val again = arrival != null
+        try {
+            release()
+            trip?.cancel()
+            arrival?.job?.cancelAndJoin()
+            arrival = null
+            withTimeoutOrNull(4000) { while (!session.unmount("browse")) delay(100); true } ?: return null
+            mounted = false
+            closed()
+            return work()
+        } finally {
+            movedAt = SystemClock.uptimeMillis()
+            rests--
+            if (again && !resting) scope.launch {
+                try { mount() } catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
+            }
+        }
+    }
+
+    private suspend fun arrive(wide: Boolean) {
+        repeat(2) {
+            if (mounted) {
+                check(withTimeoutOrNull(4000) { while (!session.unmount("browse")) delay(100); true } == true)
+                mounted = false
+            }
+            mounted = true
             session.mount("browse", host, View(host.context).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
-            }, android.graphics.Color.BLACK, if (desktop) SiteOptions(desktop = DesktopPage()) else SiteOptions()) { }
-            desktopLayout = desktop
-            mounted = true
+            }, android.graphics.Color.BLACK, if (wide) SiteOptions(desktop = DesktopPage()) else SiteOptions()) { }
+            at = "/"
+            try { session.setAudioMuted("browse", true) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
+            // mount starts its own navigation. Wait for that document before replacing it.
+            if (withTimeoutOrNull(20_000) { ready() } == true) return
         }
-        // mount starts its own navigation. Wait for that document before replacing it.
-        val ready = withTimeoutOrNull(12_000) {
+        error("Browse unavailable")
+    }
+
+    private suspend fun ready(): Boolean {
+        try {
             observe().use { sub ->
                 sub.states.first { state ->
                     if (state is FeedState.Failed || state is FeedState.Closed) error("Browse unavailable")
                     // A restored search can already contain a term. It is ready for
                     // navigation, but the next read must still match the new query.
-                    val row = (state as? FeedState.Rows)?.takeUnless { it.cached }
-                        ?.items?.firstOrNull()?.value
+                    val row = (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value
                     row != null && (row.optBoolean("ready") || (row.has("term") && row.has("kind")))
                 }
             }
-        }
-        check(ready != null)
-        remount = false
-        started = true
+            return true
+        } catch (stop: CancellationException) { throw stop } catch (_: Exception) { delay(1000); return false }
+    }
+
+    /** The next use starts on a new page, for a sign-in that may have changed. */
+    fun renew() {
+        stale = true
+        release()
+        trip?.cancel()
+        arrival?.job?.takeIf { it.isActive }?.cancel()
     }
 
     suspend fun load(path: String, desktop: Boolean) {
-        if (session.loadPath("browse", path)) return
-        retire()
-        mount(desktop)
-        check(session.loadPath("browse", path))
+        if (steady() && slide(path)) return
+        movedAt = SystemClock.uptimeMillis()
+        if (!session.loadPath("browse", path)) {
+            stale = true
+            mount(desktop)
+            check(session.loadPath("browse", path))
+        }
+        at = path
+    }
+
+    /** Stays in the same document, which keeps the page signed in and quick. */
+    private suspend fun slide(path: String): Boolean {
+        repeat(2) {
+            if (withTimeoutOrNull(3000) { while (session.accountScope("browse") == null) delay(150); true } == null) return false
+            movedAt = SystemClock.uptimeMillis()
+            val there = session.openPath("browse", path)
+            movedAt = SystemClock.uptimeMillis()
+            if (there) { at = path; return true }
+        }
+        return false
+    }
+
+    /** Some of the person's pages have another address in the desktop layout. */
+    private fun address(path: String) = when (path) { "/recently-played" -> "/recents"; "/settings" -> "/preferences"; else -> path }
+
+    /** Takes the page to one of the person's own lists. Whatever was loading there gives way. */
+    suspend fun travel(path: String, again: Boolean): Boolean {
+        release()
+        trip?.cancel()
+        val going = scope.async {
+            mount()
+            if (again && at == path) {
+                movedAt = SystemClock.uptimeMillis()
+                check(session.loadPath("browse", address(path)))
+            } else { load(address(path), true); at = path }
+            true
+        }
+        trip = going
+        return try { going.await() } catch (stop: CancellationException) { going.cancel(); throw stop } catch (_: Exception) { false }
     }
 
     /** Runs [work] in place of whatever was loading. After a failure the next one starts on a fresh page. */
     fun replace(work: suspend CoroutineScope.() -> Unit, failed: () -> Unit, done: () -> Unit) {
         release()
-        if (remount) retire()
         request = scope.launch {
             try {
+                trip?.join()
                 work()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                remount = true
+                if (!steady()) stale = true
                 failed()
             } finally {
                 if (isActive) done()
@@ -149,13 +235,11 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
 
     fun requireSignIn() {
         open?.let { it.reason = "Check your sign-in, then try again."; it.failed = true }
-        release()
-        remount = true
+        renew()
         scope.launch {
             try { session.showWebsite("browse", false) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Closing the site may race its own dismissal. */ }
-            retire()
         }
     }
 

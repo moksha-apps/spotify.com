@@ -16,9 +16,13 @@ private val openToGuests = setOf("genre", "concerts")
     val path = place.path
     val site = app.site
     val view = site.view(path)
-    val rows = site.page(path).rows
+    val page = site.page(path)
+    val rows = page.rows
+    // Without its proof the account's own names and covers stay out of sight too.
+    val veiled = app.member && site.owner == null && place.kind !in openToGuests
     val first = rows?.firstOrNull()
-    val title = first?.heading?.ifBlank { null } ?: place.title.ifBlank { "On Spotify" }
+    val title = first?.heading?.ifBlank { null } ?: page.name.ifBlank { null } ?:
+        if (veiled && place.path !in shared) named(place.kind) else place.title.ifBlank { "On Spotify" }
     val person = place.kind == "user"
     val playable = place.kind in setOf("playlist", "collection")
     val titled by remember { derivedStateOf { view.scroll.firstVisibleItemIndex > 0 } }
@@ -29,7 +33,7 @@ private val openToGuests = setOf("genre", "concerts")
         val plain = !playable && !person
         PageHeader(if (picked.on) "${picked.paths.size} selected" else if (titled || plain) title else "",
             { if (picked.on) picked.clear() else app.back() }, cross = picked.on, line = titled || plain) {
-            if (rows != null && !picked.on) IconButton(Icon.Search, "Find in this list", chosen = view.searching) {
+            if (!rows.isNullOrEmpty() && !picked.on) IconButton(Icon.Search, "Find in this list", chosen = view.searching) {
                 view.searching = !view.searching; view.term = ""
             }
         }
@@ -39,7 +43,7 @@ private val openToGuests = setOf("genre", "concerts")
         val all = rows.orEmpty()
         val shown = remember(all, view.term, view.kind, view.order, view.place, view.date) { arrange(all, view) }
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
-            if (!plain) item("head") { ListHead(app, place, title, first, all, picked, person, playable) }
+            if (!plain) item("head") { ListHead(app, place, title, if (veiled) "" else place.art, page.byline, first, all, picked, person, playable) }
             if (first != null) item("tools") {
                 Column {
                     if (first.kind == "concert") ConcertTools(app, all, view)
@@ -56,6 +60,10 @@ private val openToGuests = setOf("genre", "concerts")
             }
             items(app, shown, if (playable) "List" else view.layout, path.takeIf { playable }, picked)
             if (rows == null) item("wait") { Waiting(app, path) }
+            else if (all.isEmpty()) item("bare") {
+                Empty("Nothing in here yet", "Find a song or an episode, open its menu and add it to this playlist.", art = "chill",
+                    action = "Find something to add", second = "See it on Spotify", other = { app.visit(path) }) { app.choose(Tab.Search) }
+            }
             else if (shown.isEmpty()) item("none") {
                 Empty("Nothing matches", "No loaded item fits this search or filter.", action = "Clear filters") {
                     view.term = ""; view.kind = ""; view.place = ""; view.date = ""
@@ -66,8 +74,8 @@ private val openToGuests = setOf("genre", "concerts")
     }
 }
 
-@Composable private fun ListHead(app: App, place: Place, title: String, first: Item?, rows: List<Item>, picked: Picked, person: Boolean, playable: Boolean) {
-    val art = first?.cover?.ifBlank { null } ?: place.art
+@Composable private fun ListHead(app: App, place: Place, title: String, known: String, maker: String, first: Item?, rows: List<Item>, picked: Picked, person: Boolean, playable: Boolean) {
+    val art = first?.cover?.ifBlank { null } ?: known
     if (person) return Column(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 14.dp)) {
         Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
             Cover(art, 92.dp, Modifier.morph(place.path), name = title, round = true)
@@ -89,7 +97,7 @@ private val openToGuests = setOf("genre", "concerts")
         }
     }
     val kind = if (place.kind == "playlist") "Playlist" else "Your library"
-    CollectionHead(title, first?.byline.orEmpty(), first?.details.orEmpty(), art, kind, place.path,
+    CollectionHead(title, first?.byline ?: maker, first?.details.orEmpty(), art, kind, place.path,
         icon = when (place.path) { "/collection/tracks" -> Icon.Heart; "/collection/episodes" -> Icon.Podcast; else -> null })
     val saved = app.actions.saved(place.path)
     val rename = app.actions.options.firstOrNull { it.rename }
@@ -102,7 +110,7 @@ private val openToGuests = setOf("genre", "concerts")
             app.menu(Item(title, place.kind, place.path, art = art, creator = first?.byline.orEmpty()))
         }
     }) {
-        if (playable) {
+        if (rows.isNotEmpty()) {
             val playing = app.player.now?.playing == true && rows.any { app.sounding(it.path) }
             PlayButton(playing, if (playing) "Pause" else "Play $title", waiting = app.loading(place.path)) {
                 if (playing) app.player.send("Pause") else app.play(place.path)

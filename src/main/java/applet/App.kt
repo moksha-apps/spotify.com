@@ -1,8 +1,13 @@
 package applet
 
 import android.app.Activity
+import android.os.Bundle
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+
+/** Refused: the page was closed before Android asked. Missing: Android never asked. */
+internal enum class Permit { Answered, Refused, Missing }
 
 /** What the screens need from the activity. */
 internal interface Host {
@@ -24,8 +29,10 @@ internal interface Host {
     fun login()
     /** Stops playback after [minutes], at the [END] of what is playing, or never when 0. */
     fun timer(minutes: Int)
-    /** Shows Spotify's page so that Android can ask about protected audio. Answers whether music then started. */
-    fun permit(done: (Boolean) -> Unit)
+    /** Shows Spotify's page so that Android can ask about protected audio. */
+    fun permit(done: (Permit) -> Unit)
+    /** Closes the applet completely and opens it again. */
+    fun restart()
     fun mute()
     fun unmute()
     fun switchTo(profile: Int, add: Boolean = false)
@@ -33,7 +40,7 @@ internal interface Host {
 
 /** Everything the screens share. One is made for each open session. */
 internal class App(
-    val host: Host, val site: Site, val catalog: Catalog, val search: Search, val actions: Actions,
+    val host: Host, val site: Site, val stage: Stage, val catalog: Catalog, val search: Search, val actions: Actions,
     val over: Overlay, val player: Player, private val scope: CoroutineScope,
 ) {
     val trail = Trail()
@@ -45,16 +52,30 @@ internal class App(
     var starting by mutableStateOf<String?>(null); private set
     private var start: Job? = null
 
+    /** How often the open tab was chosen again, which takes its list back to the top. */
+    var risen by mutableIntStateOf(0); private set
+
     /** Whether Spotify's private session is on, once its settings page has said so. */
     var hidden by mutableStateOf<Boolean?>(null)
 
     init {
         actions.queue = { open("/queue", "Queue") }
         player.said = over::say
+        site.left = { gone ->
+            actions.forget()
+            over.answer()
+            over.hush()
+            cover = null
+            if (gone) {
+                start?.cancel()
+                permit = null
+                hidden = null
+                trail.clear()
+                search.clear()
+                search.forget()
+            }
+        }
     }
-    /** How often the open tab was chosen again, which takes its list back to the top. */
-    var risen by mutableIntStateOf(0); private set
-
 
     val member get() = site.account == Account.Member
 
@@ -76,6 +97,30 @@ internal class App(
         else -> open(item.path, item.title, item.art, item.creator)
     }
 
+    /** Where the person was, as addresses only, for when Android ends the applet in the background. */
+    private var kept: Bundle? = null
+
+    fun keep() = kept ?: Bundle().apply {
+        putString("tab", trail.tab.name)
+        putStringArray("places", trail.stack.map { it.path }.toTypedArray())
+        putString("owner", site.holder)
+    }
+
+    /** Public pages come back at once. The rest waits for the same account, and gives way to anything opened since. */
+    fun restore(from: Bundle) {
+        val tab = Tab.entries.firstOrNull { it.name == from.getString("tab") } ?: return
+        val places = from.getStringArray("places").orEmpty().map { Place(it, shared[it].orEmpty()) }
+        trail.choose(tab)
+        if (places.all { it.public }) return places.forEach(trail::open)
+        kept = from
+        scope.launch {
+            try {
+                snapshotFlow { site.account != Account.Checking || trail.tab != tab || trail.stack.isNotEmpty() }.first { it }
+                if (trail.tab == tab && trail.stack.isEmpty() && member && site.holder == from.getString("owner")) places.forEach(trail::open)
+            } finally { kept = null }
+        }
+    }
+
     fun back(): Boolean {
         trail.top?.let(catalog::close)
         return trail.back()
@@ -93,16 +138,38 @@ internal class App(
     fun play(path: String, item: String? = null) {
         if (!member) return needAccount("Log in to listen", "Spotify plays music for signed-in listeners. You can still look around.")
         if (sounding(item ?: path)) return player.send("Pause")
+        begin(path, item)
+    }
+
+    private fun begin(path: String, item: String?) {
         start?.cancel()
         start = scope.launch {
             starting = item ?: path
             try {
-                when (site.start(path, item)) {
+                when (stage.start(path, item)) {
                     Start.Playing -> Unit
-                    Start.Silent -> permit = path to item
+                    Start.Alone -> over.say("Only this one plays. Spotify hasn’t loaded its place in the list.")
+                    Start.Ask -> permit = path to item
+                    Start.Silent -> silent(path, item)
+                    Start.Unproven -> if (!site.clash) over.say("Spotify hasn’t confirmed your account for playing yet", "Try again") { begin(path, item) }
                     Start.Refused -> over.say("Spotify didn’t start it", "Open Spotify") { visit(item ?: path) }
                 }
             } finally { starting = null }
+        }
+    }
+
+    /** Spotify took the press and nothing sounded. What helps depends on whether Android asked. */
+    private fun silent(path: String, item: String?) {
+        val devices = { deviceSheet(over, player, playerActions()) }
+        when {
+            stage.heard -> over.say("Spotify didn’t start it", "Open Spotify") { visit(item ?: path) }
+            stage.answers > 0 -> over.ask("Nothing played",
+                "Protected audio wasn’t allowed, or it isn’t working on this phone. Your lists still work. Asking again reloads Spotify’s page.",
+                "Ask again", "Pick a device", other = devices) {
+                scope.launch { if (stage.load("/")) permit = path to item else over.say("Spotify isn’t ready yet. Try again.") }
+            }
+            else -> over.ask("Android didn’t ask", "Without its answer nothing can play here. Only restarting this applet brings the question back. You stay logged in.",
+                "Restart", "Pick a device", other = devices) { host.restart() }
         }
     }
 
@@ -112,17 +179,15 @@ internal class App(
     fun refuse() {
         val (path, item) = permit ?: return
         permit = null
-        over.say("Playback is off", "Turn on") { permit = path to item }
+        off(path, item)
     }
+
+    private fun off(path: String, item: String?) = over.say("Playback is off", "Turn on") { permit = path to item }
 
     fun allow() {
         val (path, item) = permit ?: return
         permit = null
-        host.permit { started ->
-            if (!started) over.ask("This can’t play here",
-                "Protected audio wasn’t allowed, or it isn’t working on this phone. Browsing, saving and playlists still work, and you can play on another device.",
-                "Try again", "Pick a device", other = { deviceSheet(over, player, playerActions()) }) { play(path, item) }
-        }
+        host.permit { answer -> if (answer == Permit.Refused) off(path, item) else begin(path, item) }
     }
 
     fun needAccount(title: String, note: String) = over.ask(title, note, "Log in", "Not now") { host.login() }

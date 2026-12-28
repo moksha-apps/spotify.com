@@ -79,7 +79,8 @@ class MainActivity : ComponentActivity() {
         override fun website(page: PlayerPage?, title: String) = visit(page, title)
         override fun login() = logIn()
         override fun timer(minutes: Int) = setTimer(minutes)
-        override fun permit(done: (Boolean) -> Unit) = askProtected(done)
+        override fun permit(done: (Permit) -> Unit) = askProtected(done)
+        override fun restart() = startOver()
         override fun mute() { prefs.edit().putBoolean("mute-$active", true).apply(); pauseOutput() }
         override fun unmute() { session?.let(::restoreSound) }
         override fun switchTo(profile: Int, add: Boolean) = this@MainActivity.switchTo(profile)
@@ -109,7 +110,7 @@ class MainActivity : ComponentActivity() {
         count = prefs.getInt("count", 1)
         scope.launch {
             try {
-                open(root, surface)
+                open(root, surface, savedInstanceState?.getBundle("place")?.takeIf { it.getInt("profile") == active })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -118,7 +119,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun open(root: FrameLayout, surface: ComposeView) {
+    private suspend fun open(root: FrameLayout, surface: ComposeView, place: Bundle? = null) {
         val profile = withContext(Dispatchers.IO) { profileFor(active) }
         val client = Session.open(this, Bindings.CONFIG, Bindings.MODULE, profile = profile)
         session = client
@@ -134,11 +135,15 @@ class MainActivity : ComponentActivity() {
         window.setBackgroundDrawable(null)
         val over = Overlay()
         val player = Player(client)
-        val site = Site(client, scope, player)
-        player.unseen = { step -> site.alone { if (!site.visible || permitting) step() } }
         val catalog = Catalog(client, catalogHost, scope)
+        val stage = Stage(client, scope, player, webView)
+        val site = Site(client, scope, catalog, stage)
+        stage.site = site
+        // Opening the full player also moves the page, which would lose a question still to come.
+        player.unseen = { step -> stage.spare { if (stage.settled && !stage.visible) step() } }
+        player.ours = { stage.owner != null && stage.owner == site.holder }
         val actions = Actions(client, getSharedPreferences("item-receipts", MODE_PRIVATE), site, over, scope)
-        app = App(host, site, catalog, Search(client, catalog, scope), actions, over, player, scope)
+        app = App(host, site, stage, catalog, Search(client, catalog, scope), actions, over, player, scope).apply { place?.let(::restore) }
         busy = false
         client.onSignal { signal -> if (session === client) heard(client, signal) }.use {
             client.failure.collect { if (it != null && session === client) error("Session closed") }
@@ -157,7 +162,7 @@ class MainActivity : ComponentActivity() {
         }
         if (signal.context != "main") return
         websiteVisible = signal.visible
-        app.site.visible = signal.visible
+        app.stage.visible = signal.visible
         seen = true
         if (signal.visible) {
             app.search.siteOpened()
@@ -166,6 +171,7 @@ class MainActivity : ComponentActivity() {
         }
         soundDialog?.dismiss()
         app.search.siteClosed()
+        app.stage.returned(signing)
         app.site.moved()
         if (signing) { signing = false; scope.launch { checkLogin(client, app) } }
         if (webView) scope.launch {
@@ -184,7 +190,7 @@ class MainActivity : ComponentActivity() {
 
     /** Spotify can take a moment to name the account after its page closes. */
     private suspend fun checkLogin(client: Session, app: App) {
-        val member = withTimeoutOrNull(8_000) { snapshotFlow { app.member }.first { it } }
+        val member = withTimeoutOrNull(30_000) { snapshotFlow { app.member }.first { it } }
         if (member == null && session === client && !websiteVisible)
             app.over.say("You’re not logged in yet. Nothing was changed.", "Try again") { logIn() }
     }
@@ -295,14 +301,21 @@ class MainActivity : ComponentActivity() {
         signing = false
         scope.launch {
             try {
+                // Moving the page now would lose Android's question, so it is asked first.
+                if (page != null && !app.stage.settled && app.member) {
+                    if (!front(client, app, title)) return@launch app.over.say("Spotify didn’t open. Try again.")
+                    val asked = questions(app.stage)
+                    if (!websiteVisible && asked == 0) return@launch
+                    app.stage.settle(asked)
+                }
                 if (page is PlayerPage.Search) app.search.open(page)
-                else if (page != null) app.site.alone {
+                else if (page != null) app.stage.alone {
                     // An open full player would cover the page being asked for.
                     try { withTimeoutOrNull(1000) { client.control("main", "playback", JSONObject().put("action", "Close"), ControlJson, ControlJson) } }
                     catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
-                    check(app.site.slide(page.path) || client.loadPath("main", page.path))
-                } else app.site.alone { }
-                if (!client.showWebsite("main", WebsiteSheet(title))) app.over.say("Spotify didn’t open. Try again.")
+                    check(app.stage.slide(page.path) || app.stage.load(page.path))
+                } else app.stage.alone { }
+                if (!front(client, app, title)) app.over.say("Spotify didn’t open. Try again.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -313,35 +326,95 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Set while Spotify's page is in front only for Android's question about protected audio. */
-    private var permitting = false
+    /**
+     * Brings Spotify's page to the front. While Android can still ask about protected audio, the page
+     * beside it stays closed until the person is back, so the answer counts for the player alone.
+     */
+    private suspend fun front(client: Session, app: App, title: String): Boolean {
+        if (websiteVisible) return true
+        if (app.stage.settled || !webView) return client.showWebsite("main", WebsiteSheet(title))
+        val shown = CompletableDeferred<Boolean>()
+        scope.launch {
+            try {
+                app.catalog.rest {
+                    val open = client.showWebsite("main", WebsiteSheet(title))
+                    shown.complete(open)
+                    if (open) {
+                        awayFrom()
+                        // The first song starts slowly. Loading the lists beside it would only make it slower.
+                        delay(400)
+                        withTimeoutOrNull(60_000) { snapshotFlow { app.starting }.first { it == null } }
+                    }
+                }
+            } catch (stop: CancellationException) { throw stop } catch (_: Exception) { } finally { shown.complete(false) }
+        }
+        return shown.await()
+    }
 
-    /** The page goes away by itself once music plays. Closing it early counts as no. */
-    private fun askProtected(done: (Boolean) -> Unit) {
+    private suspend fun awayFrom() {
+        if (withTimeoutOrNull(3000) { snapshotFlow { websiteVisible }.first { it } } != null) snapshotFlow { websiteVisible }.first { !it }
+    }
+
+    private var focused by mutableStateOf(true)
+
+    /** Android's question lies over the page and takes the window's focus while it waits. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        focused = hasFocus
+        val app = app ?: return
+        // The page can load anew while it is in front, and then it asks again.
+        if (!hasFocus && websiteVisible && webView && !app.catalog.resting) scope.launch { app.catalog.rest { awayFrom() } }
+    }
+
+    /** Waits while Android asks about protected audio on Spotify's page, and says how often it did. */
+    private suspend fun questions(stage: Stage): Int {
+        var asked = 0
+        withTimeoutOrNull(3000) { snapshotFlow { websiteVisible }.first { it } } ?: return 0
+        while (websiteVisible) {
+            val came = withTimeoutOrNull(if (asked == 0) stage.patience else 5500L) {
+                snapshotFlow { (resumed && !focused) || !websiteVisible }.first { it }
+            }
+            if (came == null || !websiteVisible) break
+            // The person has as long as they like.
+            snapshotFlow { (resumed && focused) || !websiteVisible }.first { it }
+            asked++
+        }
+        return asked
+    }
+
+    /** Spotify's page stays only until Android has asked. Closing it before that counts as no. */
+    private fun askProtected(done: (Permit) -> Unit) {
         val client = session ?: return
         val app = app ?: return
         if (busy) return
         busy = true
-        permitting = true
         scope.launch {
             try {
-                if (!client.showWebsite("main", WebsiteSheet("Allow protected audio"))) return@launch app.over.say("Spotify didn’t open. Try again.")
-                val heard = withTimeoutOrNull(90_000) {
-                    while (websiteVisible) { if (app.player.sounding()) return@withTimeoutOrNull true; delay(500) }
-                    // The answer can come just before the page is closed by hand.
-                    delay(1500)
-                    app.player.sounding()
-                } == true
-                if (heard && websiteVisible) client.showWebsite("main", false)
-                done(heard)
+                if (!front(client, app, "Allow protected audio")) return@launch app.over.say("Spotify didn’t open. Try again.")
+                val asked = questions(app.stage)
+                val open = websiteVisible
+                if (open) client.showWebsite("main", false)
+                if (open || asked > 0) app.stage.settle(asked)
+                done(if (asked > 0) Permit.Answered else if (open) Permit.Missing else Permit.Refused)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 app.over.say("Spotify isn’t ready yet. Try again.")
             } finally {
-                permitting = false
                 busy = false
             }
+        }
+    }
+
+    /** The browser forgets a lost question only when the whole process ends. */
+    private fun startOver() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try { withTimeoutOrNull(2_000) { session?.flushProfile() } }
+            catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
+            startActivity(Intent.makeRestartActivityTask(componentName))
+            Runtime.getRuntime().exit(0)
         }
     }
 
@@ -492,6 +565,11 @@ class MainActivity : ComponentActivity() {
         soundDialog?.dismiss()
         soundDialog = null
         super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        app?.keep()?.let { it.putInt("profile", active); outState.putBundle("place", it) }
     }
 
     override fun onStop() {

@@ -1,5 +1,9 @@
+import { locator } from './actions.ts';
+
 const origin = 'https://open.spotify.com';
 type Request = { action?: string; generation?: string; expected?: string; previousRate?: string; path?: string; item?: string };
+
+type StartRequest = Request & { submissionId?: string; attemptId?: string; target?: string };
 
 type OutputReader = typeof import('./output');
 
@@ -40,7 +44,12 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     if (document.hidden || document.defaultView?.navigator.onLine === false) return {};
     const owner = currentOwner(document);
     if (!owner) return {};
-    if (request.action === 'Start') return start(request, document, visible);
+    if (request.action === 'Ready') {
+      const full = Array.from(document.querySelectorAll('[data-testid="npv-container"]')).some(visible);
+      // The list that is already playing offers Pause instead, and needs no press.
+      const already = !request.item && !!startButton(request, document, visible, /^Pause\b/);
+      return { ready: !!startButton(request, document, visible), covered: full, already };
+    }
     if (request.action === 'Open') return openPlayer(document, visible);
     if (request.action === 'Close') return closePlayer(document, visible);
     const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
@@ -90,7 +99,44 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     return { paused: clock.local.paused, observed: 1 };
   }
 
-  return { playback, pauseLocal };
+  // A browser lets a page start sound only from a real press, so starting is a
+  // command that sends one, for the proven owner and for exactly this page or row.
+  let revision = 1;
+  let pressed: { args: StartRequest; accepted: () => boolean } | undefined;
+
+  function startPlan({ document: doc }: { document: Document }, args: StartRequest) {
+    const owner = currentOwner(doc);
+    const href = doc.location.href;
+    const button = startButton(args, doc, visible);
+    if (!owner || !button || !args.submissionId || !args.attemptId || !args.target) throw Error('Nothing to play here');
+    const same = () => doc.location.href === href && currentOwner(doc) === owner;
+    // Spotify took the press once a play button turns into Pause. Whether
+    // anything sounds is for the player's clock to say.
+    const accepted = () => same() && Array.from(doc.querySelectorAll('[data-testid="npv-play-button"],[data-testid="play-button"],[data-testid="control-button-playpause"]'))
+      .some(node => /^Pause\b/.test(node.getAttribute('aria-label') ?? ''));
+    return {
+      steps: [{ op: 'click', input: 'trusted', target: { css: locator(button) } }],
+      guard(element: Element | null) {
+        if (!same() || element !== button || startButton(args, doc, visible) !== button) return false;
+        pressed = { args, accepted };
+        return true;
+      },
+      until: accepted, deadlineMs: 6000,
+    };
+  }
+
+  function startEvidence(_doc: Document, input?: unknown) {
+    const args = input as StartRequest | undefined;
+    if (pressed && args?.submissionId === pressed.args.submissionId && args.attemptId === pressed.args.attemptId &&
+        args.target === pressed.args.target && pressed.accepted()) {
+      pressed = undefined;
+      return { revision: String(++revision), target: args.target, submissionId: args.submissionId,
+        attemptId: args.attemptId, accepted: true };
+    }
+    return { revision: String(revision) };
+  }
+
+  return { playback, pauseLocal, startPlan, startEvidence };
 }
 
 // True when nothing here could make a sound: every element is paused, and the
@@ -124,43 +170,38 @@ function closePlayer(doc: Document, visible: OutputReader['visible']) {
   return { dispatched: true };
 }
 
-// Press the page's own play button once, and only the one that belongs to the
-// page or row the listener chose. The player reading decides whether it worked.
-function start(request: Request, doc: Document, visible: OutputReader['visible']) {
+// The page's own play button, and only the one that belongs to the page or row
+// the listener chose.
+function startButton(request: Request, doc: Document, visible: OutputReader['visible'], word = /^Play\b/): HTMLElement | undefined {
   const kind = /^\/(album|artist|playlist|show|episode|track|collection)\/[A-Za-z0-9]+$/.exec(request.path ?? '')?.[1];
-  if (!kind || doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== request.path) return {};
+  if (!kind || doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== request.path) return;
   const main = doc.querySelector('main,[role="main"]');
-  const usable = (button: HTMLButtonElement, name: RegExp) => visible(button) &&
+  const usable = (button: HTMLButtonElement) => visible(button) &&
     !button.disabled && !button.closest('[aria-disabled=true],[hidden],[inert],[aria-hidden=true]') &&
-    name.test(button.getAttribute('aria-label')?.trim() ?? '');
-  function press(buttons: HTMLButtonElement[], name: RegExp) {
-    const found = buttons.filter(button => usable(button, name));
-    if (found.length !== 1) return {};
-    found[0].click();
-    return { dispatched: true };
+    word.test(button.getAttribute('aria-label')?.trim() ?? '');
+  function only(buttons: Iterable<HTMLButtonElement>) {
+    const found = Array.from(buttons).filter(usable);
+    return found.length === 1 ? found[0] : undefined;
   }
-  const own = Array.from(doc.querySelectorAll<HTMLButtonElement>('button[data-testid="play-button"]'))
-    .filter(button => !button.closest('[data-testid="track-row"],[data-testid="npv-container"],[data-testid="floating-now-playing-bar"],section,aside'));
   if (!request.item) {
-    const bar = Array.from(main?.querySelectorAll('[data-testid="action-bar-row"]') ?? []).filter(visible);
-    return bar.length === 1 ? press(Array.from(bar[0].querySelectorAll<HTMLButtonElement>('button[data-testid="play-button"]')), /^Play\b/)
-      : main ? {} : press(own, /^Play\b/);
+    if (!main) return only(Array.from(doc.querySelectorAll<HTMLButtonElement>('button[data-testid="play-button"]'))
+      .filter(button => !button.closest('[data-testid="track-row"],[data-testid="npv-container"],[data-testid="floating-now-playing-bar"],section,aside')));
+    const bars = Array.from(main.querySelectorAll('[data-testid="action-bar-row"]')).filter(visible);
+    return bars.length === 1 ? only(bars[0].querySelectorAll<HTMLButtonElement>('button[data-testid="play-button"]')) : undefined;
   }
   const uri = /^\/(track|episode)\/([A-Za-z0-9]{22})$/.exec(request.item);
-  if (!uri) return {};
+  if (!uri) return;
   if (!main) {
     // On the phone layout a tap on the row itself plays it. Its title carries the item's own address.
     const wanted = 'spotify:' + uri[1] + ':' + uri[2];
     const rows = Array.from(doc.querySelectorAll<HTMLElement>('[data-testid="track-row"]')).filter(row => visible(row) &&
       !row.closest('[aria-disabled=true]') && row.getAttribute('aria-labelledby')?.split(' ')[0].endsWith(wanted));
-    if (rows.length !== 1) return {};
-    rows[0].click();
-    return { dispatched: true };
+    return rows.length === 1 ? rows[0] : undefined;
   }
   const rows = Array.from(main.querySelectorAll('[data-testid="track-row"],[role="row"]')).filter(row => visible(row) &&
     Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href]')).some(link => link.origin === origin &&
       link.pathname.replace(/^\/intl-[a-z-]+\//, '/') === request.item));
-  return rows.length === 1 ? press(Array.from(rows[0].querySelectorAll('button')), /^Play\b/) : {};
+  return rows.length === 1 ? only(rows[0].querySelectorAll('button')) : undefined;
 }
 
 const seconds = (time: string) => time.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);

@@ -91,7 +91,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
     private fun run(suggestions: Boolean = false, mobile: Boolean = false) {
         if (!searchable) return
         val wanted = term
-        val desktop = !mobile && kind !in listOf(SearchKind.Albums, SearchKind.Songs)
+        val desktop = !mobile && (catalog.steady() || kind !in listOf(SearchKind.Albums, SearchKind.Songs))
         clearReturn()
         interrupted = false
         catalog.replace({

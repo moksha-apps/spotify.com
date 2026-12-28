@@ -134,6 +134,9 @@ private val unfilled = mapOf(
     "/collection" to Triple("Your library looks empty", "Playlists, albums and podcasts you save are kept here.", "Find something to save"),
 )
 
+/** Addresses where Spotify's phone layout shows only an offer for its app. */
+private val upsold = setOf("/collection", "/queue", "/recently-played", "/settings")
+
 /** What stands where a list should be: still loading, blocked by playback, or not readable. */
 @Composable internal fun Waiting(app: App, path: String, bones: @Composable () -> Unit = { RowBones() }) {
     val page = app.site.page(path)
@@ -141,8 +144,9 @@ private val unfilled = mapOf(
         app.site.offline -> Empty("You’re offline", "This loads when you’re connected again.", art = "sleep", action = "Try again") { app.site.want(path, true) }
         app.site.account == Account.Checking && app.site.unsure -> Empty("Spotify hasn’t said who’s signed in", "Your lists stay hidden until it does. Its page may be waiting for an answer from you.",
             action = "Try again", second = "Open Spotify", other = { app.host.website() }) { app.site.reload() }
-        page.held -> Empty("Spotify kept its page open", "Opening this list would stop what’s playing. You can wait until the music ends.",
-            action = "Open it anyway") { app.site.want(path, true) }
+        app.site.shut -> Empty("Your lists are closed for now", "Spotify closed its page with your lists once Android’s audio question was answered. " +
+            "What’s playing keeps going. Restarting the applet opens your lists again and stops the music.",
+            action = "Restart", second = "Open Spotify", other = { if (path in upsold) app.host.website() else app.visit(path) }) { app.host.restart() }
         page.stuck && path in unfilled -> unfilled.getValue(path).let { (title, note, action) ->
             Empty(title, "Spotify showed no rows here. $note", art = "chill", action = action, second = "Try again", other = { app.site.want(path, true) }) { app.choose(Tab.Search) }
         }
@@ -150,6 +154,10 @@ private val unfilled = mapOf(
             action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.want(path, true) }
         page.stuck || app.site.broken -> Empty("This didn’t load", "Spotify opened the page, but the applet found no list it can read. What’s playing keeps going.",
             action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.reload(); app.site.want(path, false) }
+        app.catalog.resting -> Column {
+            Text("Your lists open again when the first song has started.", Modifier.padding(horizontal = Gutter, vertical = 12.dp), small())
+            bones()
+        }
         else -> bones()
     }
 }

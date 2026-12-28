@@ -1,5 +1,6 @@
 package applet
 
+import android.os.SystemClock
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import computer.nirvana.moksha.client.SessionSignal
@@ -14,9 +15,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
-/** Silent means that Spotify took the press and nothing sounded. */
-internal enum class Start { Playing, Silent, Refused }
-
 internal enum class Account { Checking, Guest, Expired, Member }
 
 /** The rows last read from one Spotify address, kept in memory for the account that loaded them. */
@@ -24,8 +22,10 @@ internal class Page(val path: String) {
     var rows by mutableStateOf<List<Item>?>(null)
     /** Spotify opened the page but drew nothing the applet can read. */
     var stuck by mutableStateOf(false)
-    /** Spotify kept another page open, so this one was not read. */
-    var held by mutableStateOf(false)
+    /** What an empty list calls itself, since it has no row to say it. */
+    var name by mutableStateOf("")
+    var byline by mutableStateOf("")
+    var readAt = 0L
 }
 
 /** How one list is being looked at. It never leaves memory. */
@@ -42,177 +42,177 @@ internal class ListView {
 }
 
 /**
- * The player's own page on Spotify. The applet reads one address of it at a time. Moving between
- * addresses keeps the document, so whatever is playing carries on.
+ * Who is signed in and what their lists hold. All of it comes from the page beside the player, which
+ * proves the account in Spotify's own account menu, so reading a list never disturbs what plays.
  */
-internal class Site(private val client: Session, private val scope: CoroutineScope, private val player: Player) {
+internal class Site(private val client: Session, private val scope: CoroutineScope, private val catalog: Catalog, private val stage: Stage) {
     var account by mutableStateOf(Account.Checking); private set
-    var owner by mutableStateOf<String?>(null); private set
-    /** "cookies" or "offer" when Spotify covers its own page with one. */
-    var notice by mutableStateOf(""); private set
+    private var held by mutableStateOf<String?>(null)
+    /** The proof ended. What was read stays out of sight until the same account is proven again. */
+    private var veiled by mutableStateOf(false)
+    /**
+     * With the lists' own page closed for good, the page that plays can still prove the same account.
+     * What was read before stays readable then, and nothing on it can be changed.
+     */
+    private val covered get() = veiled && !(shut && held != null && stage.owner == held)
+    /** The account whose proof holds right now. */
+    val owner get() = held.takeUnless { covered }
+    /** Whose lists these are, also while their page is closed and they are out of sight. */
+    val holder get() = held
+    /**
+     * Spotify replaced the page that holds the lists with its error page. It does that once protected
+     * audio is refused there, which happens after Android's question has been answered for the player.
+     * Only a restart opens the lists again. What plays, and everything public, goes on.
+     */
+    var shut by mutableStateOf(false); private set
+    /** The page that plays belongs to somebody else. */
+    var clash by mutableStateOf(false); private set
+    val notice get() = stage.notice
     var offline by mutableStateOf(false); private set
     var broken by mutableStateOf(false); private set
+    /** Spotify has been asked several times and has not said who is signed in. */
+    var unsure by mutableStateOf(false); private set
+    private var offlineRows by mutableStateOf(emptyList<Item>())
     /** Rows Spotify had drawn when the connection went, to read only. */
-    var kept by mutableStateOf(emptyList<Item>()); private set
-    var profile by mutableStateOf(""); private set
-    var track by mutableStateOf<String?>(null); private set
-    var queue by mutableStateOf(emptyList<Item>()); private set
-    var album by mutableStateOf<Album?>(null); private set
-    var at by mutableStateOf("/"); private set
+    val kept get() = if (covered) emptyList() else offlineRows
+    private var person by mutableStateOf("")
+    val profile get() = if (covered) "" else person
+    /** The player's song, once its page has proven the same account. */
+    val track get() = stage.track.takeIf { held != null && stage.owner == held }
+    val album get() = stage.album
     private val pages = mutableStateMapOf<String, Page>()
+    private val hidden = HashMap<String, Page>()
     private val views = HashMap<String, ListView>()
     private var wanted by mutableStateOf<String?>(null)
     private var round by mutableIntStateOf(0)
     private var move: Job? = null
-    /** Spotify has been asked several times and has not said who is signed in. */
-    var unsure by mutableStateOf(false); private set
-    /** Whether the person is looking at Spotify's page, which then belongs to them. */
-    var visible = false
-    private val turn = Mutex()
-
-    /** Moves on the player's page never overlap. */
-    suspend fun <T> alone(work: suspend () -> T): T = turn.withLock { work() }
-
-    /**
-     * Finds out who is signed in. The phone layout tells only through its own menu, so this waits until
-     * Spotify is covered. The page's answer only says when to ask Moksha for the proven account.
-     */
-    private suspend fun identify() {
-        var tries = 0
-        while (owner == null) {
-            if (!visible && !offline) {
-                val state = alone { withTimeoutOrNull(16_000) { ask() } }
-                if (state == "member" && client.accountScope("main") != null) { round++; return }
-                else if (state == "guest") { unsure = false; if (account != Account.Expired) account = Account.Guest; return }
-                else if (++tries >= 7) unsure = true
-            }
-            delay(if (tries < 7) 900 else 10_000)
-        }
-    }
-
-    /** A slow answer outlives one request, so asking again waits for the same one. */
-    private suspend fun ask(): String {
-        while (true) {
-            val reply = try { client.control("main", "account", JSONObject(), ControlJson, ControlJson) }
-                catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
-            reply?.optString("state")?.let { return it }
-            delay(300)
-        }
-    }
-
-    /** How long after a move of the applet's own Spotify's page may still be proving its account. */
-    private var movedAt = 0L
     private var doubt: Job? = null
-    private fun moving() = move?.isActive == true || android.os.SystemClock.uptimeMillis() - movedAt < 1500
+    /** Somebody was signed in since the applet opened. */
+    private var known = false
+    /** Runs when private content has to go: out of sight, or for good when true. */
+    var left: (Boolean) -> Unit = {}
+    val moving get() = catalog.moving
+
+    init {
+        catalog.steady = { !shut && (account == Account.Member || account == Account.Checking) }
+        catalog.closed = { if (held != null) lost() }
+    }
+
+    fun page(path: String): Page = if (covered) hidden.getOrPut(path) { Page(path) } else pages.getOrPut(path) { Page(path) }
+    fun view(path: String) = views.getOrPut(path) { ListView() }
 
     /**
-     * Spotify's page loses its account for a moment each time the applet moves it. The lists stay only
-     * if the same account is proven again soon. In every other case they go at once.
+     * Each move of the page makes it prove its account again, which takes a moment. The lists stay in
+     * sight for that moment only. In every other case they go at once, and come back only for the same account.
      */
     private fun lost() {
-        if (!moving()) return leave()
+        if (shut) return
+        if (!catalog.moving) { veiled = true; left(false) }
         if (doubt?.isActive == true) return
         doubt = scope.launch {
-            val same = withTimeoutOrNull(2500) {
-                var name = client.accountScope("main")
-                while (name == null) { delay(150); name = client.accountScope("main") }
+            val veil = launch { delay(600); veiled = true }
+            val rested = catalog.resting
+            catalog.awake()
+            val name = withTimeoutOrNull(if (rested) 45_000 else 20_000) {
+                var name = named()
+                var turn = 0
+                while (name == null) {
+                    delay(150)
+                    if (++turn % 10 == 0 && failed()) { shut = true; break }
+                    name = named()
+                }
                 name
             }
-            if (same != null && same == owner) round++ else leave()
+            veil.cancel()
+            if (shut) { veiled = true; left(false); catalog.renew(); return@launch }
+            if (name == null || name != held) return@launch leave()
+            veiled = false
+            round++
+            // A page that was closed opens at Home again. Take it back to the list on the screen, so what
+            // is shown and what can be changed stay the same thing.
+            if (rested) wanted?.let { wanted = null; want(it) }
         }
     }
 
-    private fun leave() {
-        forget(); owner = null; account = Account.Checking
+    private suspend fun named() = try { client.accountScope("browse") }
+        catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
+
+    /** Whether Spotify's error page stands where the lists were. */
+    private suspend fun failed() = withTimeoutOrNull(1500) { client.ask("browse") } == "broken"
+
+    private fun leave(next: Account = Account.Checking) {
+        doubt?.cancel()
+        move?.cancel()
+        left(true)
+        pages.clear(); hidden.clear(); views.clear()
+        offlineRows = emptyList(); person = ""
+        shut = false
+        held = null
+        veiled = false
+        wanted = null
+        account = next
         round++
     }
 
-    /** Stays in the same document. Moving away can cost the page its account just as this is asked. */
-    suspend fun slide(path: String): Boolean {
-        repeat(2) {
-            movedAt = android.os.SystemClock.uptimeMillis()
-            val there = client.openPath("main", path)
-            movedAt = android.os.SystemClock.uptimeMillis()
-            if (there) return true
-            doubt?.join()
-            if (account != Account.Member) return false
-        }
-        return false
+    /** The page that plays has signed out. The lists follow it. */
+    fun signedOut() {
+        if (account != Account.Member) return
+        stage.quiet()
+        leave(Account.Expired)
+        catalog.renew()
     }
 
-    fun page(path: String): Page = pages.getOrPut(path) { Page(path) }
-    fun view(path: String) = views.getOrPut(path) { ListView() }
-
-    private fun forget() {
-        pages.clear(); views.clear()
-        queue = emptyList(); track = null; profile = ""; kept = emptyList()
+    /** Two accounts are open at once. Nothing shows or plays until the person settles it. */
+    fun conflict() {
+        stage.quiet()
+        clash = true
+        leave(Account.Expired)
+        catalog.renew()
     }
 
     fun reload() {
         broken = false
         unsure = false
-        pages.values.forEach { it.stuck = false; it.held = false }
+        clash = false
+        if (shut) { shut = false; catalog.renew() }
+        pages.values.forEach { it.stuck = false }
         round++
     }
 
-    /** The page the person navigated to themselves is now the one being read. */
-    fun moved() { wanted = null; round++ }
+    /** The person closed Spotify's page, where they may have logged in or out. */
+    fun moved() {
+        if (clash || account != Account.Member) { clash = false; account = Account.Checking; wanted = null; catalog.renew() }
+        round++
+    }
 
     /** Reads [path] next. Nothing loads for a page Spotify is already showing. */
     fun want(path: String, force: Boolean = false) {
-        if (account == Account.Checking || (path == wanted && !force && !page(path).stuck)) return
+        if (shut || account == Account.Checking || (path == wanted && !force && !page(path).stuck)) return
         wanted = path
         move?.cancel()
         move = scope.launch { go(path, force) }
     }
 
-    /** True once Spotify is at [path]. Loads a new document only when nothing would be interrupted. */
-    suspend fun go(path: String, force: Boolean = false, interrupt: Boolean = false): Boolean {
+    private suspend fun go(path: String, force: Boolean = false) {
         val page = page(path)
-        page.held = false
         page.stuck = false
-        val arrived = try {
+        val there = try {
             when {
-                !force && at == path && page.rows != null -> true
-                !force && account == Account.Member && slide(path) -> true
-                // The account is being proven again, and a new document would only start that over.
-                !force && account == Account.Checking -> return false
-                player.now?.playing == true && !force && !interrupt -> { page.held = true; false }
-                else -> { heard = false; client.loadPath("main", path) }
+                account == Account.Checking -> return
+                account != Account.Member -> stage.alone { stage.slide(path) || stage.load(path) }
+                path == "/collection" -> if (force) catalog.travel(catalog.at, true) else true
+                !force && catalog.at == path && page.rows != null -> true
+                // Home changes slowly. Coming back to it need not cost the page its proof, and the rows with it.
+                !force && path == "/" && page.rows != null && SystemClock.elapsedRealtime() - page.readAt < 600_000 -> true
+                else -> catalog.travel(path, force)
             }
         } catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
-        if (arrived) {
-            at = path
-            scope.launch { delay(9000); if (page.rows == null && at == path) page.stuck = true }
-        } else if (!page.held) page.stuck = true
-        return arrived
-    }
-
-    /** Whether something has played since Spotify's page loaded, which Android asks about once per page. */
-    private var heard = false
-
-    /** Presses play on Spotify's page for [path], or for one [item] on it. */
-    suspend fun start(path: String, item: String?): Start {
-        if (account != Account.Member) return Start.Refused
-        heard = heard || player.now?.playing == true
-        wanted = path
-        move?.cancel()
-        if (!go(path, interrupt = true)) return Start.Refused
-        val request = JSONObject().put("action", "Start").put("path", path)
-        if (item != null) request.put("item", item)
-        repeat(12) {
-            val reply = try { client.control("main", "playback", request, ControlJson, ControlJson) }
-                catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
-            if (reply?.optBoolean("dispatched") == true) {
-                heard = withTimeoutOrNull(if (heard) 9000 else 2500) { while (!player.sounding()) delay(300); true } == true
-                return if (heard) Start.Playing else Start.Silent
-            }
-            delay(350)
-        }
-        return Start.Refused
+        if (there) delay(9000)
+        if (page.rows == null) page.stuck = true
     }
 
     suspend fun run() {
+        var failures = 0
         while (currentCoroutineContext().isActive) {
             val turn = round
             broken = false
@@ -222,86 +222,119 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 work.join()
                 watch.cancel()
             }
-            if (round == turn) snapshotFlow { round }.first { it != turn }
+            if (round != turn) { failures = 0; continue }
+            // The list ended by itself. Try a few times, then wait for the person.
+            broken = doubt?.isActive != true
+            withTimeoutOrNull(if (++failures <= 3) 3000L * failures else Long.MAX_VALUE) { snapshotFlow { round }.first { it != turn } }
         }
     }
 
     private suspend fun read() = coroutineScope {
         var epoch: String? = null
+        var waiting = false
         try {
+            if (clash || shut) awaitCancellation()
+            catalog.mount()
             client.onSignal { event ->
-                if (event is SessionSignal.Account && event.context == "main") {
-                    val lost = owner != null && (!event.verified || (epoch != null && epoch != event.epoch))
+                if (event is SessionSignal.Account && event.context == "browse") {
+                    // A new proof follows each lost one. One that comes unannounced is checked like a loss.
+                    val news = !event.verified || (!waiting && epoch != null && epoch != event.epoch)
+                    waiting = !event.verified
                     epoch = event.epoch
-                    if (lost) lost()
+                    if (held != null && news) lost()
                 }
             }.use {
-                val member = withTimeoutOrNull(5000) { client.accountScope("main") }
+                val member = withTimeoutOrNull(5000) { client.accountScope("browse") }
                 ensureActive()
-                if (member == null && owner != null && doubt?.isActive == true) return@use
-                if (member != owner) forget()
-                owner = member
-                if (member != null) { account = Account.Member; unsure = false }
-                else {
-                    if (account == Account.Member) account = Account.Checking
-                    launch { identify() }
-                }
-                if (member != null) { launch { current(member) }; launch { albums() } }
-                wanted?.let { path -> if (move?.isActive != true && (at != path || member == null)) move = scope.launch { go(path) } }
-                val query = Query("main", if (member == null) "guestHome" else "collection", mapOf("feedKey" to "current"),
-                    if (member == null) "memory" else "account", emptyList(), if (member == null) "memory" else "private")
+                if (member == null && held != null) { lost(); awaitCancellation() }
+                if (member == null) { identify(); awaitCancellation() }
+                if (held != null && member != held) leave()
+                held = member
+                veiled = false
+                known = true
+                account = Account.Member
+                unsure = false
+                launch { library(member) }
+                val query = Query("browse", "collection", mapOf("feedKey" to "current"), "account", emptyList(), "private")
                 client.observeObjects(query, Bounds(0, 100)).use { feed ->
                     feed.states.collect { state ->
                         if (state is FeedState.Closed || state is FeedState.Failed) {
                             // The list ends with the old proof. The new one starts it again.
-                            if (moving() || doubt?.isActive == true) { delay(3000); if (owner != member) return@collect }
-                            broken = true
-                            throw CancellationException("The list ended")
+                            if (catalog.moving || doubt?.isActive == true) { delay(4000); if (held != member) return@collect }
+                            throw IllegalStateException("The list ended")
                         }
-                        if (state is FeedState.Rows && !state.cached && owner == member) take(state.items.map { it.value }, member)
+                        if (state is FeedState.Rows && !state.cached && held == member) take(state.items.map { it.value })
                     }
                 }
             }
         } catch (stop: CancellationException) { throw stop }
-        catch (_: Exception) { broken = true }
+        catch (_: Exception) { }
     }
 
-    private fun take(rows: List<JSONObject>, member: String?) {
-        val top = rows.firstOrNull() ?: return
-        offline = top.optBoolean("offline")
-        if (offline) { kept = rows.mapNotNull(::readKept); return }
-        val landing = top.optString("landing")
-        if (landing == "expired") account = Account.Expired
-        else if (landing == "guest") account = Account.Guest
-        notice = landing.takeIf { it == "cookies" || (it == "offer" && member == null) }.orEmpty()
-        val path = top.optString("page")
-        if (path.isEmpty()) return
-        at = path
-        val items = rows.mapNotNull(::readItem)
-        items.firstNotNullOfOrNull { it.profile.takeIf(collectionPath::matches) }?.let { profile = it }
-        val page = page(path)
-        if (path == "/queue") queue = items.filter { it.queueGroup.isNotEmpty() }
-        if (items.isNotEmpty()) { page.rows = items; page.stuck = false }
-    }
-
-    /** The song Spotify says is playing. Losing it must leave everything else usable. */
-    private suspend fun current(member: String) {
-        try {
-            val query = Query("main", "currentTrack", mapOf("feedKey" to "current"), "account", emptyList(), "private")
-            client.observeObjects(query, Bounds(0, 1)).use { feed ->
-                feed.states.collect { state ->
-                    val id = (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.singleOrNull()?.value?.optString("track")
-                    if (id != track) {
-                        track = null
-                        if (!id.isNullOrEmpty() && client.accountScope("main") == member) track = id
+    /** Your Library stays beside every page in the desktop layout, so reading it moves nothing. */
+    private suspend fun library(member: String) {
+        val query = Query("browse", "library", mapOf("feedKey" to "current"), "account", emptyList(), "private")
+        while (true) {
+            try {
+                client.observeObjects(query, Bounds(0, 100)).use { feed ->
+                    feed.states.collect { state ->
+                        if (state is FeedState.Closed || state is FeedState.Failed) throw IllegalStateException()
+                        if (state is FeedState.Rows && !state.cached && held == member) take(state.items.map { it.value }, false)
                     }
                 }
-            }
-        } catch (stop: CancellationException) { throw stop } catch (_: Exception) { } finally { track = null }
+            } catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
+            delay(3000)
+        }
     }
 
-    private suspend fun albums() {
-        try { client.observeAlbum { album = it } }
-        catch (stop: CancellationException) { throw stop } catch (_: Exception) { album = null }
+    /** Waits for Spotify's page to name its account, or to say twice that nobody is signed in. */
+    private suspend fun identify() {
+        var tries = 0
+        var nobody = 0
+        while (true) {
+            catalog.awake()
+            if (named() != null) { round++; return }
+            val state = withTimeoutOrNull(6000) { client.ask("browse") }
+            if (state == "broken") stage.who()?.let { name ->
+                // The page that plays can still say whose it is.
+                held = name
+                veiled = true
+                shut = true
+                known = true
+                account = Account.Member
+                catalog.renew()
+                return
+            }
+            nobody = if (state == "guest") nobody + 1 else 0
+            if (nobody >= 2) {
+                unsure = false
+                account = if (known) Account.Expired else Account.Guest
+                return
+            }
+            if (++tries >= 20) unsure = true
+            delay(if (tries < 20) 700 else 6000)
+        }
     }
+
+    fun take(rows: List<JSONObject>, moves: Boolean = true) {
+        val top = rows.firstOrNull() ?: return
+        offline = top.optBoolean("offline")
+        if (offline) { offlineRows = rows.mapNotNull(::readKept); return }
+        val path = top.optString("page")
+        if (path.isEmpty()) return
+        if (moves && account == Account.Member && !catalog.moving) catalog.at = path
+        if (top.optBoolean("empty")) {
+            pages.getOrPut(path) { Page(path) }.apply { this.rows = emptyList(); name = top.optString("heading"); byline = top.optString("byline"); stuck = false }
+            return
+        }
+        val items = rows.mapNotNull(::readItem)
+        items.firstNotNullOfOrNull { it.profile.takeIf(collectionPath::matches) }?.let { person = it }
+        if (items.isEmpty()) return
+        val page = pages.getOrPut(path) { Page(path) }
+        page.rows = items
+        page.readAt = SystemClock.elapsedRealtime()
+        page.stuck = false
+    }
+
+    val queue get() = page("/queue").rows.orEmpty().filter { it.queueGroup.isNotEmpty() }
 }
