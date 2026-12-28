@@ -1,6 +1,73 @@
 // Inspect the search document only. Never infer a result type from its art
 // or copy an entire card, which may also contain private playback state.
 const origins = new WeakMap<Element, string>();
+const normalize = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
+const types = new Map([
+  ['all', 'all'], ['song', 'track'], ['songs', 'track'], ['track', 'track'], ['tracks', 'track'],
+  ['album', 'album'], ['albums', 'album'], ['playlist', 'playlist'], ['playlists', 'playlist'],
+  ['show', 'show'], ['shows', 'show'], ['podcasts', 'show'], ['podcast', 'show'], ['podcasts & shows', 'show'],
+  ['artist', 'artist'], ['artists', 'artist'], ['episode', 'episode'], ['episodes', 'episode'],
+  ['profiles', 'user'], ['users', 'user'], ['genres & moods', 'genre'], ['genres', 'genre'], ['audiobooks', 'book'],
+]);
+
+export function searchRoute(path: string) {
+  const match = /^\/(?:intl-[a-z-]+\/)?search(?:\/([^/]+)(?:\/([^/]+))?)?\/?$/.exec(path);
+  if (!match) return;
+  const prefix = match[2] && types.get(match[1]);
+  const kind = match[2] ? prefix || types.get(match[2]) : 'all';
+  if (!kind) return;
+  try {
+    const term = decodeURIComponent(prefix ? match[2] : match[1] ?? '').trim();
+    if (term.length > 90 || term === '.' || term === '..' || /[\u0000-\u001f]/.test(term)) return;
+    return { kind, term };
+  } catch { return; }
+}
+
+export function searchInput(body: Element) {
+  const fields = body.querySelectorAll<HTMLInputElement>(
+    'input[data-testid="search-input"],input[role="searchbox"],input[type="search"],input[role="combobox"][aria-label*="search" i],input[placeholder*="want to" i]');
+  const visible = Array.from(fields).filter(field => field.getClientRects().length &&
+    !field.closest('[hidden],[inert],[aria-hidden=true],[role=dialog]'));
+  return visible.length === 1 ? visible[0].value.trim() : undefined;
+}
+
+function identity(body: Element) {
+  const path = body.ownerDocument.location.pathname;
+  const term = searchRoute(path)?.term || searchInput(body) || '';
+  return path + '\n' + normalize(term);
+}
+
+// A search can stay at /search on a phone. Require a matching field and a
+// result filter there so the initial Browse all tiles never become results.
+export function searchSnapshot(body: Element) {
+  const doc = body.ownerDocument;
+  const route = searchRoute(doc.location.pathname);
+  if (!route || doc.location.origin !== 'https://open.spotify.com') return;
+  const input = searchInput(body);
+  const term = route.term || input;
+  if (!term || term.length > 90 || (input !== undefined && normalize(input) !== normalize(term))) return;
+  const filters = new Set<string>();
+  const root = body.querySelector('[data-testid="search-page"]') ?? body.querySelector('main,[role="main"]');
+  const controls = root?.querySelectorAll('button,[role="tab"],[role="radio"],a[href*="/search/"]');
+  let selected = '';
+  for (let i = 0; controls && i < Math.min(controls.length, 100); i++) {
+    const el = controls[i];
+    if (!el.getClientRects().length || el.closest('aside,nav,footer,[hidden],[aria-hidden=true],[role=dialog]')) continue;
+    const label = normalize(el.getAttribute('aria-label') || el.textContent || '');
+    const kind = types.get(label);
+    if (!kind || !['songs','albums','artists','playlists','podcasts & shows','episodes','profiles','audiobooks','genres & moods'].includes(label)) continue;
+    filters.add(kind);
+    if (el.matches('[aria-checked="true"],[aria-selected="true"],[aria-pressed="true"]')) selected = kind;
+  }
+  if (!route.term && !filters.size) return;
+  if (input === undefined && !filters.size) return;
+  const kind = route.kind === 'all' && selected ? selected : route.kind;
+  if (selected && selected !== kind) return;
+  const hits = linkedResults(body, term, input === undefined && !!route.term && filters.size > 0)
+    .filter(hit => kind === 'all' || hit.kind === kind || (hit.byline === 'Audiobook' && kind === 'book'));
+  return { term, kind, filters: [...filters], hits };
+}
+
 const mobileTypes = new Map([
   ['song', 'track'], ['album', 'album'], ['single', 'album'], ['ep', 'album'],
   ['artist', 'artist'], ['playlist', 'playlist'], ['podcast', 'show'],
@@ -11,14 +78,15 @@ export function rememberLinks(body: Element) {
   const root = body.querySelector('[data-testid="search-page"]') ?? body.querySelector('main,[role="main"]');
   const links = root?.querySelectorAll('a[href],p[id^="listrow-title-"]');
   if (!links) return;
+  const key = identity(body);
   for (let i = 0; i < Math.min(links.length, 320); i++) {
-    if (!origins.has(links[i])) origins.set(links[i], body.ownerDocument.location.pathname);
+    if (!origins.has(links[i])) origins.set(links[i], key);
   }
 }
 
-export function linkedResults(body: Element, term: string) {
+export function linkedResults(body: Element, term: string, confirmedRoute = false) {
   const doc = body.ownerDocument;
-  const path = doc.location.pathname;
+  const path = identity(body);
   const root = body.querySelector('[data-testid="search-page"]') ?? body.querySelector('main,[role="main"]');
   if (!root || doc.location.origin !== 'https://open.spotify.com') return [];
   const links = root.querySelectorAll<HTMLAnchorElement>('a[href]');
@@ -38,9 +106,11 @@ export function linkedResults(body: Element, term: string) {
     if (original && original !== path) continue;
     origins.set(anchor, path);
     const container = anchor.closest('[data-testid="card-container"],[data-testid="track-row"],[role="group"]') ?? anchor;
-    const node = anchor.querySelector('h3,h4,[id^="listrow-title-"],[data-testid="episode-title"]');
+    const node = anchor.querySelector('h3,h4,[id^="listrow-title-"],[data-testid="episode-title"],[data-testid="card-title"],[data-encore-id="cardTitle"]') ??
+      (container !== anchor && container.querySelectorAll('a[href]').length === 1 ?
+        container.querySelector('h3,h4,[id^="listrow-title-"],[data-testid="card-title"],[data-encore-id="cardTitle"]') : null);
     const title = (node?.textContent || anchor.getAttribute('aria-label') ||
-      (anchor.childElementCount <= 1 ? anchor.innerText : '') || '').trim().replace(/\s+/g, ' ').slice(0, 140);
+      (anchor.childElementCount <= 1 ? anchor.innerText || anchor.textContent : '') || '').trim().replace(/\s+/g, ' ').slice(0, 140);
     if (!title) continue;
     const image = container.querySelector<HTMLImageElement>('img');
     const art = /^https:\/\/i\.scdn\.co\/image\/([a-f0-9]{40})$/.exec(image?.currentSrc || image?.src || '')?.[1] ?? '';
@@ -65,7 +135,8 @@ export function linkedResults(body: Element, term: string) {
     if (original && original !== path) continue;
     origins.set(node, path);
     const card = node.closest('[role="group"],[data-testid="track-row"]');
-    const subtitle = node.parentElement?.nextElementSibling;
+    const subtitle = card?.querySelector('[data-testid="listrow-subtitle"],[id^="listrow-subtitle-"]') ??
+      node.parentElement?.nextElementSibling;
     if (!card || !subtitle || !card.contains(subtitle) || !subtitle.getClientRects().length ||
         card.querySelector('a[href]') || card.querySelectorAll('p[id^="listrow-title-"]').length !== 1) continue;
     const label = (subtitle.textContent ?? '').trim().split(/\s*[·•]\s*/)[0].toLowerCase();
@@ -80,8 +151,6 @@ export function linkedResults(body: Element, term: string) {
     if (bytes < 0) break;
     found.set(kind + ':' + id, hit);
   }
-  const inputs = body.querySelectorAll<HTMLInputElement>('input[data-testid="search-input"],input[role="searchbox"]');
-  const normalize = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
-  if (inputs.length !== 1 || normalize(inputs[0].value) !== normalize(term)) return [];
+  if (!confirmedRoute && normalize(searchInput(body) ?? '') !== normalize(term)) return [];
   return [...found.values()];
 }

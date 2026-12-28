@@ -285,9 +285,9 @@ class MainActivity : ComponentActivity() {
         error = null
         scope.launch {
             try {
-                val keepPlayer = page is PlayerPage.Search && page.keepPlayer
-                if (page != null && !keepPlayer) check(client.loadPath("main", page.path))
-                if (!client.showWebsite("main", WebsiteSheet("Profile " + (active + 1)))) {
+                if (page is PlayerPage.Search) checkNotNull(browse).openSearch(page)
+                else if (page != null) check(client.loadPath("main", page.path))
+                if (!client.showWebsite("main", WebsiteSheet(if (page is PlayerPage.Search) "Search" else "Profile " + (active + 1)))) {
                     error = "Spotify didn’t open. Try again when ready."
                     return@launch
                 }
@@ -624,7 +624,7 @@ class MainActivity : ComponentActivity() {
                     if (resumed && !websiteVisible && !busy) {
                         CollectionScreen(client, if (home) homeFilters else filters, home, { selectTab("Search") }, { topic ->
                             selectTab("Search")
-                            browse?.explore(topic, visited)
+                            browse?.explore(topic)
                         }, { path, title ->
                             detailOrigin = if (home) "Home" else "Library"
                             collectionOpen = false

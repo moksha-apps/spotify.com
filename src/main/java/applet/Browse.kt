@@ -35,7 +35,8 @@ import kotlinx.coroutines.flow.*
 import org.json.JSONObject
 
 internal enum class SearchKind(val path: String, val label: String) {
-    All("all", "All"), Albums("album", "Albums"), Songs("track", "Songs")
+    All("all", "All"), Albums("album", "Albums"), Songs("track", "Songs"),
+    Shows("show", "Podcasts & Shows"), Artists("artist", "Artists"), Playlists("playlist", "Playlists")
 }
 
 internal sealed class PlayerPage(val path: String) {
@@ -51,7 +52,14 @@ internal sealed class PlayerPage(val path: String) {
     })
     class Search(val term: String, val kind: SearchKind, val keepPlayer: Boolean = false) : PlayerPage("/search/" + (if (kind == SearchKind.All) "" else kind.path + "/") + Uri.encode(term.also {
         require(it.isNotBlank() && it != "." && it != ".." && it.length <= 90)
-    }))
+    })) {
+        val mobilePath = "/search/" + kind.path + "/" + Uri.encode(term)
+        val desktopPath = "/search/" + Uri.encode(term) + when (kind) {
+            SearchKind.All -> ""
+            SearchKind.Shows -> "/shows"
+            else -> "/" + kind.path + "s"
+        }
+    }
 }
 
 private enum class Stage(val label: String) {
@@ -489,6 +497,43 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     private var fallbackTerm: String? = null
+    private var recognized by mutableStateOf(false)
+    private var available by mutableStateOf(emptyList<SearchKind>())
+    private val returned = Query("main", "returnedAlbums", emptyMap(), "memory", listOf("payload"), "memory")
+
+    private fun accepts(data: JSONObject, term: String): Boolean =
+        normalized(data.optString("term")) == normalized(term) &&
+            (kind == SearchKind.All || data.optString("kind") == kind.path)
+
+    private fun rememberFilters(data: JSONObject) {
+        val keys = data.optJSONArray("filters") ?: return
+        if (keys.length() == 0) return
+        recognized = true
+        val types = List(keys.length()) { keys.optString(it) }
+        available = SearchKind.entries.filter { it.path in types }
+    }
+
+    private suspend fun observePlayer() = session.observe(returned, Bounds(0, 1), { json ->
+        Bindings.Row_returnedAlbums(json).field_payload.takeIf { it.isNotBlank() }?.let(::JSONObject)
+    })
+
+    // A navigation acknowledgement alone cannot prove which results loaded.
+    suspend fun openSearch(page: PlayerPage.Search) {
+        if (page.keepPlayer) return
+        withTimeoutOrNull(2200) { session.openPath("main", page.path) }
+        val found = withTimeoutOrNull(1400) {
+            observePlayer().use { feed ->
+                feed.states.first { state ->
+                    if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
+                    val row = (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value
+                    row != null && accepts(row, page.term) && (row.has("hits") || (row.optJSONArray("filters")?.length() ?: 0) > 0)
+                }
+            }
+            true
+        } == true
+        if (query.trim() != page.term || kind != page.kind) error("Search changed")
+        if (!found) check(session.loadPath("main", page.mobilePath))
+    }
     private var checkingReturn by mutableStateOf(false)
     private var returnMissed by mutableStateOf(false)
 
@@ -496,6 +541,8 @@ internal class Browse(private val session: Session, private val host: FrameLayou
 
     private fun clearReturn() {
         fallbackTerm = null
+        recognized = false
+        available = emptyList()
         checkingReturn = false
         returnMissed = false
     }
@@ -504,66 +551,31 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         forgetRecent()
         if (failed) request?.cancel()
         clearReturn()
-        fallbackTerm = (page as? PlayerPage.Search)?.term
+        fallbackTerm = (page as? PlayerPage.Search)?.term ?: query.trim().takeIf { failed && detail == null && it.isNotEmpty() }
     }
 
-    // Only a user-requested search can read the player's public album results.
-    fun playerClosed() = readPlayerResults(false)
-
-    private fun searchPlayer() {
-        retire()
-        failed = true
-        returnMissed = false
-        fallbackTerm = query.trim()
-        readPlayerResults(true)
-    }
-
-    @OptIn(FlowPreview::class)
-    private fun readPlayerResults(navigate: Boolean) {
+    fun playerClosed() {
         val term = fallbackTerm ?: return
         if (!failed || detail != null || query.trim() != term) return clearReturn()
         request?.cancel()
         checkingReturn = true
         request = scope.launch {
             try {
-                val returned = Query("main", "returnedAlbums", emptyMap(), "memory", listOf("payload"), "memory")
-                if (navigate) {
-                    suspend fun playerPage(root: Boolean): JSONObject? = withTimeoutOrNull(4000) {
-                        session.observe(returned, Bounds(0, 1), { json ->
-                            val raw = Bindings.Row_returnedAlbums(json).field_payload
-                            if (raw.isBlank()) null else JSONObject(raw)
-                        }).use { feed ->
-                            feed.states.map { state ->
-                                if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
-                                (state as? FeedState.Rows)?.takeUnless { it.cached }
-                                    ?.items?.firstOrNull()?.value
-                            }.filterNotNull().first { !root || it.optBoolean("searchRoot") }
-                        }
-                    }
-                    val previous = playerPage(false) ?: return@launch
-                    // Spotify can keep the first input and rows across two Albums routes.
-                    // Leave that view before asking its router to bind another term.
-                    if (previous.optBoolean("reset") || previous.has("term") && (previous.optString("kind") != kind.path || !previous.has("hits") ||
-                        normalized(previous.optString("term")) != normalized(term))) {
-                        session.openPath("main", "/search")
-                        if (playerPage(true) == null) return@launch
-                    }
-                    // A move may outlive owner verification. Never infer a signed-in
-                    // account or fall back to a full reload from this return value.
-                    session.openPath("main", PlayerPage.Search(term, kind).path)
-                }
-                val rows = withTimeoutOrNull(if (navigate) 9000L else 5000L) {
-                    session.observe(returned, Bounds(0, 1), { json ->
-                        val raw = Bindings.Row_returnedAlbums(json).field_payload
-                        if (raw.isBlank()) null else JSONObject(raw)
-                    }).use { feed ->
+                val rows = withTimeoutOrNull(7000) {
+                    observePlayer().use { feed ->
                         feed.states.map { state ->
                             if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
                             val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
-                                ?.items?.firstOrNull()?.value
-                            if (data != null && data.optString("kind") == kind.path && normalized(data.optString("term")) == normalized(term) &&
-                                data.has("hits")) parseHits(data) else null
-                        }.distinctUntilChanged().debounce(800).filterNotNull().first()
+                                ?.items?.firstOrNull()?.value ?: return@map null
+                            if (!accepts(data, term)) {
+                                recognized = false
+                                available = emptyList()
+                                return@map null
+                            }
+                            ensureActive()
+                            rememberFilters(data)
+                            if (data.has("hits")) parseHits(data) else null
+                        }.filterNotNull().first()
                     }
                 } ?: return@launch
                 ensureActive()
@@ -572,14 +584,15 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     scroll = LazyListState()
                     failed = false
                     confirmOpen = false
+                    fallbackTerm = null
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Keep Retry available for a failed or interrupted read.
+                // Keep the committed query and allow another read without a reload.
             } finally {
                 if (isActive) {
-                    clearReturn()
+                    checkingReturn = false
                     returnMissed = failed
                 }
             }
@@ -621,16 +634,16 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         detail = null
     }
 
-    fun explore(topic: String, visited: Boolean) {
+    fun explore(topic: String) {
         clearDetails()
-        kind = SearchKind.All
+        kind = if (topic == "Podcasts") SearchKind.Shows else SearchKind.All
         category = "All"
         query = topic
         hits = emptyList()
         failed = false
         loading = false
         scroll = LazyListState()
-        if (visited) searchPlayer() else load()
+        load()
     }
 
     fun hide() {
@@ -644,7 +657,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     fun stop() {
         if (checkingReturn) {
             request?.cancel()
-            clearReturn()
+            checkingReturn = false
             returnMissed = true
         }
         if (failed) request?.cancel()
@@ -655,7 +668,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
     }
 
     fun resume() {
-        if (checkingReturn) return playerClosed()
+        if (checkingReturn || (returnMissed && fallbackTerm != null)) return playerClosed()
         if (!interrupted) return
         interrupted = false
         showId?.let { openShow(it, showDesktop); return }
@@ -744,12 +757,14 @@ internal class Browse(private val session: Session, private val host: FrameLayou
         }
         request = scope.launch {
             try {
-                mount()
+                val desktop = hit == null && kind !in listOf(SearchKind.Albums, SearchKind.Songs)
+                mount(desktop)
                 progress = Stage.Connecting
-                val path = if (hit == null) PlayerPage.Search(term, kind).path else PlayerPage.Release(hit.id).path
+                val path = if (hit == null) PlayerPage.Search(term, kind).let { if (desktop) it.desktopPath else it.path }
+                    else PlayerPage.Release(hit.id).path
                 if (!session.loadPath("browse", path)) {
                     retire()
-                    mount()
+                    mount(desktop)
                     check(session.loadPath("browse", path))
                 }
                 coroutineScope {
@@ -764,7 +779,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                             if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
                             val data = (state as? FeedState.Rows)?.takeUnless { it.cached }
                                 ?.items?.firstOrNull()?.value ?: return@collect
-                            if (hit == null && (data.optString("kind") != kind.path || data.optString("term") != term)) return@collect
+                            if (hit == null && !accepts(data, term)) return@collect
                             if (hit != null && data.optString("id") != hit.id) return@collect
                             if (data.has("notice")) {
                                 if (loading && noticeDeadline == null) {
@@ -834,6 +849,9 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             SearchKind.All -> "What do you want to hear?"
             SearchKind.Songs -> "Song or artist"
             SearchKind.Albums -> "Album or artist"
+            SearchKind.Shows -> "Podcast or show"
+            SearchKind.Artists -> "Artist name"
+            SearchKind.Playlists -> "Playlist name"
         }
         val groups = remember(hits) { listOf("All") + hits.map { it.group }.distinct() }
         val active = category.takeIf { it in groups } ?: "All"
@@ -860,7 +878,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 scroll.requestScrollToItem(0)
                 return
             }
-            if (visited && query.trim() !in setOf("", ".", "..")) searchPlayer() else load()
+            load()
         }
         val recovery = if (failed || loading) Modifier.verticalScroll(rememberScrollState()) else Modifier
         Column(Modifier.fillMaxSize().safeDrawingPadding()
@@ -955,19 +973,22 @@ internal class Browse(private val session: Session, private val host: FrameLayou
             if (current == null && hits.isNotEmpty() && kind == SearchKind.All)
                 Choices(groups, active) { category = it; scroll.requestScrollToItem(0) }
             Spacer(Modifier.height(10.dp))
-            if (visited && current == null && !checkingReturn && !loading && hits.isEmpty() && !failed)
-                BasicText("Search uses the current Spotify player without reloading it.", style = TextStyle(quiet, 15.sp))
-            if (visited && current == null && failed && !checkingReturn && !confirmOpen &&
-                query.trim() !in setOf("", ".", "..")) {
-                BasicText("Enter the same words in Spotify, select ${kind.label}, then come back.",
-                    style = TextStyle(quiet, 15.sp))
-                Action("Search manually in Spotify") {
-                    focus.clearFocus(force = true)
-                    retire()
-                    player(PlayerPage.Search(query.trim(), kind, keepPlayer = true))
+            if (current == null && recognized && (failed || checkingReturn)) {
+                Note("Spotify found results for “" + query.trim() + "”. Open the results there or choose a filter.")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    Action("View results") {
+                        request?.cancel()
+                        checkingReturn = false
+                        player(PlayerPage.Search(query.trim(), kind, keepPlayer = true))
+                    }
+                    for (option in available.filter { it != kind }) Action(option.label) {
+                        request?.cancel()
+                        kind = option
+                        load()
+                    }
                 }
             }
-            if (!checkingReturn && current == null && (failed || (loading && progress != Stage.Opening)) && query.trim() !in setOf("", ".", "..")) {
+            if (!checkingReturn && !recognized && current == null && (failed || loading) && query.trim() !in setOf("", ".", "..")) {
                 if (confirmOpen) {
                     BasicText("Opening search in Spotify reloads the player and can stop playback.",
                         style = TextStyle(quiet, 15.sp))
@@ -990,11 +1011,13 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                 }
             }
             when {
+                recognized && failed && !checkingReturn -> Action("Check again") { playerClosed() }
                 checkingReturn -> BasicText("Checking Spotify’s results…", style = TextStyle(quiet, 16.sp))
                 loading -> BasicText(progress.label, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
                 failed -> {
+                    if (returnMissed && fallbackTerm != null) Action("Check player again") { playerClosed() }
                     val reason = when {
-                        returnMissed -> "Check the search words and select ${kind.label} in Spotify."
+                        returnMissed -> "No matching results yet. Your search is still here."
                         current != null -> "Spotify didn't confirm this album."
                         progress == Stage.Disabled || progress == Stage.Unavailable -> progress.label
                         hits.isNotEmpty() -> "Spotify stopped updating these results."
@@ -1011,8 +1034,7 @@ internal class Browse(private val session: Session, private val host: FrameLayou
                     BasicText(reason, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(quiet, 16.sp))
                     Action("Retry") {
                         focus.clearFocus(force = true)
-                        if (current == null && visited && query.trim() !in setOf("", ".", "..")) searchPlayer()
-                        else load(current)
+                        load(current)
                     }
 
                 }

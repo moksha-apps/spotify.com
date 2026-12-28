@@ -7,6 +7,21 @@ export function guest(doc: Document) {
     Array.from(doc.querySelectorAll('[data-testid="login-button"]')).some(visible);
 }
 
+// Describe visible landing screens without copying offer or consent text.
+// A browser permission prompt is outside this document and cannot be inferred.
+export function landing(doc: Document) {
+  if (doc.location.origin !== origin) return 'unavailable';
+  if (Array.from(doc.querySelectorAll('#onetrust-banner-sdk,#onetrust-consent-sdk [role="dialog"]')).some(visible))
+    return 'cookies';
+  const links = doc.querySelectorAll('button,a[href],[role="button"]');
+  for (let i = 0; i < Math.min(links.length, 65); i++) {
+    const label = clean(links[i].getAttribute('aria-label') || links[i].textContent);
+    if (/^(?:Open (?:the )?(?:Spotify )?app|Get Premium|Try Premium|Explore Premium)$/i.test(label) && visible(links[i]))
+      return 'offer';
+  }
+  return guest(doc) ? 'guest' : 'unknown';
+}
+
 // A creator, a byline and the name on a menu button do not prove identity.
 export function currentOwner(doc: Document) {
   if (doc.location.origin !== origin) return null;
@@ -41,7 +56,8 @@ export function visibleCollection(doc: Document, publicHome = false) {
   if (doc.location.origin !== origin) return [];
   const path = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/');
   const concerts = /^\/(?:concerts|genre\/concerts)\/?$/.test(path);
-  if (publicHome && ((!concerts && path !== '/') || !guest(doc))) return [];
+  const topics = /^\/(?:search|genre\/[a-zA-Z0-9_-]{1,80})\/?$/.test(path);
+  if (publicHome && ((!concerts && !topics && path !== '/') || !guest(doc))) return [];
   const profile = /^\/user\/([a-zA-Z0-9_.-]{1,128})(?:\/(following|followers))?\/?$/.exec(path);
   const owner = publicHome ? null : currentOwner(doc);
   if ((profile || concerts || path === '/recently-played' || path === '/content-feed') && !publicHome && !owner) return [];
@@ -49,10 +65,10 @@ export function visibleCollection(doc: Document, publicHome = false) {
   const queue = panel && visible(panel) ? panel : null;
   const library = /^\/collection(?:\/[a-z-]+)?\/?$/.test(path);
   const detail = /^\/(?:playlist|show|artist)\/[A-Za-z0-9]{22}\/?$/.test(path);
-  if (!queue && !library && !detail && !profile && !concerts && !['/', '/content-feed', '/recently-played', '/search'].includes(path)) return [];
+  if (!topics && !queue && !library && !detail && !profile && !concerts && !['/', '/content-feed', '/recently-played', '/search'].includes(path)) return [];
   const main = doc.querySelector('main,[role="main"]');
   if (!main || !visible(main)) return [];
-  const activity = concerts ? 'Concerts' : profile ? (profile[2] === 'following' ? 'Following' :
+  const activity = concerts ? 'Concerts' : topics ? 'Browse' : profile ? (profile[2] === 'following' ? 'Following' :
     profile[2] === 'followers' ? 'Followers' : 'Profile') : path === '/recently-played' ? 'Recently played' :
     path === '/content-feed' ? 'What’s new' : '';
   const header = detail && !queue ? main.querySelector('[data-testid="entity-header"]') : null;
@@ -81,6 +97,7 @@ export function visibleCollection(doc: Document, publicHome = false) {
     if (queue ? !match : concerts ? !event : !match && !person) continue;
     if (person && (['.', '..'].includes(person[1]) || (person[2] && person[1] !== owner))) continue;
     if (publicHome && match?.[3]) continue;
+    if (path === '/search' && !match?.[4]) continue;
     if ((queue || path.startsWith('/playlist/')) && !['track', 'episode'].includes(match?.[1] ?? '')) continue;
     if (profile?.[2] && !person && match?.[1] !== 'artist') continue;
     const parent = anchor.closest('[data-testid="track-row"],[role=row],[role=group],[data-testid="card-container"],[data-testid="concert-card"],[data-testid="event-card"]');

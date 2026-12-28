@@ -69,12 +69,12 @@ test('mixed search checks the input, kind, origin and occurrence before publishi
   const links = [a, a, { ...a, pathname: '/album/' + id }, { ...a, pathname: '/user/..' },
     { ...a, origin: 'https://invalid.example' }, { ...a, pathname: '/genre/mood' }];
   const doc = page(links, '/search/fixture');
-  const body = { ownerDocument: doc, querySelector: doc.querySelector, querySelectorAll: () => [{ value: ' Fixture ' }] };
+  const body = { ownerDocument: doc, querySelector: doc.querySelector, querySelectorAll: () => [node({ value: ' Fixture ' })] };
   assert.deepEqual(linkedResults(body, 'wrong'), []);
   assert.deepEqual(linkedResults(body, 'fixture').map(hit => hit.kind), ['artist', 'album', 'genre']);
   rememberLinks(body);
   doc.location.pathname = '/search/new';
-  body.querySelectorAll = () => [{ value: 'new' }];
+  body.querySelectorAll = () => [node({ value: 'new' })];
   assert.deepEqual(linkedResults(body, 'new'), []);
   links.push({ ...a, innerText: 'New artist' });
   assert.deepEqual(linkedResults(body, 'new').map(hit => hit.title), ['New artist']);
@@ -150,7 +150,7 @@ test('a long mixed result still fits one feed window', () => {
     innerText: '長'.repeat(180),
   }));
   const doc = page(links, '/search/list');
-  const body = { ownerDocument: doc, querySelector: doc.querySelector, querySelectorAll: () => [{ value: 'list' }] };
+  const body = { ownerDocument: doc, querySelector: doc.querySelector, querySelectorAll: () => [node({ value: 'list' })] };
   const hits = linkedResults(body, 'list');
   assert.ok(hits.length > 0 && hits.length <= 72);
   const row = { payload: JSON.stringify({ term: 'list', kind: 'all', hits }) };
@@ -167,7 +167,7 @@ test('a mobile title needs a visible explicit type and a fresh row', () => {
     parentElement: { nextElementSibling: subtitle },
   });
   const root = node({ querySelectorAll: selector => selector === 'a[href]' ? [] : [title] });
-  const body = { ownerDocument: doc, querySelector: () => root, querySelectorAll: () => [{ value: 'jazz' }] };
+  const body = { ownerDocument: doc, querySelector: () => root, querySelectorAll: () => [node({ value: 'jazz' })] };
   assert.equal(linkedResults(body, 'jazz')[0].kind, 'album');
   subtitle.textContent = 'Playlist • Fixture';
   assert.equal(linkedResults(body, 'jazz')[0].kind, 'playlist');
@@ -175,7 +175,7 @@ test('a mobile title needs a visible explicit type and a fresh row', () => {
   assert.deepEqual(linkedResults(body, 'jazz'), []);
   subtitle.textContent = 'Song';
   doc.location.pathname = '/search/other';
-  body.querySelectorAll = () => [{ value: 'other' }];
+  body.querySelectorAll = () => [node({ value: 'other' })];
   assert.deepEqual(linkedResults(body, 'other'), []);
 });
 
@@ -321,4 +321,89 @@ test('an empty playlist never shows recommendations as its own tracks', () => {
   const main = doc.querySelector('main');
   main.querySelector = () => null;
   assert.deepEqual(visibleCollection(doc), []);
+});
+
+import { searchRoute, searchSnapshot } from './search.ts';
+import { landing } from './collection.ts';
+
+function phoneSearch(path, term) {
+  const doc = page([], path);
+  const input = node({ value: term });
+  const filter = node({ textContent: 'Podcasts & Shows' });
+  const links = [node({ pathname: '/show/' + id, innerText: 'Science review' })];
+  const root = node({ querySelectorAll: selector => {
+    if (selector.startsWith('button')) return [filter];
+    if (selector.startsWith('p[')) return [];
+    return links;
+  } });
+  const body = { ownerDocument: doc, querySelector: () => root,
+    querySelectorAll: s => s.includes('combobox') ? [input] : [] };
+  return { doc, body, links, filter, input };
+}
+
+test('a matching phone search needs no All chip, with or without a category in the address', () => {
+  for (const route of ['/search', '/search/all/Science%20podcasts', '/search/science%20podcasts',
+    '/intl-en/search/Science%20podcasts/shows', '/search/show/science%20podcasts']) {
+    const { body } = phoneSearch(route, 'Science podcasts');
+    const result = searchSnapshot(body);
+    assert.equal(result.term.toLowerCase(), 'science podcasts');
+    assert.deepEqual(result.filters, ['show']);
+    assert.deepEqual(result.hits.map(hit => hit.kind), ['show']);
+  }
+});
+
+test('a matching filter remains usable when Spotify has no identifiable item links', () => {
+  const { body, links, filter } = phoneSearch('/search', 'Science podcasts');
+  links.length = 0;
+  assert.deepEqual(searchSnapshot(body), { term: 'Science podcasts', kind: 'all', filters: ['show'], hits: [] });
+  filter.textContent = 'Browse all';
+  assert.equal(searchSnapshot(body), undefined);
+});
+
+test('a retained phone result cannot move across terms on a stationary search route', () => {
+  const { body, input, links, doc } = phoneSearch('/search', 'Science podcasts');
+  rememberLinks(body);
+  input.value = 'Latest releases';
+  assert.deepEqual(searchSnapshot(body).hits, []);
+  links.push(node({ pathname: '/album/' + id, innerText: 'New album' }));
+  assert.deepEqual(searchSnapshot(body).hits.map(x => x.kind), ['album']);
+  doc.location.pathname = '/search/science%20podcasts';
+  assert.equal(searchSnapshot(body), undefined);
+  doc.location.origin = 'https://example.invalid';
+  assert.equal(searchSnapshot(body), undefined);
+});
+
+test('a filtered result excludes unrelated rows, retained links and contradictory categories', () => {
+  const { body, links, filter, doc } = phoneSearch('/search/Science%20podcasts/artists', 'Science podcasts');
+  links.push(node({ pathname: '/artist/' + id, innerText: 'Speaker' }));
+  assert.deepEqual(searchSnapshot(body).hits.map(hit => hit.kind), ['artist']);
+  filter.matches = () => true;
+  assert.equal(searchSnapshot(body), undefined);
+  doc.location.pathname = '/search/science%20podcasts';
+  assert.deepEqual(searchSnapshot(body).hits, []);
+  links[0] = { ...links[0] };
+  assert.deepEqual(searchSnapshot(body).hits.map(hit => hit.kind), ['show']);
+  assert.equal(searchRoute('/search/unknown/category'), undefined);
+  assert.equal(searchRoute('/search/%FF'), undefined);
+  assert.equal(searchRoute('/search/album/..'), undefined);
+});
+
+test('guest Home distinguishes marketing and cookie banners without inferring a permission decision', () => {
+  const doc = page([]);
+  const guestLinks = doc.querySelectorAll;
+  assert.equal(landing(doc), 'guest');
+  doc.querySelectorAll = s => s.startsWith('button') ? [node({ textContent: 'Open app' })] : guestLinks(s);
+  assert.equal(landing(doc), 'offer');
+  doc.querySelectorAll = s => s.startsWith('#onetrust') ? [node()] : guestLinks(s);
+  assert.equal(landing(doc), 'cookies');
+  doc.location.origin = 'https://accounts.spotify.com';
+  assert.equal(landing(doc), 'unavailable');
+});
+
+test('public Browse shows only genre links and excludes recent items', () => {
+  const genre = node({ pathname: '/genre/focus', innerText: 'Focus' });
+  const doc = page([genre, node({ pathname: '/track/' + id, innerText: 'Song' })], '/search');
+  assert.deepEqual(visibleCollection(doc, true).map(x => x.value.destination), ['/genre/focus']);
+  doc.location.pathname = '/genre/focus';
+  assert.deepEqual(visibleCollection(doc, true).map(x => x.value.destination), ['/track/' + id]);
 });

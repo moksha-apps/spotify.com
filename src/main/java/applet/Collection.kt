@@ -173,7 +173,7 @@ internal class CollectionFilters {
 ) {
     var attempt by remember { mutableIntStateOf(0) }
     var entries by remember(attempt) { mutableStateOf(emptyList<Entry>()) }
-    var status by remember(attempt) { mutableStateOf("Checking your account…") }
+    var status by remember(attempt) { mutableStateOf(if (home) "Search Spotify while Home loads." else "Checking your account…") }
     var selected by remember(attempt) { mutableStateOf<Entry?>(null) }
     var verified by remember(attempt) { mutableStateOf<String?>(null) }
     var undo by remember(attempt) { mutableStateOf<Set<String>?>(null) }
@@ -187,7 +187,8 @@ internal class CollectionFilters {
             selected = null
             verified = null
             undo = null
-            status = "No verified account link. Sign in or open your library in Spotify."
+            status = if (home) "Browse by topic or search without signing in."
+                else "No verified account link. Sign in or open your library in Spotify."
         }
         try {
             session.onSignal { event ->
@@ -206,10 +207,10 @@ internal class CollectionFilters {
                 val feedName = if (owner == null) "guestHome" else "collection"
                 val query = Query("main", feedName, mapOf("feedKey" to "current"),
                     if (owner == null) "memory" else "account", emptyList(), if (owner == null) "memory" else "private")
-                status = if (home) "Loading Home…" else "Loading your library…"
+                status = if (home) "Browse by topic or search while Spotify loads." else "Loading your library…"
                 val deadline = launch {
                     delay(8000)
-                    status = if (home) "No Home rows on the current page. Open Home in Spotify or check your connection."
+                    status = if (home) "Use search or open Spotify Home for more recommendations."
                         else "Open a collection in Spotify and return to see the items loaded there."
                 }
                 session.observeObjects(query, Bounds(0, 100)).use { feed ->
@@ -219,9 +220,19 @@ internal class CollectionFilters {
                             clear()
                             status = "Spotify stopped updating this page. Check your connection and try again."
                         } else if (state is FeedState.Rows && !state.cached && verified == owner) {
+                            val landing = state.items.firstOrNull()?.value?.optString("landing").orEmpty()
+                            if (home && owner == null && landing.isNotBlank()) {
+                                deadline.cancel()
+                                status = when (landing) {
+                                    "cookies" -> "Spotify has cookie choices waiting. Open Spotify to review them."
+                                    "offer" -> "Spotify is showing an offer. You can close it there or search here."
+                                    "guest" -> "Explore as a guest. Sign in for your library and personal mixes."
+                                    else -> "Browse by topic or search without signing in."
+                                }
+                            }
                             val next = state.items.mapNotNull { item ->
                                 val row = item.value
-                                val path = row.getString("destination")
+                                val path = row.optString("destination")
                                 val source = row.optString("source")
                                 val kind = path.removePrefix("/").substringBefore("/")
                                 if (!collectionPath.matches(path) || kind != row.optString("kind") || home != (source == "home" || source == "activity")) null
@@ -317,6 +328,13 @@ internal class CollectionFilters {
         if (first == null) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 if (home) {
+                    Row(Modifier.fillMaxWidth().background(colors.tile, colors.shape)
+                        .clickable(role = Role.Button, onClick = search).heightIn(min = 52.dp).padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Glyph("Search", colors.ink)
+                        Spacer(Modifier.width(12.dp))
+                        BasicText("Search songs, artists and podcasts", style = TextStyle(colors.ink, 16.sp))
+                    }
                     Title("Explore", Modifier.padding(vertical = 12.dp), 18)
                     val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "Focus", "Workout")
                     for ((index, pair) in topics.chunked(2).withIndex()) {
@@ -336,10 +354,11 @@ internal class CollectionFilters {
                 }
                 Note(status, Modifier.padding(vertical = 12.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    Link("Retry") { attempt++ }
-                    Link("Search", search)
                     Link("Open Spotify") { open(null) }
+                    Link("Refresh") { attempt++ }
+                    if (!home) Link("Search", search)
                 }
+                if (home) Note("Protected playback is optional for browsing. If Spotify asks for a media identifier, you can decline and keep searching.")
                 if (!home) Note("Liked Songs and Your Episodes appear after you save items on Spotify.")
             }
         } else if (home && first.source == "home") Shelves(entries, filters, { selected = it }, search)

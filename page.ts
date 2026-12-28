@@ -1,7 +1,7 @@
 import { actionReader } from './actions';
-import { linkedResults, rememberLinks } from './search';
+import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
 import { pauseLocal, playback } from './playback';
-import { currentOwner, visibleCollection } from './collection';
+import { currentOwner, landing, visibleCollection } from './collection';
 import { definePageModule, feed, value, list, startAgent } from '@moksha/page';
 
 function text(node: Element | null): string {
@@ -129,7 +129,7 @@ function playerSearch(body: Element) {
   const path = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/');
   const list = searchList(body);
   if (list) freshList(doc, list);
-  if (/^\/search\/(?:(?:album|track)\/)?[^/]+\/?$/.test(path)) return results(body, true);
+  if (searchRoute(path) && (searchRoute(path)?.term || searchInput(body))) return results(body, true);
   const root = /^\/search\/?$/.test(path);
   return { payload: JSON.stringify({ player: true, searchRoot: root && !list,
     reset: /^\/search(?:\/|$)/.test(path) && (!root || !!list) }) };
@@ -262,18 +262,16 @@ function showPage(body: Element, id: string) {
 function results(body: Element, returning = false) {
   const location = body.ownerDocument.location;
   if (location.origin !== 'https://open.spotify.com') return { payload: '' };
-  const route = /^\/(?:intl-[a-z-]+\/)?search\/(album|track)\/([^/]+)\/?$/.exec(location.pathname);
-  if (/^\/(?:intl-[a-z-]+\/)?search\/?$/.test(location.pathname)) {
-    return { payload: JSON.stringify({ ready: true }) };
-  }
-  const mixed = /^\/(?:intl-[a-z-]+\/)?search\/([^/]+)\/?$/.exec(location.pathname);
-  if (mixed) {
-    let term: string;
-    try { term = decodeURIComponent(mixed[1]); } catch { return { payload: '' }; }
-    const hits = linkedResults(body, term);
-    const notice = searchNotice(body);
-    return { payload: JSON.stringify({ term, kind: 'all', ...(notice ? { notice } :
-      hits.length ? { hits } : { pending: 'rows' }) }) };
+  const route = searchRoute(location.pathname);
+  if (route) {
+    const result = searchSnapshot(body);
+    if (result?.hits.length) return { payload: JSON.stringify(result) };
+    if (!route.term && !result) return { payload: JSON.stringify({ ready: true, searchRoot: true }) };
+    if (route.kind !== 'album' && route.kind !== 'track') {
+      const notice = searchNotice(body);
+      const state = result ?? { term: route.term, kind: route.kind, filters: [] };
+      return { payload: JSON.stringify({ ...state, hits: undefined, ...(notice ? { notice } : { pending: 'rows' }) }) };
+    }
   }
   if (!route) {
     const show = /^\/(?:intl-[a-z-]+\/)?show\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
@@ -288,19 +286,16 @@ function results(body: Element, returning = false) {
     }
     return { payload: response.album };
   }
-  const kind = route[1];
-  let term: string;
-  try { term = decodeURIComponent(route[2]); } catch { return { payload: '' }; }
+  const { kind, term } = route;
   const page = body.querySelector('[data-testid="search-page"]');
-  const inputs = (page ?? body).querySelectorAll<HTMLInputElement>('input[data-testid="search-input"]');
-  const input = inputs.length === 1 ? inputs[0] : null;
+  const input = searchInput(body);
   if (!input) {
     const notice = searchNotice(body);
     if (notice) return { payload: JSON.stringify({ term, kind, notice }) };
     const pending = page ? 'field' : body.querySelector('main,nav,[role="main"]') ? 'layout' : 'page';
     return { payload: JSON.stringify({ term, kind, pending }) };
   }
-  if (normalizedTerm(input.value) !== normalizedTerm(term)) return { payload: JSON.stringify({ term, kind, pending: 'input' }) };
+  if (normalizedTerm(input) !== normalizedTerm(term)) return { payload: JSON.stringify({ term, kind, pending: 'input' }) };
   const container = searchList(body);
   const waiting = (pending: string) => ({ payload: JSON.stringify({ term, kind, pending }) });
   if (!container) {
@@ -363,10 +358,12 @@ function collectionFeed(publicHome: boolean, editing = false) {
           const rows = (publicHome || (owner && owner === currentOwner(doc))) && address === doc.location.href
             ? editing ? actions.options(doc).map(value => ({ key: value.token, value }))
               : visibleCollection(doc, publicHome) : [];
-          const next = JSON.stringify(rows);
+          const snapshot = publicHome && !rows.length && address === doc.location.href
+            ? [{ key: 'landing', value: { landing: landing(doc) } }] : rows;
+          const next = JSON.stringify(snapshot);
           if (next === previous) return;
           previous = next;
-          output.publish(rows, { complete: false });
+          output.publish(snapshot, { complete: false });
         }
         const observer = new MutationObserver(() => {
           if (timer === undefined) timer = window.setTimeout(publish, 450);
@@ -390,7 +387,7 @@ startAgent(definePageModule({
     // Capture existing occurrences before the site handles a category tap or edit.
     const rememberSearch = () => {
       if (!doc.body || !/^\/(?:intl-[a-z-]+\/)?search(?:\/|$)/.test(doc.location.pathname)) return;
-      if (doc.location.pathname.includes('/search/')) rememberLinks(doc.body);
+      rememberLinks(doc.body);
       const previous = searchList(doc.body);
       if (previous) freshList(doc, previous);
     };
@@ -412,10 +409,10 @@ startAgent(definePageModule({
     guestHome: collectionFeed(true),
     collection: collectionFeed(false),
     returnedAlbums: list({
-      root: 'html', items: 'body', key: () => 'returned-albums',
+      root: 'html', items: 'body', fields: true, key: () => 'returned-albums',
       read: playerSearch,
     }),
-    results: list({ root: 'html', items: 'body', key: () => 'browse', read: body => results(body) }),
+    results: list({ root: 'html', items: 'body', fields: true, key: () => 'browse', read: body => results(body) }),
     catalogue: list({
       root: 'html', items: 'body', key: () => 'visible-album', read: album,
     }),
