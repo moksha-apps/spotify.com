@@ -105,7 +105,6 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     val agreed get() = owner.let { it != null && stage.owner == it }
     val album get() = stage.album
     private val pages = mutableStateMapOf<String, Page>()
-    private val hidden = HashMap<String, Page>()
     private val views = LinkedHashMap<String, ListView>(16, .75f, true)
     /** Addresses a screen can still come back to. They stay when older ones are dropped. */
     var needed: () -> Set<String> = { emptySet() }
@@ -130,13 +129,13 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         catalog.closed = { if (held != null) lost() }
     }
 
-    fun page(path: String): Page {
-        if (!covered) return own(path)
-        if (hidden.size >= 40 && path !in hidden) hidden.clear()
-        return hidden.getOrPut(path) { Page(path) }
-    }
+    /**
+     * What was read from [path], or a blank page while there is nothing yet or it is out of sight. Looking
+     * stores nothing, so a screen or a flow may watch this, and it notices when the page arrives or goes.
+     */
+    fun page(path: String): Page = pages[path].takeUnless { covered } ?: Page(path)
 
-    /** The rows themselves, also while they are out of sight. */
+    /** Where the rows themselves go, also while they are out of sight. Only what loads or files them asks for this. */
     private fun own(path: String) = pages[path] ?: Page(path).also { pages[path] = it; trim(path) }
 
     fun view(path: String): ListView = views[path] ?: ListView().also {
@@ -168,7 +167,6 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         veiled = false
         lapsed = false
         waking = false
-        hidden.clear()
     }
 
     /** Back in sight a moment ago. The proof usually returns before a placeholder would be worth drawing. */
@@ -233,7 +231,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         move?.cancel()
         tenure++
         left(true)
-        pages.clear(); hidden.clear(); views.clear()
+        pages.clear(); views.clear()
         offlineRows = emptyList(); person = ""
         shut = false
         held = null
