@@ -6,9 +6,11 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -153,11 +155,12 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
         LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
             item("head") {
                 Column {
-                    if (art.isNotEmpty()) Box(Modifier.fillMaxWidth().height(300.dp).background(Night.page)) {
-                        Picture(art, Modifier.fillMaxSize().drawWithContent {
-                            drawContent()
-                            drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to Color.Transparent, 1f to Color(0xe6231a1d)))
-                        }, name = place.title, large = true)
+                    if (art.isNotEmpty()) Box(Modifier.fillMaxWidth().height(300.dp)) {
+                        Picture(art, Modifier.fillMaxSize().drawWithCache {
+                            val top = size.height * .45f
+                            val shade = Brush.verticalGradient(listOf(Color(0x00231a1d), Color(0xe6231a1d)), top, size.height)
+                            onDrawWithContent { drawContent(); drawRect(shade, Offset(0f, top)) }
+                        }, name = place.title, large = true, shape = RectangleShape)
                         Column(Modifier.align(Alignment.BottomStart).padding(Gutter)) {
                             Text(place.title, style = TextStyle(Color.White, 34.sp, FontWeight.Bold, lineHeight = 40.sp), maxLines = 3)
                             if (listeners.isNotEmpty()) Text(listeners, Modifier.padding(top = 4.dp), small(Color(0xe6ffffff)))

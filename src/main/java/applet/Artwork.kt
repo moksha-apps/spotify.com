@@ -3,21 +3,25 @@ package applet
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
-import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.Image
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -129,6 +133,10 @@ internal class Artwork {
             options.inSampleSize *= 2
         }
         currentCoroutineContext().ensureActive()
+        // A hardware bitmap reaches the graphics memory here, not in the first frame that shows it.
+        options.inPreferredConfig = Bitmap.Config.HARDWARE
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { return it }
+        options.inPreferredConfig = Bitmap.Config.ARGB_8888
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.also { it.prepareToDraw() }
     }
 }
@@ -146,22 +154,61 @@ internal val LocalArtwork = staticCompositionLocalOf<Artwork> { error("Missing p
 
 @Composable internal fun Picture(
     id: String, modifier: Modifier, name: String = "", round: Boolean = false,
-    cachedOnly: Boolean = false, large: Boolean = false,
+    cachedOnly: Boolean = false, large: Boolean = false, shape: Shape = if (round) CircleShape else colors.shape,
 ) {
     val store = LocalArtwork.current
-    val surface = modifier.clip(if (round) CircleShape else colors.shape).background(colors.fog)
     val bitmap by produceState(store.cached(id, large) ?: store.cached(id), store, id, large, cachedOnly) {
         value = store.cached(id, large) ?: store.cached(id)
         if (!cachedOnly && id.isNotEmpty() && store.cached(id, large) == null) value = store.load(id, large) ?: value
     }
-    Box(surface) {
-        if (name.isNotEmpty()) {
-            if (round) Initial(name) else if (bitmap == null) CategoryArt(name, name.hashCode(), Modifier.matchParentSize())
-        }
-        Crossfade(bitmap, Modifier.matchParentSize(), Motion.state(), label = "picture") { ready ->
-            if (ready != null) Image(ready.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        }
+    val shown = remember { Shown(bitmap?.asImageBitmap()) }
+    LaunchedEffect(bitmap) { shown.show(bitmap?.asImageBitmap()) }
+    // A picture that was taken away is gone in this very frame, before the effect above runs.
+    val none = bitmap == null
+    val covered by remember(none) { derivedStateOf { !none && shown.covers } }
+    val fog = colors.fog
+    // Once the picture hides everything under it, only the picture is drawn.
+    Box(modifier.clip(shape).drawWithContent {
+        if (!covered) { drawRect(fog); drawContent() }
+        if (!none) with(shown) { draw() }
+    }) {
+        if (name.isNotEmpty() && !covered) { if (round) Initial(name) else CategoryArt(name, name.hashCode(), Modifier.matchParentSize()) }
     }
+}
+
+/** The picture of one tile, and the one it is replacing while they fade. */
+private class Shown(first: ImageBitmap?) {
+    private var under by mutableStateOf<ImageBitmap?>(null)
+    private var over by mutableStateOf(first)
+    private val amount = Animatable(1f)
+    private var source = first?.asAndroidBitmap()
+
+    val covers get() = under?.hasAlpha == false || (over?.hasAlpha == false && amount.value == 1f)
+
+    suspend fun show(next: ImageBitmap?) {
+        if (next?.asAndroidBitmap() === source) { if (amount.value != 1f) amount.animateTo(1f, Motion.state()); under = null; return }
+        source = next?.asAndroidBitmap()
+        if (amount.value == 1f) under = over
+        amount.snapTo(0f)
+        over = next
+        if (next == null) { under = null; amount.snapTo(1f); return }
+        amount.animateTo(1f, Motion.state())
+        under = null
+    }
+
+    fun DrawScope.draw() {
+        under?.let { fill(it, 1f) }
+        over?.let { fill(it, amount.value) }
+    }
+}
+
+/** Fills the box and keeps the proportions, cutting what is left over on two sides. */
+private fun DrawScope.fill(image: ImageBitmap, alpha: Float) {
+    val by = maxOf(size.width / image.width, size.height / image.height)
+    withTransform({
+        translate((size.width - image.width * by) / 2, (size.height - image.height * by) / 2)
+        scale(by, by, Offset.Zero)
+    }) { drawImage(image, alpha = alpha) }
 }
 
 /** People and artists without a picture show their first letter. */
