@@ -151,8 +151,15 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     var needed: () -> Set<String> = { emptySet() }
     private var wanted by mutableStateOf<String?>(null)
     private var round by mutableIntStateOf(0)
-    /** How often a page that held nothing but a notice was opened again without anybody asking. It starts over with Try again. */
-    private var reloads = 0
+    /** The document whose Home Spotify itself gave up on. Nothing more comes there, so it isn't waited for. */
+    private var failed = -1
+    val homeless get() = failed == catalog.document
+    /** A person has touched that page, so it isn't taken away by itself. */
+    private var used = false
+    /** A failed Home has been opened anew once without anybody asking. It starts over with Try again. */
+    private var renewed = false
+    /** A list has shown its rows, so the start is over. */
+    private var begun = false
     /** Counts the rounds a person asked for. Each of them gets every try again. */
     private var asked = 0
     private var move: Job? = null
@@ -271,7 +278,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 var turn = 0
                 while (name == null) {
                     delay(150)
-                    if (++turn % 10 == 0) { state = answer(); if (state == "broken" || blank(state)) break }
+                    if (++turn % 5 == 0) { state = answer(); if (state == "broken" || blank(state)) break }
                     name = named()
                 }
                 name
@@ -280,7 +287,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             if (state == "broken" && !opposed) { shut = true; left(false); catalog.renew(); return@launch }
             // A page that cannot name its account any more is not asked again. The next one starts fresh.
             // One that shows only a notice is looked at first, since that decides how often it opens again.
-            if (name == null) return@launch recheck(anew = !blank(state))
+            if (name == null) return@launch recheck(anew = !blank(state) && more())
             if (name != held) return@launch leave()
             unveil()
             round++
@@ -446,7 +453,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                     again = true
                     doubted = true
                     doubt?.cancel()
-                    recheck()
+                    recheck(more())
                 }
             }
             freed()
@@ -490,8 +497,10 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     }
 
     fun reload() {
+        // The page has had its chance. While the phone is offline another one could only lose what is still drawn.
+        val done = broken || !offline && wanted?.let { page(it).stuck } == true
         broken = false
-        reloads = 0
+        afresh()
         if (held != null && (checking || disputed)) {
             // The screen goes back to asking at once, and the page with the lists opens anew in any case.
             tries++
@@ -510,9 +519,36 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         clash = false
         if (shut) { shut = false; catalog.renew() }
         pages.values.forEach { it.stuck = false }
+        if (done) {
+            // What was on the screen is asked for again, by a member's new page or right away.
+            if (account == Account.Member) { move?.cancel(); replace() } else wanted?.let { want(it, true) }
+        }
         asked++
         round++
     }
+
+    /** Whoever asks for another try gets all of them. */
+    private fun afresh() { catalog.refill(); renewed = false; begun = false }
+
+    /** Whether a page that stopped naming its account may be replaced. During a start that counts like any other reopening. */
+    private fun more() = begun || catalog.spend()
+
+    /**
+     * Spotify's Home says that it failed. While the person waits for it, a new page takes its place a single time.
+     * After that it is said at once, and the lists beside it, the search and the account go on in the same page.
+     */
+    private fun fell() {
+        val home = own("/")
+        if (home.rows != null) return
+        val shown = wanted == "/"
+        val again = shown && !renewed && !used && !catalog.busy && catalog.spend()
+        if (shown) move?.cancel()
+        home.stuck = !again
+        if (again) { renewed = true; replace() }
+    }
+
+    /** Opens another page for the lists, which goes where the person is as soon as it has named them. */
+    private fun replace() { halfway = true; catalog.renew(); round++ }
 
     /**
      * Opens the page that plays again when it is the one that objects. It asks first when something may be left
@@ -542,6 +578,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         move?.cancel()
         clash = false
         doubted = false
+        afresh()
         asked++
         if (account == Account.Member) { tries++; return recheck() }
         account = Account.Checking
@@ -575,13 +612,19 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private suspend fun go(path: String, force: Boolean = false) {
         val page = own(path)
         val again = force || page.stuck
+        // Asking the same document once more for a Home it gave up on would only take time.
+        if (path == "/" && failed == catalog.document && catalog.at == "/" && account == Account.Member) {
+            if (!force) return fell()
+            page.stuck = false
+            return replace()
+        }
         page.stuck = false
         // Leaving the queue's page and coming back makes Spotify draw it again, without costing the page its proof.
         if (past) { if (catalog.travel("/", false)) past = false }
         val there = try {
             when {
                 account == Account.Checking -> return
-                account != Account.Member -> stage.alone { stage.slide(path) || stage.load(path) }
+                account != Account.Member -> stage.alone { !again && stage.slide(path) || stage.load(path) }
                 // The library stands beside every page, so a fixed one brings it back. The page may stand at a search now, and
                 // those words go nowhere again by themselves.
                 path == "/collection" -> if (force) catalog.travel("/", true, anew = true) else true
@@ -636,8 +679,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         settle()
         if (clash || shut) awaitCancellation()
         // Its rows are read as soon as it says whose they are. If it never opens, this reading ends with it.
-        launch { catalog.mount() }
-        catalog.mount(drawn = false)
+        launch { catalog.mount(asked = false) }
+        catalog.mount(drawn = false, asked = false)
         launch {
             var look: Job? = null
             client.standings("browse", "signedOutLists") { word ->
@@ -742,8 +785,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             var state = withTimeoutOrNull(6000) { client.news("browse") }
             if (blank(state)) {
                 // Loading the page again brings it back, as a rule. It does so by itself twice, and then the person decides.
-                if (state == "notice" && reloads < 2) {
-                    delay(if (reloads++ == 0) 300 else 1_500)
+                if (state == "notice" && catalog.spend()) {
+                    delay(300)
                     catalog.renew()
                     round++
                     return null
@@ -809,6 +852,13 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         val path = top.optString("page")
         if (path.isEmpty()) return
         if (moves && account == Account.Member && !catalog.moving) catalog.at = path
+        if (top.optBoolean("failed")) {
+            if (!moves || account != Account.Member || catalog.at != path) return
+            failed = catalog.document
+            used = top.optBoolean("used")
+            return fell()
+        }
+        if (moves) failed = -1
         if (moves && path != "/queue") pages["/queue"]?.rows = null
         if (past && path == "/queue") return
         if (top.optBoolean("empty")) {
@@ -825,6 +875,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         if (items.isEmpty()) return
         val page = own(path)
         page.rows = items
+        begun = begun || moves
         page.readAt = SystemClock.elapsedRealtime()
         page.stuck = false
     }

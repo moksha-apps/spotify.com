@@ -211,7 +211,8 @@ private val upsold = setOf("/collection", "/queue", "/recently-played", "/settin
         }
         page.stuck && path.startsWith("/playlist/") -> Empty("This playlist didn’t load", "It may be private or gone, or Spotify’s page may have changed. What’s playing keeps going.",
             action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.want(path, true) }
-        page.stuck || app.site.broken -> Empty(if (path == "/") "Home didn’t load" else "This didn’t load", "Spotify opened the page, but the applet found no list it can read. What’s playing keeps going.", whole, "peaks",
+        page.stuck || app.site.broken -> Empty(if (path == "/") "Home didn’t load" else "This didn’t load", if (path == "/" && app.site.homeless) "Spotify couldn’t make your Home. Search and your library still work." else
+            "Spotify opened the page, but the applet found no list it can read. What’s playing keeps going.", whole, "peaks",
             action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.reload(); app.site.want(path, false) }
         app.catalog.resting -> Column {
             Text("Your lists open again when the first song has started.", Modifier.padding(horizontal = Gutter, vertical = 12.dp), small())

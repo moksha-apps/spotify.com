@@ -264,6 +264,37 @@ export function emptyPlaylist(doc: Document) {
   return { empty: true, heading, byline: clean(header?.querySelector<HTMLElement>('a[data-testid="creator-link"]')?.innerText) };
 }
 
+let gaveUp: { picture: Element; text: string; since: number } | undefined;
+
+/**
+ * Whether Spotify's Home says that it could not be made: the page has loaded and stands around it, and in place of every
+ * list there is one picture with two lines of text and nothing to press. The words can be in any language, so only what
+ * the page is made of counts. "soon" until that has stayed for a second. It says nothing about who is signed in.
+ */
+export function homeFailed(doc: Document): 'no' | 'soon' | 'yes' {
+  const found = () => {
+    if (doc.location.origin !== origin || doc.readyState !== 'complete' || !/^\/(?:intl-[a-z-]+\/?)?$/.test(doc.location.pathname)) return;
+    const mains = Array.from(doc.querySelectorAll('main,[role="main"]')).filter(visible);
+    if (mains.length !== 1) return;
+    const main = mains[0];
+    if (main.querySelector('section,[role="grid"],[role="listbox"],[role="row"],[role="progressbar"],[aria-busy="true"],' +
+      '[data-testid="infinite-scroll-list"],[data-testid="card-container"]')) return;
+    const pictures = Array.from(main.querySelectorAll('svg[role="img"]')).filter(node => visible(node) &&
+      !node.closest('a,button,[role="button"],nav,footer,header'));
+    if (pictures.length !== 1) return;
+    let block = pictures[0].parentElement;
+    while (block && block !== main && !block.querySelector('p')) block = block.parentElement;
+    if (!block || block === main || block.querySelector('a,button,[role="button"],input,h1,h2')) return;
+    const lines = Array.from(block.querySelectorAll('p'));
+    if (lines.length !== 2 || !lines.every(line => visible(line) && clean(line.textContent))) return;
+    return { picture: pictures[0], text: lines.map(line => line.textContent).join('\n') };
+  };
+  const now = found();
+  if (!now) { gaveUp = undefined; return 'no'; }
+  if (gaveUp?.picture !== now.picture || gaveUp.text !== now.text) gaveUp = { ...now, since: Date.now() };
+  return Date.now() - gaveUp.since < 1000 ? 'soon' : 'yes';
+}
+
 // Keep an offline preview in memory for this verified browser document only.
 // No website controls, user profile paths or queue entries survive in the copy.
 export function listPreview(rows: ReturnType<typeof visibleCollection>) {

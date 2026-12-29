@@ -81,6 +81,8 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
     var at by mutableStateOf("/")
     private var arrival: Arrival? = null
     private var stale = false
+    /** How many more documents may take the place of one that failed, for whatever reason, before the person is asked. */
+    private var spare = 2
     private var mounted = false
     private var movedAt = 0L
     private var trip: Job? = null
@@ -101,9 +103,9 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
 
     /**
      * Opens the page once for everyone who asks. Leaving a screen does not undo it halfway. Whoever only waits
-     * for the account need not wait until the page is [drawn].
+     * for the account need not wait until the page is [drawn]. After a failure, one that nobody [asked] for has to be spared.
      */
-    suspend fun mount(desktop: Boolean = false, drawn: Boolean = true) {
+    suspend fun mount(desktop: Boolean = false, drawn: Boolean = true, asked: Boolean = true) {
         while (true) {
             awake()
             val wide = desktop || steady()
@@ -113,6 +115,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
                 catch (stop: CancellationException) { currentCoroutineContext().ensureActive(); continue }
             }
             if (last != null && !last.job.isCompleted) { last.job.join(); continue }
+            check(asked || last == null || stale || last.wide != wide || spend()) { "Browse unavailable" }
             stale = false
             movedSince = false
             arrival = Arrival(wide).also { next ->
@@ -123,6 +126,21 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
             }
         }
     }
+
+    /** Takes one of the few automatic reopenings. False when they are used up. */
+    fun spend() = (spare > 0).also { if (it) spare-- }
+
+    /** The person asked, so everything may be tried again. Opening a page in place of one that failed is their own try. */
+    fun refill() {
+        spare = 2
+        if (arrival?.job?.isCancelled == true) stale = true
+    }
+
+    /** Something was asked of this page and is still on its way. */
+    val busy get() = request?.isActive == true || trip?.isActive == true
+
+    /** Tells one document from the one that takes its place. */
+    var document = 0; private set
 
     /** The page has said whose it is, or that it has nothing but a notice. Nobody has to wait for its rows to know that it answers. */
     fun answered() { arrival?.known?.complete(Unit) }
@@ -159,12 +177,13 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
     }
 
     private suspend fun arrive(own: Arrival) {
-        repeat(2) {
+        while (true) {
             check(detach())
             open(own.wide)
             if (silent) own.opened.complete(Unit)
             // mount starts its own navigation. Wait for that document before replacing it.
             if (silent && withTimeoutOrNull(20_000) { ready(own) } == true) return
+            if (!spend()) break
         }
         detach()
         error("Browse unavailable")
@@ -180,6 +199,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
     private suspend fun open(wide: Boolean) = withContext(NonCancellable) {
         silent = false
         mounted = true
+        document++
         try {
             session.mount("browse", host, View(host.context).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
