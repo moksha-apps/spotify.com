@@ -60,7 +60,7 @@ private val openToGuests = setOf("genre", "concerts")
             if (now > 8 && playable) item("now") {
                 Box(Modifier.padding(horizontal = Gutter)) { Link("Show what’s playing") { view.scroll.requestScrollToItem(now + 2) } }
             }
-            items(app, shown, if (playable) "List" else view.layout, path.takeIf { playable }, picked)
+            items(app, shown, if (playable) "List" else view.layout, path.takeIf { playable }, picked, dated = playable && view.order == "Recently added")
             if (rows == null) item("wait") { Waiting(app, path) }
             else if (all.isEmpty()) item("bare") {
                 Empty("Nothing in here yet", if (path == "/collection/episodes") "Episodes you save from their menu are kept here."

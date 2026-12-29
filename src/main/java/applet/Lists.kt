@@ -16,7 +16,13 @@ internal fun orders(rows: List<Item>) = listOfNotNull(SITE_ORDER, "Alphabetical"
     "Creator".takeIf { rows.any { it.creator.isNotBlank() } },
     "Album".takeIf { rows.any { it.album.isNotBlank() } },
     "Recently added".takeIf { rows.any { it.date.isNotBlank() } },
-    "Duration".takeIf { rows.any { it.duration.isNotBlank() } })
+    "Length".takeIf { rows.any { it.duration.isNotBlank() } },
+    NEWEST.takeIf { rows.any { it.year > 0 } })
+
+internal const val NEWEST = "Newest first"
+
+/** The year an artist's release came out, when Spotify names it. */
+private val Item.year get() = Regex("""\b(19|20)\d\d\b""").find(release)?.value?.toInt() ?: 0
 
 private fun Item.group() = when {
     !chapter || progress.isBlank() -> ""
@@ -62,7 +68,8 @@ internal fun arrange(rows: List<Item>, view: ListView): List<Item> {
         "Creator" -> kept.sortedBy { it.creator.lowercase() }
         "Album" -> kept.sortedBy { it.album.lowercase() }
         "Recently added" -> kept.sortedByDescending { it.date }
-        "Duration" -> kept.sortedBy { it.length }
+        "Length" -> kept.sortedBy { it.length }
+        NEWEST -> kept.sortedByDescending { it.year }
         else -> kept
     }
 }
@@ -112,7 +119,7 @@ internal class Picked {
     }
 }
 
-internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, from: String?, picked: Picked? = null) {
+internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, from: String?, picked: Picked? = null, dated: Boolean = false) {
     if (layout == "Grid" || layout == "Small grid") {
         val columns = if (layout == "Grid") 2 else 3
         items(keyed(rows).chunked(columns), key = { it.first().first }) { group ->
@@ -124,7 +131,8 @@ internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, fro
             }
         }
     } else items(keyed(rows), key = { it.first }, contentType = { "row" }) { (_, item) ->
-        ItemRow(app, item, from, glide(), layout == "Compact", picked = picked)
+        val note = if (dated) listOf(item.note, shortDate(item.date)).filter { it.isNotBlank() }.joinToString(" · ") else item.note
+        ItemRow(app, item, from, glide(), layout == "Compact", note = note, picked = picked)
     }
 }
 

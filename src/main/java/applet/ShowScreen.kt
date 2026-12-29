@@ -201,7 +201,9 @@ private const val UNPLAYED = "Oldest first, unplayed"
                     }
                 }
                 else -> items(notes.chapters, key = { "c-${it.seconds}" }) { cue ->
-                    MenuRow(cue.label, value = clock(cue.seconds)) { seek(app, place, cue, playing) }
+                    val at = app.player.now?.takeIf { it.episode && it.item == place.id }?.at
+                    val here = at != null && cue == notes.chapters.lastOrNull { it.seconds <= at }
+                    MenuRow(cue.label, note = if (here) "You’re here" else "", value = clock(cue.seconds)) { seek(app, place, cue, playing) }
                 }
             }
             item("foot") {

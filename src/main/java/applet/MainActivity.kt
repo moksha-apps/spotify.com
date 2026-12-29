@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private var theme by mutableStateOf(Theme.Moksha)
     private var scale by mutableFloatStateOf(1f)
     private var shape by mutableStateOf("List")
+    private var counted by mutableStateOf(true)
 
     private var session: Session? = null
     private var app by mutableStateOf<App?>(null)
@@ -80,6 +81,9 @@ class MainActivity : ComponentActivity() {
         override var still: Boolean
             get() = Motion.calm
             set(value) { Motion.calm = value; prefs.edit().putBoolean("still", value).apply() }
+        override var plays: Boolean
+            get() = counted
+            set(value) { counted = value; prefs.edit().putBoolean("plays", value).apply() }
         override fun website(page: PlayerPage?, title: String, detail: String) = visit(page, title, detail)
         override fun outside(link: Outside) = leave(link)
         override fun login() = logIn()
@@ -115,6 +119,7 @@ class MainActivity : ComponentActivity() {
         scale = prefs.getFloat("textScale", 1f)
         shape = prefs.getString("layout", null)?.takeIf { it in layouts } ?: "List"
         Motion.calm = prefs.getBoolean("still", false)
+        counted = prefs.getBoolean("plays", true)
         updateBars()
         val surface = foreground()
         surface.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)

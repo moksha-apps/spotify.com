@@ -22,6 +22,8 @@ internal interface Host {
     var layout: String
     /** The person asked this applet to keep still, on top of Android's own setting. */
     var still: Boolean
+    /** Play counts under an artist's songs. */
+    var plays: Boolean
     fun website(page: PlayerPage? = null, title: String = "Spotify", detail: String = "")
     /** Opens [link] over the applet in a browser that shares nothing with Spotify's page. */
     fun outside(link: Outside)
@@ -308,6 +310,7 @@ internal val LocalApp = staticCompositionLocalOf<App> { error("No session") }
 
 internal fun App.playerActions(raise: () -> Unit = {}, lower: () -> Unit = {}): PlayerActions = PlayerActions(host.stops, host::timer, sound.chosen && sound.silent, { sound.choose(false) },
     site = { host.website() }, queue = { lower(); open("/queue", "Queue") }, again = again,
+    notes = { now -> lower(); open("/episode/${now.item}", now.title) },
     about = { now ->
         val id = site.track
         if (id != null) menu(Item(now.title, "track", "/track/$id", art = now.cover, creator = now.byline))

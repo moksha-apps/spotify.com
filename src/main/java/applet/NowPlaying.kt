@@ -49,6 +49,8 @@ internal class PlayerActions(
     val site: () -> Unit, val queue: (() -> Unit)?, val about: (TransportState) -> Unit,
     /** Asks again for what was chosen and didn't start. */
     val again: (() -> Unit)? = null,
+    /** Opens the page of the episode that is playing, with its chapters and transcript. */
+    val notes: ((TransportState) -> Unit)? = null,
 )
 
 /** How far the full player is open, from 0 (a bar above the tabs) to 1. One value moves everything. */
@@ -222,6 +224,11 @@ internal class PlayerDoor(scope: CoroutineScope) {
                         Text(title.ifBlank { "Now playing" }, Modifier.semantics { heading() },
                             TextStyle(Night.text, 22.sp, FontWeight.Bold, lineHeight = 28.sp), maxLines = 2)
                         if (by.isNotEmpty()) Text(by, Modifier.padding(top = 2.dp), body(Night.muted), maxLines = 1)
+                    }
+                }
+                if (now.episode && now.item.isNotEmpty()) actions.notes?.let { open ->
+                    Box(Modifier.press(null) { open(now) }.heightIn(min = 44.dp), Alignment.CenterStart) {
+                        Text("Chapters and transcript", style = small(Night.accent, FontWeight.Bold))
                     }
                 }
                 if (actions.stops.isNotEmpty()) Row(Modifier.padding(top = 10.dp).press("Change the sleep timer") { sleepSheet(over, actions) },

@@ -77,7 +77,7 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
     Field(term, "Find a setting", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it }
     val account = topics.filter { shows(it.first, it.third) }
     val hidden = shows("Private session", "Privacy") && app.hidden != null && app.site.owner != null
-    val look = shows("Appearance", "Theme", "Dark", "Text size", "Compact library", "Reduce motion", "Display")
+    val look = shows("Appearance", "Theme", "Dark", "Text size", "Compact library", "Reduce motion", "Plays on artist pages", "Display")
     val sound = shows("Sound", "Mute", "Audio", "Sleep timer")
     val phone = shows("Storage", "Covers", "Moksha Settings", "Browser", "About", "Version")
 
@@ -94,6 +94,7 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
     if (look) {
         SwitchRow("Compact library", host.layout == "Compact", "Names only, no covers", Icon.Lines) { host.layout = if (it) "Compact" else "List" }
         SwitchRow("Reduce motion", host.still, "Pages fade instead of moving", Icon.Hidden) { host.still = it }
+        SwitchRow("Plays on artist pages", host.plays, "How often each song was played", Icon.Play) { host.plays = it }
     }
     if (sound) {
         if (!look) Group("This applet")

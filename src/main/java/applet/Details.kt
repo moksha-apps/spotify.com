@@ -57,7 +57,7 @@ import androidx.compose.ui.unit.sp
             when (state.order) {
                 "Title" -> rows.sortedBy { it.value.name.lowercase() }
                 "Artist" -> rows.sortedBy { it.value.artists.lowercase() }
-                "Duration" -> rows.sortedBy { row -> row.value.duration.ifEmpty { null }?.split(":")?.fold(0) { sum, x -> sum * 60 + (x.toIntOrNull() ?: 0) } ?: Int.MAX_VALUE }
+                "Length" -> rows.sortedBy { row -> row.value.duration.ifEmpty { null }?.split(":")?.fold(0) { sum, x -> sum * 60 + (x.toIntOrNull() ?: 0) } ?: Int.MAX_VALUE }
                 else -> rows
             }
         }
@@ -94,7 +94,7 @@ import androidx.compose.ui.unit.sp
             if (album == null) { item("wait") { RowBones(8, 0.dp) }; return@LazyColumn }
             item("tools") {
                 Row(Modifier.padding(horizontal = Gutter), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                    val options = listOfNotNull("Track order", "Title", "Artist", "Duration".takeIf { album.tracks.any { it.duration.isNotBlank() } })
+                    val options = listOfNotNull("Track order", "Title", "Artist", "Length".takeIf { album.tracks.any { it.duration.isNotBlank() } })
                     Chip(state.order, false, icon = Icon.Sort, trailing = Icon.Down) { app.over.pick("Sort by", options, state.order) { state.order = it } }
                     if (selected != null && (selected.clearFilter || selected.position > 8)) Link("Show what’s playing") {
                         if (selected.clearFilter) state.query = ""
@@ -182,7 +182,7 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
                 itemsIndexed(if (place.songs) artist.popular else artist.popular.take(5), key = { _, track -> "p-" + track.id }) { index, track ->
                     val item = Item(track.title, "track", "/track/" + track.id, art = track.art, creator = place.title, explicit = track.explicit)
                     ItemRow(app, item, null, number = (index + 1).toString(), cover = track.art.isNotEmpty(),
-                        note = if (track.plays.isEmpty()) item.note else track.plays + " plays")
+                        note = if (track.plays.isEmpty() || !app.host.plays) item.note else track.plays + " plays")
                 }
                 if (artist.popular.size > 5) item("songs") {
                     Link(if (place.songs) "See fewer" else "See more", Modifier.padding(horizontal = Gutter)) { place.songs = !place.songs }
