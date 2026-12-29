@@ -1,32 +1,10 @@
-import { forgetOwner, hasNamed, nameSeen, provenOwner, seen, userId } from './account.ts';
+import { denial, expired, forgetOwner, guest, hydrating, nameSeen, provenOwner, seen, userId, wasDenied } from './account.ts';
 
 const origin = 'https://open.spotify.com';
 const hidden = '[hidden],[inert],[aria-hidden="true"]';
 const visible = (node: Element) => node.getClientRects().length > 0 && !node.closest(hidden);
 
 const account = '[data-testid="user-widget"],[data-testid="user-widget-link"]';
-
-// An account button that Spotify keeps on the page but doesn't show says nothing.
-export function guest(doc: Document) {
-  const button = doc.querySelector(account);
-  if (button && (seen(button) || Array.from(doc.querySelectorAll(account)).some(seen))) return false;
-  return doc.location.origin === origin &&
-    Array.from(doc.querySelectorAll('[data-testid="login-button"]')).some(seen);
-}
-
-function expired(doc: Document) {
-  const alerts = doc.querySelectorAll('[role="alert"],[data-testid="session-expired"]');
-  return Array.from(alerts).some(el => seen(el) &&
-    /^(?:Your )?session (?:has )?expired[.!]?(?: Please (?:log|sign) in again[.!]?)?$/i.test(clean(el.textContent)));
-}
-
-// Spotify can draw its signed-out header while it loads and replace it once it knows better.
-function hydrating(doc: Document) {
-  const clock = doc.defaultView?.performance;
-  const load = clock?.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined;
-  if (!clock || !load) return false;
-  return clock.now() < Math.min(load.loadEventEnd > 0 ? load.loadEventEnd + 2500 : Infinity, 10_000);
-}
 
 /**
  * What the page says right now: "guest" when it offers to log in, "expired" when it says that a sign-in ran out,
@@ -35,8 +13,9 @@ function hydrating(doc: Document) {
  */
 export function standing(doc: Document) {
   if (doc.location.origin !== origin) return 'unknown';
-  if (expired(doc)) return 'expired';
-  if (guest(doc)) return hasNamed(doc) || !hydrating(doc) ? 'guest' : 'unknown';
+  const no = denial(doc);
+  if (no) return no;
+  if (guest(doc)) return 'unknown';
   if (Array.from(doc.querySelectorAll(account)).some(seen)) { nameSeen(doc); return 'clear'; }
   if (provenOwner(doc)) return 'clear';
   return !hydrating(doc) && Array.from(doc.querySelectorAll('main,[role="main"]')).some(visible) ? 'clear' : 'unknown';
@@ -61,10 +40,12 @@ export function landing(doc: Document) {
 // A creator, a byline and the name on a menu button do not prove identity.
 export function currentOwner(doc: Document) {
   if (doc.location.origin !== origin) return null;
+  const no = denial(doc);
   if (guest(doc)) {
     forgetOwner(doc);
     return false;
   }
+  if (no) return null;
   const widget = doc.querySelectorAll<HTMLAnchorElement>(
     'a[data-testid="user-widget-link"], [data-testid="user-widget"] a[href*="/user/"]');
   const proven = provenOwner(doc);
@@ -75,6 +56,8 @@ export function currentOwner(doc: Document) {
   }
   if (proven && !doc.querySelector('[data-testid="login-button"]')) return proven;
   if (doc.querySelector('[data-testid="login-button"]') || widget.length > 1) return null;
+  // What stood here through a sign-out or an expiry proves nothing. Only the account menu, opened anew, does.
+  if (wasDenied(doc)) return null;
   let profile = widget[0];
   if (!profile) {
     // Accept only an explicitly associated, open account menu. A profile

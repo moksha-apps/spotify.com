@@ -15,7 +15,46 @@ const proofs = new WeakMap<Document, { id: string; label: string }>();
 // Documents that have shown somebody's account, whatever they show now.
 const named = new WeakSet<Document>();
 export const nameSeen = (doc: Document) => { named.add(doc); };
-export const hasNamed = (doc: Document) => named.has(doc) || proofs.has(doc);
+export const hasNamed = (doc: Document) => named.has(doc);
+
+// How often a document has lost its proof. An answer that was asked for before the last time is too old to use.
+const losses = new WeakMap<Document, number>();
+const lost = (doc: Document) => losses.get(doc) ?? 0;
+export const forgetOwner = (doc: Document) => { proofs.delete(doc); losses.set(doc, lost(doc) + 1); };
+// Documents that have said nobody is signed in. Whatever they went on showing since then is no evidence.
+const denied = new WeakSet<Document>();
+export const wasDenied = (doc: Document) => denied.has(doc);
+
+const account = '[data-testid="user-widget"],[data-testid="user-widget-link"]';
+const words = (node: Element) => node.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+
+// An account button that Spotify keeps on the page but doesn't show says nothing.
+export function guest(doc: Document) {
+  if (doc.location.origin !== origin || !Array.from(doc.querySelectorAll('[data-testid="login-button"]')).some(seen)) return false;
+  const button = doc.querySelector(account);
+  return !button || !(seen(button) || Array.from(doc.querySelectorAll(account)).some(seen));
+}
+
+export function expired(doc: Document) {
+  return Array.from(doc.querySelectorAll('[role="alert"],[data-testid="session-expired"]')).some(node =>
+    /^(?:Your )?session (?:has )?expired[.!]?(?: Please (?:log|sign) in again[.!]?)?$/i.test(words(node)) && seen(node));
+}
+
+// Spotify can draw its signed-out header while it loads and replace it once it knows better.
+export function hydrating(doc: Document) {
+  const clock = doc.defaultView?.performance;
+  const load = clock?.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined;
+  if (!clock || !load) return false;
+  return clock.now() < Math.min(load.loadEventEnd > 0 ? load.loadEventEnd + 2500 : Infinity, 10_000);
+}
+
+/** Whether the page says right now that nobody is signed in. Seeing that ends the proof, however short it lasts. */
+export function denial(doc: Document): 'expired' | 'guest' | '' {
+  if (doc.location.origin !== origin) return '';
+  const state = expired(doc) ? 'expired' : guest(doc) && (named.has(doc) || !hydrating(doc)) ? 'guest' : '';
+  if (state) { forgetOwner(doc); denied.add(doc); }
+  return state;
+}
 
 export function userId(link: HTMLAnchorElement) {
   if (link.origin !== origin || link.username || link.password || !drawn(link)) return null;
@@ -35,14 +74,12 @@ function widget(doc: Document) {
 /** The proven owner, while the button that opened the account menu still names the same account. */
 export function provenOwner(doc: Document) {
   const proof = proofs.get(doc);
-  if (!proof || doc.location.origin !== origin) return null;
+  if (!proof || denial(doc) || doc.location.origin !== origin) return null;
   // The phone layout has no account button to compare, so its way to log in ends the proof.
   // Once either button has shown, coming back without it proves nothing, so the account is read again.
-  if (!proof.label && (widget(doc) || shown(doc, '[data-testid="login-button"]'))) { proofs.delete(doc); return null; }
+  if (!proof.label && (widget(doc) || shown(doc, '[data-testid="login-button"]'))) { forgetOwner(doc); return null; }
   return (widget(doc)?.label ?? '') === proof.label ? proof.id : null;
 }
-
-export const forgetOwner = (doc: Document) => { proofs.delete(doc); };
 
 // Only the menu that also signs the account out belongs to the account. A creator,
 // a suggestion or a profile page can link to a person, but not from in there.
@@ -68,6 +105,7 @@ async function prove(doc: Document) {
   const before = widget(doc);
   if (!before || before.button.getAttribute('aria-expanded') === 'true') return false;
   const { button, label } = before;
+  const round = lost(doc);
   const focused = doc.activeElement as HTMLElement | null;
   const cloak = doc.createElement('style');
   cloak.textContent = '[data-tippy-root]:has(' + menus + '),#context-menu:has(' + menus + ')' +
@@ -85,7 +123,7 @@ async function prove(doc: Document) {
       return profileIn(doc);
     }, 2500);
     const after = widget(doc);
-    if (id && after?.button === button && after.label === label) { proofs.set(doc, { id, label }); named.add(doc); tell(); }
+    if (id && after?.button === button && after.label === label && !denial(doc) && lost(doc) === round) { proofs.set(doc, { id, label }); named.add(doc); tell(); }
   } finally {
     if (doc.querySelector(menus) && button.isConnected) button.click();
     await until(() => !doc.querySelector(menus), 1000);
@@ -121,8 +159,9 @@ async function phone(doc: Document) {
   if (shown(doc, '[data-testid="error-page"]')) return 'broken';
   if (provenOwner(doc)) return 'member';
   const view = doc.defaultView;
-  if (doc.location.origin !== origin || !view || widget(doc)) return 'unknown';
+  if (doc.location.origin !== origin || !view || widget(doc) || denial(doc) === 'expired') return 'unknown';
   if (shown(doc, '[data-testid="login-button"]')) return 'guest';
+  const round = lost(doc);
   const start = doc.location.href;
   const menu = () => shown(doc, settings);
   try {
@@ -147,6 +186,7 @@ async function phone(doc: Document) {
     profile.click();
     const id = await until(() => /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})\/?$/.exec(doc.location.pathname)?.[1], 3000);
     if (!id || id === '.' || id === '..' || widget(doc) || shown(doc, '[data-testid="login-button"]')) return 'unknown';
+    if (denial(doc) || lost(doc) !== round) return 'unknown';
     proofs.set(doc, { id, label: '' });
     named.add(doc);
     return 'member';
@@ -217,12 +257,15 @@ export function watchAccount(doc: Document) {
     try {
       const now = widget(doc);
       if (!now && proofs.get(doc)?.label) forgetOwner(doc);
-      if (!now) wait = 400;
+      if (denial(doc) || !now) wait = 400;
       else if (provenOwner(doc) === null && !busy()) wait = await prove(doc) ? 1000 : Math.min(wait * 2, 15000);
       else if (provenOwner(doc) !== null) wait = 1000;
     } finally { checking = false; }
     next = window.setTimeout(check, wait);
   }
+  // A sign-in that ran out can say so and take the words away again between two looks of anything else.
+  new MutationObserver(() => { denial(doc); }).observe(doc, { subtree: true, childList: true, characterData: true, attributes: true,
+    attributeFilter: ['hidden', 'inert', 'aria-hidden', 'class', 'style', 'role', 'data-testid'] });
   // The account button appears while the page is still being drawn. The first one is worth reading at once,
   // and after that the clock above is enough.
   let soon = 0;
