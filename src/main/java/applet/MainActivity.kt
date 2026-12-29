@@ -341,7 +341,7 @@ class MainActivity : ComponentActivity() {
         app.sound.stop()
         app.search.siteClosed()
         app.stage.returned(signing)
-        app.site.moved(signing)
+        app.site.moved()
         // Only the person closes the page, so whatever Android asked there is dealt with.
         if (signing) { signing = false; scope.launch { checkLogin(client, app) } } else app.stage.settle()
         if (webView) scope.launch {

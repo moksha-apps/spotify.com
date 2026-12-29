@@ -569,11 +569,10 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     }
 
     /**
-     * The person closed Spotify's page, where they may have logged in or out. After a [login] the page that said
-     * nobody was here has been replaced, so what it said ends with it, and the new one speaks for itself.
+     * The person closed Spotify's page, where they may have logged in or out, or done nothing at all. If the page that
+     * plays said that nobody is here, that stands until it names the same person as the lists do.
      */
-    fun moved(login: Boolean = false) {
-        if (login && held == null) denied = denied - "main"
+    fun moved() {
         doubt?.cancel()
         move?.cancel()
         clash = false
