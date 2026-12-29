@@ -143,7 +143,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun begin(saved: Bundle?, traces: Boolean) {
         val notes = try { withContext(Dispatchers.IO) { prefs.all } } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
         profiles = Profiles.read(notes.orEmpty(), traces || notes == null)
-        if (profiles.open != null && !profiles.fresh && !profiles.unread) withContext(Dispatchers.IO) { dropEarly() }
+        if (profiles.open != null && !profiles.fresh && !profiles.unread) withContext(Dispatchers.IO) { dropEarly(alike = true) }
         welcome = FirstVisit.pending(notes?.get("welcome") as? Boolean, !profiles.fresh)
         theme = Theme.entries.firstOrNull { it.name == notes?.get("appearance") } ?: Theme.Moksha
         scale = notes?.get("textScale") as? Float ?: 1f
@@ -507,6 +507,8 @@ class MainActivity : ComponentActivity() {
                     if (index == null) undo.remove(Profiles.key(target))
                     undo.commit()
                 }
+                // The person has said which one they mean, and every one of them could be read.
+                if (ok && index != null && !profiles.unread) dropEarly()
                 ok
             }
             if (!saved) {
@@ -552,28 +554,43 @@ class MainActivity : ComponentActivity() {
     private fun keepNotes() {
         val folder = File(kept, System.currentTimeMillis().toString())
         copyNotes(folder, notebooks)
-        check(!early.exists() || early.renameTo(File(folder, early.name)))
+        check(earlies().all { it.renameTo(File(folder, it.name)) })
     }
 
-    /** Notes as they were before Android first read them, while it isn't known yet whether they can be read. */
-    private val early by lazy { File(kept, "before-reading") }
+    /** Notes as they were before Android first read them. Each start that found others than these has its own copy. */
+    private fun earlies() = kept.listFiles().orEmpty().filter { it.isDirectory && it.name.startsWith("before-reading") }
+    private val paired = listOf("profiles.xml", "profiles.xml.bak")
+    private fun stored(name: String) = File(File(applicationInfo.dataDir, "shared_prefs"), name)
 
     /**
      * When a write was cut short, Android puts the older copy in place of the newer file as it reads them. Both are
-     * copied first if that works. Copies that are still there come from a start that never got this far, so they stay.
+     * copied first if that works, beside any copies that are still there. Copies that differ from each other stay
+     * until the person chooses a profile, since the newer file may name one that the older doesn't.
      * Without an older copy, reading changes nothing. A read that anything else does before this one isn't covered.
      */
     private fun keepEarly() {
-        val names = notebooks.filter { it.startsWith("profiles.xml") }
-        if (early.exists() || !File(File(applicationInfo.dataDir, "shared_prefs"), "profiles.xml.bak").exists()) return
+        if (!stored("profiles.xml.bak").exists()) return
         val part = File(kept, "part")
-        // Only a whole copy gets the name that counts.
-        try { part.deleteRecursively(); copyNotes(part, names); check(part.renameTo(early)) }
-        catch (_: Exception) { part.deleteRecursively(); kept.delete() }
+        try {
+            val before = earlies()
+            if (before.any { old -> paired.all { same(File(old, it), stored(it)) } }) return
+            // Only a whole copy gets the name that counts.
+            part.deleteRecursively()
+            copyNotes(part, paired)
+            val number = before.maxOfOrNull { it.name.substringAfterLast('-').toIntOrNull() ?: 0 } ?: 0
+            check(part.renameTo(File(kept, "before-reading-${number + 1}")))
+        } catch (_: Exception) { part.deleteRecursively(); kept.delete() }
     }
 
-    private fun dropEarly() {
-        early.deleteRecursively()
+    private fun same(one: File, other: File) =
+        if (one.exists() && other.exists()) one.readBytes().contentEquals(other.readBytes()) else one.exists() == other.exists()
+
+    /** With [alike], only copies that hold nothing the notes could have lost: no newer file, or one like the older. */
+    private fun dropEarly(alike: Boolean = false) {
+        for (old in earlies()) {
+            val (newer, older) = paired.map { File(old, it) }
+            if (!alike || !newer.exists() || same(newer, older)) old.deleteRecursively()
+        }
         // Goes only when nothing else was kept.
         kept.delete()
     }
@@ -581,7 +598,7 @@ class MainActivity : ComponentActivity() {
     private fun copyNotes(folder: File, names: List<String>) {
         check(folder.mkdirs())
         for (name in names) {
-            val file = File(File(applicationInfo.dataDir, "shared_prefs"), name)
+            val file = stored(name)
             if (!file.exists()) continue
             FileOutputStream(File(folder, name)).use { copy -> file.inputStream().use { it.copyTo(copy) }; copy.fd.sync() }
         }
