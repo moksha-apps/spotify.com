@@ -157,6 +157,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     var adopted: (Boolean) -> Unit = {}
     /** Runs when nobody seems to be signed in. */
     var absent: () -> Unit = {}
+    /** Runs when somebody turns out to be signed in after all. */
+    var present: () -> Unit = {}
     val moving get() = catalog.moving
 
     init {
@@ -528,6 +530,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             // The applet left the front while this was loading.
             else if (halfway) wanted?.let { wanted = null; want(it) }
             halfway = false
+            present()
             launch { library(member) }
             val query = Query("browse", "collection", mapOf("feedKey" to "current"), "account", emptyList(), "private")
             client.observeObjects(query, Bounds(0, 100)).use { feed ->
@@ -584,8 +587,10 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             catalog.awake()
             // The page answers this by itself the moment it knows.
             val state = withTimeoutOrNull(6000) { client.news("browse") }
+            if (state == "member") present()
             if (state == "member") named()?.let { return it }
-            if (state == "broken") stage.who()?.let { name ->
+            // Nobody asked for the page that plays here, so it opens like for a guest, once the person rests.
+            if (state == "broken") if (!stage.here) absent() else stage.who()?.let { name ->
                 // The page that plays can still say whose it is.
                 if (held != null && held != name) leave()
                 check = Check.None

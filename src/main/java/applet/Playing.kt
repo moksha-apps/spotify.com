@@ -194,9 +194,12 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         }
     }
 
+    /** The page is open. Asking whose it is never opens it. */
+    val here get() = sound.here
+
     /** The account this page itself can prove, or null while it cannot say. */
     suspend fun who(): String? {
-        if (!settled || visible || !sound.here && !sound.bring()) return null
+        if (!settled || visible || !sound.here) return null
         val visit = visits
         if (named != visit) return alone {
             withContext(NonCancellable) {

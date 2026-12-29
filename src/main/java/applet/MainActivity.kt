@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 
 private const val NOBODY = -1
+/** How long the person rests before the player's page opens for a guest, whose public rows come from it. */
+private const val SOON = 700L
 
 /** Owns the browser session, its sound and the profile it belongs to. Screens reach it as [Host]. */
 class MainActivity : ComponentActivity() {
@@ -226,7 +228,8 @@ class MainActivity : ComponentActivity() {
         player.ours = { site.agreed }
         player.proven = { site.agreed && client.accountScope("main").let { it != null && it == site.owner } }
         val actions = Actions(client, receipts, site, over, scope)
-        site.absent = { prepare(client, sound, 700) }
+        site.absent = { prepare(client, sound, SOON) }
+        site.present = { if (session === client && patience == SOON && waiting?.isActive == true) { waiting?.cancel(); later(client, site, sound) } }
         app = App(host, site, stage, catalog, Search(client, catalog, scope), actions, over, player, sound, scope).apply {
             place?.let(::restore)
             // Left while it was still opening. Coming back lifts this.
@@ -234,7 +237,7 @@ class MainActivity : ComponentActivity() {
         }
         // The page with the lists starts to load before the screens are built.
         scope.launch { try { catalog.mount(drawn = false) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { } }
-        scope.launch { settled(site); prepare(client, sound, 3_000) }
+        later(client, site, sound)
         busy = false
         client.onSignal { signal -> if (session === client) heard(client, signal) }.use {
             client.failure.collect { if (it != null && session === client) error("Session closed") }
@@ -267,6 +270,9 @@ class MainActivity : ComponentActivity() {
     /** Waits until Home has its rows, or won't get any soon. */
     private suspend fun settled(site: Site) =
         snapshotFlow { site.account == Account.Member && site.page("/").let { it.rows != null || it.stuck } || site.broken || site.unsure || site.shut }.first { it }
+
+    /** Somebody signed in reads their lists first, so the player's page waits for those and for a longer rest. */
+    private fun later(client: Session, site: Site, sound: Sound) = scope.launch { settled(site); prepare(client, sound, 3_000) }
 
     private var waiting: Job? = null
     private var patience = 0L
