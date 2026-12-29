@@ -108,14 +108,15 @@ internal class App(
         player.resuming = ::resume
         sound.ended = { starting = null }
         sound.visible = { stage.visible }
-        stage.spare = {
-            sure("Load Spotify’s page again?", "You had it open. Anything you left unfinished there is lost.", "Load it again", "Keep it")
+        site.tell = over::say
+        stage.spare = { lasting ->
+            sure("Load Spotify’s page again?", "You had it open. Anything you left unfinished there is lost.", "Load it again", "Keep it", lasting)
         }
         site.left = { gone ->
             // A menu that sent the page to its own item keeps its place, and shows nothing until the proof is back.
             val menu = !gone && !site.checking && site.moving && actions.subject != null
             if (!menu) actions.forget()
-            over.drop(sheet = !menu)
+            over.drop(sheet = !menu, all = gone)
             cover = null
             // What was prepared outlasts a visit to Spotify, since that visit is what it was prepared for. It stays
             // covered until the same account is proven again, and goes when another one is or nobody is.
@@ -205,9 +206,9 @@ internal class App(
     }
 
     /** Asks, and waits for the answer. Closing the question is a no. */
-    private suspend fun sure(title: String, note: String, yes: String, no: String): Boolean {
+    private suspend fun sure(title: String, note: String, yes: String, no: String, lasting: Boolean = false): Boolean {
         var agreed = false
-        over.ask(title, note, yes, no) { agreed = true }
+        over.ask(title, note, yes, no, lasting = lasting) { agreed = true }
         val question = over.question
         try { snapshotFlow { over.question !== question }.first { it } }
         finally { if (over.question === question) over.answer() }

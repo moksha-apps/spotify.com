@@ -74,9 +74,16 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     }
 
     /** Asks before a page is thrown away on which the person may have left something unfinished. */
-    var spare: suspend () -> Boolean = { true }
+    var spare: suspend (lasting: Boolean) -> Boolean = { true }
     /** The person has had this page in front since it loaded. */
     private var used = false
+    private var uses = 0
+
+    /** Asks now for a [renew] that follows. Null when the person keeps the page. The answer counts until they use it again. */
+    suspend fun consent(): Int? {
+        val now = uses
+        return if (!used || spare(true)) now else null
+    }
     /** The last [load] put another document in place, silent, wherever Spotify then sent it. */
     var replaced = false; private set
     /** Goes up whenever this page may have moved, so that what was checked before counts no more. */
@@ -87,11 +94,12 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     /**
      * Replaces the page, which is the only way anything here does. What played or was pressed ends with the
      * old document. True only once a new one stands at [path], silent. A [press] that needs the new page
-     * keeps its place and nothing else. [allowed] is asked right before the page is sent anywhere.
+     * keeps its place and nothing else. [allowed] is asked right before the page is sent anywhere. [agreed] is
+     * what [consent] gave, for a person who has already been asked.
      */
-    suspend fun load(path: String, press: Sound.Press? = null, allowed: suspend () -> Boolean = { true }): Boolean {
+    suspend fun load(path: String, press: Sound.Press? = null, agreed: Int = -1, allowed: suspend () -> Boolean = { true }): Boolean {
         replaced = false
-        if (used && !spare()) return false
+        if (used && agreed != uses && !spare(false)) return false
         if (!(if (press != null) press.hush() else sound.quiet())) return false
         val old = where(path)?.optString("page").orEmpty()
         val since = System.currentTimeMillis()
@@ -152,6 +160,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         owner = null
         track = null
         used = true
+        uses++
         if (login) return fresh("")
         seat++
         at = ""
@@ -249,10 +258,9 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         if (state == "guest" && site.tenant != null) { visits++; round++ }
     }
 
-    /** Puts a new document in place for a person who asked for one. */
-    fun renew() {
-        scope.launch { try { alone { load("/") } } catch (stop: CancellationException) { throw stop } catch (_: Exception) { } }
-    }
+    /** Puts a new document in place for a person who asked for one and [agreed]. False when none came. */
+    suspend fun renew(agreed: Int) = try { alone { load("/", agreed = agreed) || replaced } }
+        catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
 
     /** What covers the page. Guests also get their public rows from here. */
     private suspend fun landing() {

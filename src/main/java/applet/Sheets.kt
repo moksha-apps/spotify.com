@@ -57,6 +57,8 @@ internal class Question(
     val title: String, val note: String, val yes: String, val no: String, val danger: Boolean, val other: () -> Unit, val act: (String) -> Unit,
     /** Asks for a name as well, starting from this one. */
     val was: String? = null,
+    /** Names nothing of the account's, and stays when what does has to go. */
+    val lasting: Boolean = false,
 )
 
 /**
@@ -82,14 +84,14 @@ internal class Overlay {
     var drops by mutableIntStateOf(0); private set
 
     /** Takes everything away at once, because it can name what belongs to an account that is no longer proven. */
-    fun drop(sheet: Boolean = true) {
+    fun drop(sheet: Boolean = true, all: Boolean = true) {
         if (sheet) { this.sheet = null; sheets++ }
-        question = null
+        if (all || question?.lasting != true) question = null
         message = null
         drops++
     }
-    fun ask(title: String, note: String, yes: String, no: String = "Cancel", danger: Boolean = false, other: () -> Unit = {}, act: () -> Unit) {
-        question = Question(title, note, yes, no, danger, other, { act() })
+    fun ask(title: String, note: String, yes: String, no: String = "Cancel", danger: Boolean = false, lasting: Boolean = false, other: () -> Unit = {}, act: () -> Unit) {
+        question = Question(title, note, yes, no, danger, other, { act() }, lasting = lasting)
     }
     /** Asks for one name and passes it on without the spaces around it. */
     fun fill(title: String, was: String, note: String, yes: String, act: (String) -> Unit) { question = Question(title, note, yes, "Cancel", false, {}, act, was) }

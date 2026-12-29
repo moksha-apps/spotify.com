@@ -85,8 +85,16 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private var denied by mutableStateOf(emptySet<String>())
     private var denials = 0
     private var dispute: Job? = null
-    /** The two pages still don't agree after both were asked again, so the person gets a say. */
+    /** Everything has been covered for so long that the person gets a say. */
     var disputed by mutableStateOf(false); private set
+    /** One page says that nobody is signed in while somebody is. */
+    val torn get() = denied.isNotEmpty()
+    /** Counts the times the person asked to try again. */
+    private var tries by mutableIntStateOf(0)
+    private var asking: Job? = null
+    private var renewing: Job? = null
+    /** Says something to the person in one line. */
+    var tell: (String) -> Unit = {}
     /** The proof ended, and nothing of the account's shows or acts until it is back. */
     var lapsed by mutableStateOf(false); private set
     /** The account whose proof holds right now. */
@@ -219,7 +227,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     /** Back in sight a moment ago. The proof usually returns before a placeholder would be worth drawing. */
     var waking by mutableStateOf(false); private set
-    private var asleep = false
+    private var asleep by mutableStateOf(false)
     private var halfway = false
 
     /** The applet is out of sight. Nothing asks for a proof there, and the next look at a list needs a new one. */
@@ -227,6 +235,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         asleep = true
         doubt?.cancel()
         dispute?.cancel()
+        asking?.cancel()
         halfway = move?.isActive == true
         move?.cancel()
         if (held != null) { veil(); waking = !shut }
@@ -346,24 +355,30 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private fun settle() {
         if (held == null || denied.isEmpty() || asleep || dispute?.isActive == true) return
         dispute = scope.launch {
+            val since = SystemClock.elapsedRealtime()
             var again = check == Check.Lists
-            var waited = 0
             while (true) {
                 delay(500)
-                waited += 500
                 for (page in denied) if (agrees(page)) denied = denied - page
                 if (denied.isEmpty()) break
                 // The person may be logging out on that page right now. Closing it asks everything anew.
-                if (!again && waited >= 2_500 && check != Check.Lists && !stage.visible) {
+                if (!again && SystemClock.elapsedRealtime() - since >= 2_500 && check != Check.Lists && !stage.visible) {
                     again = true
                     doubted = true
                     doubt?.cancel()
                     recheck()
                 }
-                if (waited >= 12_000) disputed = true
             }
-            disputed = false
         }
+    }
+
+    /**
+     * A cover lasts as long as it has to. This counts the time it takes while somebody can look at it, from the
+     * moment the proof was lost and whatever the pages do meanwhile.
+     */
+    private suspend fun clock() = snapshotFlow { (held != null && !asleep && (checking || veiled && !shut)) to tries }.collectLatest { (covering) ->
+        disputed = false
+        if (covering) { delay(12_000); disputed = true }
     }
 
     /** The page takes back what it said, and the same person is proven right now. */
@@ -385,17 +400,19 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     fun reload() {
         broken = false
-        if (held != null && denied.isNotEmpty()) {
-            // Whichever page keeps saying so is opened again, and the one with the lists in any case.
+        if (held != null && (checking || disputed)) {
+            // The screen goes back to asking at once, and the page with the lists opens anew in any case.
+            tries++
             disputed = false
             dispute?.cancel()
             doubt?.cancel()
             move?.cancel()
-            if ("main" in denied) stage.renew()
             unsure = false
             asked++
             recheck()
-            return settle()
+            settle()
+            if (renewing?.isActive != true) renewing = scope.launch { renew() }
+            return
         }
         if (unsure) { unsure = false; wanted = null; catalog.renew() }
         clash = false
@@ -405,6 +422,24 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         round++
     }
 
+    /**
+     * Opens the page that plays again when it is the one that objects. It asks first when something may be left
+     * unfinished there. By now nothing else lies over the lists that would have to go and take the question along.
+     */
+    private suspend fun renew() = coroutineScope {
+        if ("main" !in denied) return@coroutineScope
+        var agreed: Int? = null
+        val question = launch { agreed = stage.consent() }
+        asking = question
+        // There is nothing left to ask once the page takes its word back or the account goes.
+        val watch = launch { snapshotFlow { held != null && "main" in denied }.first { !it }; question.cancel() }
+        question.join()
+        watch.cancel()
+        if (question.isCancelled) return@coroutineScope
+        val visit = agreed ?: return@coroutineScope tell("Spotify’s page stays as you left it")
+        if (!stage.renew(visit)) tell("Spotify’s page didn’t load again")
+    }
+
     /** The person closed Spotify's page, where they may have logged in or out. */
     fun moved() {
         doubt?.cancel()
@@ -412,7 +447,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         clash = false
         doubted = false
         asked++
-        if (account == Account.Member) return recheck()
+        if (account == Account.Member) { tries++; return recheck() }
         account = Account.Checking
         wanted = null
         catalog.renew()
@@ -464,7 +499,12 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         own(path).let { if (it.rows == null) it.stuck = true }
     }
 
-    suspend fun run() {
+    suspend fun run(): Unit = coroutineScope {
+        launch { clock() }
+        rounds()
+    }
+
+    private suspend fun rounds() {
         var failures = 0
         var heard = asked
         while (currentCoroutineContext().isActive) {
