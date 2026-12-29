@@ -32,6 +32,8 @@ private fun icon(label: String) = when {
 /** The menu of one song, album, person or list. The top part is what Spotify offers for it right now. */
 internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = emptyList()) = over.open {
     val app = this@menu
+    // The page behind can change while this is open. A change to a list belongs to the list it was opened from.
+    val list = remember { from ?: trail.path }
     var waited by remember { mutableStateOf(!member) }
     if (member && item.path.isNotEmpty()) {
         val claim = remember { actions.claim() }
@@ -39,7 +41,7 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
         DisposableEffect(Unit) { onDispose { actions.leave(claim) } }
     }
     if (member && (site.owner == null || site.lapsed)) return@open RowBones(4, 24.dp)
-    val options = actions.of(item.path).filter { it.label != KEPT && it.list.isEmpty() }
+    val options = actions.of(item.path).filter { it.label != KEPT }
     Row(Modifier.fillMaxWidth().hairline(colors.hairline).padding(horizontal = Gutter, vertical = 10.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Cover(item.art, 56.dp, name = item.title, round = item.person)
@@ -52,11 +54,10 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
     else if (from != "/queue" && (item.kind == "track" || item.kind == "episode" || item.kind == "chapter"))
         MenuRow("Play", icon = Icon.Play) { over.close(); play(from ?: item.path, item.path.takeIf { from != null }) }
     for (option in options) MenuRow(option.label, icon = icon(option.label), trailing = if (option.on) null else outside) {
-        if (option.rename && option.on) actions.rename(option) else { over.close(); actions.choose(option) }
+        if (option.rename && option.on) actions.rename(option) else { over.close(); actions.choose(option, list) }
     }
     if (member && item.kind in listable && (waited || options.isNotEmpty())) {
-        if (proven(ADD_TO_LIST, item.path)) MenuRow(ADD_TO_LIST, icon = Icon.Plus, chevron = true) { choosePlaylist(item) }
-        else MenuRow(ADD_TO_LIST, icon = Icon.Plus, trailing = outside) { over.close(); actions.elsewhere(item.path, ADD_TO_LIST, item.title) }
+        MenuRow(ADD_TO_LIST, icon = Icon.Plus, trailing = outside) { over.close(); actions.elsewhere(item.path, ADD_TO_LIST, item.title, null) }
     }
     if (options.isEmpty() && member) {
         if (!waited) RowBones(3, 24.dp)
@@ -87,38 +88,17 @@ private val inPlace = setOf("Move up", "Move down", "Remove from queue", "Clear 
     "Hide song", "Unhide song", "Make collaborator", "Remove as collaborator")
 
 /** Offers Spotify's own page for a change the applet does not make, on the list when the change belongs to one. */
-internal fun App.elsewhere(path: String, label: String, title: String) {
-    val list = trail.path.takeIf { label in inPlace && (it == "/queue" || it?.startsWith("/playlist/") == true) }
+internal fun App.elsewhere(path: String, label: String, title: String, from: String?) {
+    val who = site.holder
+    val list = from.takeIf { label in inPlace && (it == "/queue" || it?.startsWith("/playlist/") == true) }
     val what = when { list == "/queue" -> "your queue"; list != null -> "this playlist"; path == SETTINGS -> "Spotify’s settings"; else -> "“$title”" }
     over.ask("${label.replace("Draft", "Change")} on Spotify?", "This opens $what on Spotify’s own page, where you can do it. It can pause what’s playing.", "Open Spotify") {
-        visit(list ?: path, title)
+        // Spotify opens on whoever is signed in now, and this was chosen by somebody else.
+        if (site.holder == who) visit(list ?: path, title) else over.say("The account changed, so nothing was opened")
     }
 }
 
 private val listable = setOf("track", "episode", "album")
-
-/** The person's own playlists, read from Spotify's own picker for this item. */
-internal fun App.choosePlaylist(item: Item) = over.open(ADD_TO_LIST) {
-    var tries by remember { mutableIntStateOf(0) }
-    var failed by remember { mutableStateOf(false) }
-    val claim = remember { actions.claim() }
-    LaunchedEffect(tries) {
-        failed = false
-        actions.reveal(item.path, claim, lists = true)
-        delay(900)
-        failed = true
-    }
-    DisposableEffect(Unit) { onDispose { actions.leave(claim) } }
-    val lists = actions.of(item.path).filter { it.list.isNotEmpty() }
-    for (list in lists) MenuRow(list.list, icon = Icon.Note) { over.close(); actions.choose(list) }
-    if (lists.isEmpty()) {
-        if (!failed) RowBones(4, 24.dp)
-        else Column(Modifier.padding(horizontal = Gutter, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
-            Text("Spotify didn’t show your playlists for this.", style = small())
-            Button("Try again", Modifier.fillMaxWidth(), Look.Outline) { tries++ }
-        }
-    }
-}
 
 /** One choice out of a few, such as the order of a list. */
 internal fun Overlay.pick(title: String, options: List<String>, chosen: String, select: (String) -> Unit) = open(title) {

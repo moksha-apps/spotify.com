@@ -22,7 +22,7 @@ import kotlinx.coroutines.delay
     val clear = options.firstOrNull { it.path == "/queue" && it.label == "Clear queue" }
     Column(Modifier.fillMaxSize()) {
         PageHeader("Queue", { app.back() }, cross = true) {
-            if (clear != null && same) Link("Clear", Modifier.padding(horizontal = 12.dp)) { app.actions.choose(clear) }
+            if (clear != null && same) Link("Clear", Modifier.padding(horizontal = 12.dp)) { app.actions.choose(clear, "/queue") }
         }
         LazyColumn(Modifier.weight(1f), state = app.site.view("/queue").scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
             if (rows.isEmpty()) item("wait") {
@@ -42,8 +42,8 @@ import kotlinx.coroutines.delay
                     MediaRow(item.title, item.creator, Modifier.animateItem(fadeInSpec = null), item.art, explicit = item.explicit,
                         current = now, playing = app.player.now?.playing == true, enabled = !item.unavailable,
                         trailing = {
-                            if (!now) here.firstOrNull { it.label == "Move up" }?.let { IconButton(Icon.Up, "Move ${item.title} up", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it) } }
-                            if (!now) here.firstOrNull { it.label == "Move down" }?.let { IconButton(Icon.Down, "Move ${item.title} down", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it) } }
+                            if (!now) here.firstOrNull { it.label == "Move up" }?.let { IconButton(Icon.Up, "Move ${item.title} up", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it, "/queue") } }
+                            if (!now) here.firstOrNull { it.label == "Move down" }?.let { IconButton(Icon.Down, "Move ${item.title} down", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it, "/queue") } }
                         },
                         menu = { app.menu(item, "/queue") }) { if (item.unavailable) app.open(item) else app.menu(item, "/queue") }
                 }

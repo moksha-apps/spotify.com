@@ -178,7 +178,7 @@ private val openToGuests = setOf("genre", "concerts")
             else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(labels) { label -> Button(label, look = Look.Outline, height = 44.dp) {
                     if (picked.paths.all { path -> actions.of(path).any { it.label == label && it.on } }) actions.batch(label, picked.paths, picked::clear)
-                    else actions.elsewhere(app.trail.path ?: "/collection", label, app.trail.top?.title ?: "Your Library")
+                    else actions.elsewhere(app.trail.path ?: "/collection", label, app.trail.top?.title ?: "Your Library", null)
                 } }
             }
         }

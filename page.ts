@@ -1,7 +1,7 @@
 import { checkAccount, watchAccount } from './account.ts';
 import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './details';
 import { desktopArtist, desktopEpisode, desktopShow, moreEpisodes } from './desktop';
-import { actionReader } from './actions';
+import { actionReader, supported } from './actions';
 import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
 import { playerReader } from './playback';
 import * as output from './output';
@@ -368,7 +368,7 @@ function results(body: Element, returning = false) {
   return hits.size ? { payload: JSON.stringify({ term, kind, hits: [...hits.values()] }) } : waiting('category');
 }
 
-const actions = actionReader(currentOwner);
+const actions = actionReader(currentOwner, supported);
 const { playback, pauseLocal, startPlan, startEvidence } = playerReader(currentOwner, output);
 
 // Rows carry the address they were read from, so a list never appears under
