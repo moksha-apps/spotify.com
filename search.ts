@@ -73,6 +73,7 @@ export function searchSnapshot(body: Element) {
   if (input === undefined && !filters.size) return;
   const kind = route.kind === 'all' && selected ? selected : route.kind;
   if (selected && selected !== kind) return;
+  if (!answers(body, term, filters)) return;
   const hits = linkedResults(body, term, input === undefined && !!route.term && filters.size > 0)
     .filter(hit => kind === 'all' || (hit.byline === 'Audiobook' ? kind === 'book' : hit.kind === kind));
   const empty = !hits.length && root && Array.from(root.querySelectorAll(
@@ -98,6 +99,44 @@ export function rememberLinks(body: Element) {
   for (let i = 0; i < Math.min(links.length, 320); i++) {
     if (!origins.has(links[i])) origins.set(links[i], key);
   }
+}
+
+/** The search the applet last took this document to, and whether the one before it was still waiting for its answer. */
+let left: { path: string; owed: boolean } | undefined;
+
+/**
+ * Called right before the applet takes this document to the search at [path]. Everything that stands on the page belongs to where it
+ * is now, Home included, so none of it can become a result of the new search. Rows Spotify draws again count as new.
+ */
+export function leaveFor(body: Element, path: string) {
+  const key = identity(body);
+  for (const main of body.querySelectorAll('[data-testid="search-page"],main,[role="main"]'))
+    for (const node of main.querySelectorAll('a[href],p[id^="listrow-title-"]')) origins.set(node, key);
+  const before = searchRoute(body.ownerDocument.location.pathname, searchInput(body));
+  const answer = before?.term ? searchSnapshot(body) : undefined;
+  left = { path, owed: !!before?.term && !answer?.hits.length && !answer?.empty };
+}
+
+/**
+ * Whether what stands here can belong to [term]. After a move it takes Spotify's own place for results. Its links to one
+ * kind of result carry the words, so they have to name these. When the search before was still waiting, its late
+ * answer could look like this one, and then such a link has to be there.
+ */
+export function answers(body: Element, term: string, filters: Set<string>) {
+  const wanted = normalize(term);
+  if (!left || normalize(searchRoute(left.path, term)?.term ?? '') !== wanted) return true;
+  const region = body.querySelector('[data-testid="search-page"]') ??
+    (filters.has('track') && filters.size > 1 ? body.querySelector('main,[role="main"]') : null);
+  if (!region) return false;
+  let named = false;
+  for (const link of region.querySelectorAll<HTMLAnchorElement>('a[href*="/search/"]')) {
+    if (link.origin !== body.ownerDocument.location.origin || !link.getClientRects().length) continue;
+    const route = searchRoute(link.pathname, term);
+    if (!route || route.kind === 'all') continue;
+    if (normalize(route.term) !== wanted) return false;
+    named = true;
+  }
+  return named || !left.owed;
 }
 
 export function linkedResults(body: Element, term: string, confirmedRoute = false) {

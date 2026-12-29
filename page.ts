@@ -2,7 +2,7 @@ import { accountNews, checkAccount, denials, lost, onDenial, touched, wasDenied,
 import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './details';
 import { desktopArtist, desktopEpisode, desktopShow, moreEpisodes } from './desktop';
 import { actionReader, supported } from './actions';
-import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
+import { answers, leaveFor, searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
 import { playerReader } from './playback';
 import * as output from './output';
 import { currentOwner, currentTrack, emptyPlaylist, homeFailed, landing, listPreview, standing, visibleCollection } from './collection';
@@ -321,6 +321,7 @@ function results(body: Element, returning = false) {
     return { payload: JSON.stringify({ term, kind, pending }) };
   }
   if (normalizedTerm(input) !== normalizedTerm(term)) return { payload: JSON.stringify({ term, kind, pending: 'input' }) };
+  if (!result && !answers(body, term, new Set())) return { payload: JSON.stringify({ term, kind, pending: 'answer' }) };
   const container = searchList(body);
   const waiting = (pending: string) => ({ payload: JSON.stringify({
     term, kind, pending, matched: !!result, filters: result?.filters,
@@ -494,6 +495,9 @@ function depart(doc: Document, to: Departure) {
   if (goal.origin !== location.origin) return false;
   // The results already stand here, so the words need not go out again.
   if (location.pathname + location.search === goal.pathname + goal.search) return true;
+  // Whatever stands here was not found for these words.
+  leaveFor(doc.body, goal.pathname);
+  for (const row of doc.querySelectorAll('[data-testid="track-row"],[data-testid="infinite-scroll-list"] > [role="group"]')) seenOn.set(row, location.pathname);
   view.history.pushState({}, '', goal.href);
   view.dispatchEvent(new PopStateEvent('popstate', { state: view.history.state }));
   return true;
