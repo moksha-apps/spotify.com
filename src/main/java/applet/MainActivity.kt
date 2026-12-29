@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.unit.Density
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import computer.nirvana.moksha.client.SessionSignal
 import computer.nirvana.moksha.runtime.*
 import computer.nirvana.moksha.sdk.Session
@@ -115,6 +117,11 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         root = FrameLayout(this)
         setContentView(root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val shown = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (shown != keyboard) { keyboard = shown; hands.touch() }
+            ViewCompat.onApplyWindowInsets(view, insets)
+        }
         // The first read of a settings file waits for the disk.
         scope.launch {
             val traces = withContext(Dispatchers.IO) { webView; traces().also { keepEarly() } }
@@ -205,7 +212,7 @@ class MainActivity : ComponentActivity() {
         player.ours = { site.agreed }
         player.proven = { site.agreed && client.accountScope("main").let { it != null && it == site.owner } }
         val actions = Actions(client, receipts, site, over, scope)
-        site.absent = { scope.launch { snapshotFlow { hands.free }.first { it }; sound.bring() } }
+        site.absent = { prepare(client, sound, 700) }
         app = App(host, site, stage, catalog, Search(client, catalog, scope), actions, over, player, sound, scope).apply {
             place?.let(::restore)
             // Left while it was still opening. Coming back lifts this.
@@ -213,7 +220,7 @@ class MainActivity : ComponentActivity() {
         }
         // The page with the lists starts to load before the screens are built.
         scope.launch { try { catalog.mount(drawn = false) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { } }
-        scope.launch { rested(site); if (session === client) sound.bring() }
+        scope.launch { settled(site); prepare(client, sound, 3_000) }
         busy = false
         client.onSignal { signal -> if (session === client) heard(client, signal) }.use {
             client.failure.collect { if (it != null && session === client) error("Session closed") }
@@ -243,13 +250,36 @@ class MainActivity : ComponentActivity() {
         quiet && session === client
     }.also { playing = it }
 
-    /**
-     * Waits until Home has its rows, or won't get any soon, and then for three seconds in which the person
-     * does nothing. Opening the player's page takes the thread that draws, and it takes the cursor from a field.
-     */
-    private suspend fun rested(site: Site) {
+    /** Waits until Home has its rows, or won't get any soon. */
+    private suspend fun settled(site: Site) =
         snapshotFlow { site.account == Account.Member && site.page("/").let { it.rows != null || it.stuck } || site.broken || site.unsure || site.shut }.first { it }
-        hands.idle(3_000) { resumed }
+
+    private var waiting: Job? = null
+    private var patience = 0L
+
+    /**
+     * Opens the player's page before anyone asks for it, once the person has done nothing for [quiet] milliseconds.
+     * Opening takes the thread that draws, and it takes the cursor from a field. The screens are moved in the same
+     * step as the last look at what the person is doing, so nothing can come in between.
+     */
+    private fun prepare(client: Session, sound: Sound, quiet: Long) {
+        if (session !== client || playing != null || waiting?.isActive == true && patience <= quiet) return
+        waiting?.cancel()
+        patience = quiet
+        waiting = scope.launch {
+            hands.idle(quiet) { resumed && focused && !keyboard }
+            if (session === client) sound.bring()
+        }
+    }
+
+    /** Whether this window has the focus. A dialog or the notification shade takes it. */
+    private var focused by mutableStateOf(false)
+    private var keyboard by mutableStateOf(false)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        focused = hasFocus
+        hands.touch()
     }
 
     private val hands = Hands()
@@ -327,6 +357,7 @@ class MainActivity : ComponentActivity() {
     private fun giveUp(root: FrameLayout, surface: ComposeView) {
         window.setBackgroundDrawable(ColorDrawable(theme.page.toArgb()))
         surface.disposeComposition()
+        waiting?.cancel()
         websiteVisible = false
         setTimer(0)
         app?.sound?.close()
@@ -732,6 +763,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        hands.touch()
         app?.run {
             returned()
             if (player.interrupted && !sound.allowed && !sound.stopping && !websiteVisible) over.say("Paused when you left")
