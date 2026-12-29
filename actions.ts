@@ -14,6 +14,8 @@ type Choice = Button & {
   menu?: boolean;
   /** Puts the item in this playlist of the person's. */
   list?: string;
+  /** The control's own row or page names the item, by its address rather than by its title. */
+  exact?: boolean;
   /** Shown as a state only. Its own entry is in the menu. */
   shut?: boolean;
 };
@@ -129,6 +131,14 @@ function live(doc: Document, page: string, header: Element, title: string) {
   return current(page, header, title) ? bar : undefined;
 }
 
+/** Whether the page itself names the item its own controls change, rather than only the address doing so. */
+function named(page: string, header: Element, bar?: Element) {
+  const uri = 'spotify:' + page.slice(1).replace('/', ':');
+  const more = bar?.closest('[data-testid="track-page"]')?.querySelector<HTMLAnchorElement>('a[href$="/more-like-this"]');
+  return bar?.closest('[data-test-uri]')?.getAttribute('data-test-uri') === uri || header.getAttribute('data-uri') === uri ||
+    !!more && normalize(more.pathname) === page + '/more-like-this';
+}
+
 function entity(doc: Document, owner: string) {
   const page = normalize(doc.location.pathname);
   const headers = Array.from(doc.querySelectorAll('main [data-testid="entity-header"]')).filter(drawn);
@@ -204,7 +214,7 @@ const synonyms: Record<string, string> = {
 // In one of the person's lists, though Spotify does not say here which.
 export const kept = 'In your lists';
 const adds = ['Add to Liked Songs', 'Save to Your Episodes'];
-function named(button: Button, path: string): Button {
+function labelled(button: Button, path: string): Button {
   const label = synonyms[button.label] ?? button.label;
   const checked = button.element.getAttribute('aria-checked') === 'true';
   if (label === 'Following') return { ...button, label: 'Unfollow' };
@@ -236,6 +246,7 @@ function scan(doc: Document, owner: string, popup?: Open) {
   if (doc.defaultView?.navigator.onLine === false) return [];
   const { page, header, bound, owned, title, bar } = entity(doc, owner);
   const top = bar ?? header;
+  const sure = !!header && named(page, header, bar);
   const open = dialogs(doc);
   if (open.length) {
     const edit = open.length === 1 && nameEditor(doc, owner, open[0]);
@@ -259,14 +270,15 @@ function scan(doc: Document, owner: string, popup?: Open) {
     if (choices.length >= 100) break;
     if (scope !== top && candidates.some(x => x.path === path && x.scope !== scope && x.scope !== top &&
         !!queue?.root.contains(x.scope) === !!queue?.root.contains(scope))) continue;
-    const controls = buttons(scope).map(b => named(b, path));
+    const controls = buttons(scope).map(b => labelled(b, path));
     const inline = !!scope.closest('[data-testid="playlist-inline-curation-loaded-results"]');
     const inQueue = !!queue?.root.contains(scope);
     const inPlaylist = !!playlist?.root.contains(scope);
     function add(button: Button, key: string, inverse = '', before?: ListState, after?: string[], queue = false) {
       const stamp = JSON.stringify([owner, doc.location.href, path, title, key, button.label,
         nodeId(scope), nodeId(before?.root), before?.paths]);
-      choices.push({ ...button, key, scope, token: handle(button.element, stamp), path, title, inverse, before, after, queue });
+      choices.push({ ...button, key, scope, token: handle(button.element, stamp), path, title, inverse, before, after, queue,
+        exact: scope !== top || sure });
     }
     for (const [yes, no] of pairs) {
       const button = unique(controls.filter(b => b.label === yes || b.label === no));
@@ -364,8 +376,8 @@ export function actionReader(ownerOf: Owner) {
     if (!owner) return [];
     const result = [];
     let budget = 36000;
-    for (const { path, title, label, inverse, token, menu = false, list = '' } of scan(doc, owner, popup)) {
-      const item = { path, title, label: label === 'Add' ? 'Add to this playlist' : label, inverse, token, menu, list };
+    for (const { path, title, label, inverse, token, menu = false, list = '', exact = false } of scan(doc, owner, popup)) {
+      const item = { path, title, label: label === 'Add' ? 'Add to this playlist' : label, inverse, token, menu, list, exact };
       budget -= JSON.stringify(item).length * 3;
       if (budget < 0 || result.length >= 100) break;
       result.push(item);

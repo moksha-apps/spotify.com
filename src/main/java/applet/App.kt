@@ -65,6 +65,7 @@ internal class App(
 
     init {
         actions.queue = { open("/queue", "Queue") }
+        actions.elsewhere = ::elsewhere
         player.said = over::say
         site.left = { gone ->
             actions.forget()
@@ -231,4 +232,4 @@ internal fun App.playerActions(raise: () -> Unit = {}, lower: () -> Unit = {}): 
     })
 
 /** Spotify's private session switch lives on its settings page, which is where this change is made. */
-internal fun App.privacy(on: Boolean) = actions.press(SETTINGS, if (on) "Start private session" else "End private session")
+internal fun App.privacy(on: Boolean) = actions.press(SETTINGS, if (on) "Start private session" else "End private session", "Settings")

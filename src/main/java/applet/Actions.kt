@@ -22,10 +22,20 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
-internal data class Option(val path: String, val title: String, val label: String, val inverse: String, val token: String, val list: String = "") {
+internal data class Option(val path: String, val title: String, val label: String, val inverse: String, val token: String,
+    val list: String = "", val exact: Boolean = false) {
+    /** Whether the applet may make this change itself. The control must also name the item it changes. */
+    val on get() = exact && list.isEmpty() && proven(label, path)
     val rename get() = label in listOf("Change playlist name", "Draft playlist name", "Change display name", "Draft display name")
     val draft get() = rename && label.startsWith("Draft ")
 }
+
+/**
+ * The changes made from here, each with the one kind of item it was watched on. Spotify's control and its
+ * confirmation both name that item. Every other change opens Spotify's own page instead.
+ */
+private val writes = mapOf("Add to Liked Songs" to "track", "Follow" to "artist", "Unfollow" to "artist")
+internal fun proven(label: String, path: String) = writes[label]?.let { path.startsWith("/$it/") } == true
 
 /** In one of the person's lists, though Spotify does not say which until its menu is open. */
 internal const val KEPT = "In your lists"
@@ -106,7 +116,7 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
     }
 
     suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false, name: String? = null, again: Boolean = false, by: String? = null): Boolean {
-        if (working || (option != null && (by == null || by != owner))) return false
+        if (working || (option != null && (!option.on || by == null || by != owner))) return false
         var confirmed = false
         working = true
         val expected = owner
@@ -171,7 +181,7 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
                             option != null && option.list.isNotEmpty() -> "Added to ${option.list}"
                             else -> option?.let { said[it.label] } ?: "Changed on Spotify"
                         }
-                        if (stored == null && option?.inverse?.isNotBlank() == true) undo = option
+                        if (stored == null && option != null && proven(option.inverse, option.path)) undo = option
                     }
                     "rejected", "cancelled" -> message = "Change refused or cancelled. Check the current item in Spotify."
                     "reviewed" -> message = "Review complete."
@@ -217,6 +227,8 @@ internal class Actions(
     private var own = 0
     /** Opens the queue, for the message after something joins it. */
     var queue: () -> Unit = {}
+    /** Offers Spotify's own page for a change the applet does not make: the item, the change and the item's name. */
+    var elsewhere: (String, String, String) -> Unit = { _, _, _ -> }
 
     val unresolved get() = changes.owner != null && changes.blocked && !changes.working && changes.message.isNotBlank()
 
@@ -270,7 +282,8 @@ internal class Actions(
                     options = if (state is FeedState.Rows && !state.cached && changes.owner == owner) state.items.map {
                         val row = it.value
                         Option(row.getString("path"), row.getString("title"), row.getString("label"),
-                            row.getString("inverse"), row.getString("token"), row.optString("list"))
+                            row.getString("inverse"), row.getString("token"), row.optString("list"),
+                            row.optBoolean("exact"))
                     } else emptyList()
                 }
             }
@@ -326,13 +339,12 @@ internal class Actions(
     fun toggle(path: String, was: Boolean) {
         val who = site.holder
         if (path in guesses || !mine(who)) return
+        val option = of(path).firstOrNull { it.label in if (was) unsaves - KEPT else saves } ?: return
+        if (!option.on) return elsewhere(path, option.label, option.title)
         guesses[path] = !was
         scope.launch {
             try {
-                hold {
-                    val option = find(path, if (was) unsaves - KEPT else saves)
-                    if (!mine(who)) Unit else if (option == null) over.say("Spotify didn’t offer this here") else apply(option, who)
-                }
+                hold { apply(option, who) }
             } finally {
                 guesses.remove(path)
                 leave()
@@ -341,7 +353,8 @@ internal class Actions(
     }
 
     /** Presses one named control on [path], going there first when needed. */
-    fun press(path: String, label: String) {
+    fun press(path: String, label: String, title: String) {
+        if (!proven(label, path)) return elsewhere(path, label, title)
         val who = site.holder
         scope.launch {
             try { hold {
@@ -353,6 +366,7 @@ internal class Actions(
     }
 
     fun choose(option: Option) {
+        if (!option.on) return elsewhere(option.path, option.label, option.title)
         val ask = question(option)
         val who = site.holder
         if (ask == null) {
@@ -437,7 +451,7 @@ internal class Actions(
     }
 
     /** Spotify only offers a name change while its own edit form is open. */
-    fun rename(option: Option) = over.open(if ("display" in option.label) "Change your name" else "Rename playlist") {
+    fun rename(option: Option) = if (!option.on) elsewhere(option.path, option.label, option.title) else over.open(if ("display" in option.label) "Change your name" else "Rename playlist") {
         val who = remember { site.holder }
         var draft by remember { mutableStateOf(option.title) }
         val focus = remember { FocusRequester() }

@@ -175,7 +175,10 @@ private val openToGuests = setOf("genre", "concerts")
             if (labels.isEmpty()) Text(if (picked.paths.isEmpty()) "Choose up to 20 rows." else "Spotify offers no change that fits all of these.",
                 Modifier.heightIn(min = 44.dp).padding(vertical = 10.dp), small())
             else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(labels) { label -> Button(label, look = Look.Outline, height = 44.dp) { actions.batch(label, picked.paths, picked::clear) } }
+                items(labels) { label -> Button(label, look = Look.Outline, height = 44.dp) {
+                    if (picked.paths.all { path -> actions.of(path).any { it.label == label && it.on } }) actions.batch(label, picked.paths, picked::clear)
+                    else actions.elsewhere(app.trail.path ?: "/collection", label, app.trail.top?.title ?: "Your Library")
+                } }
             }
         }
     }

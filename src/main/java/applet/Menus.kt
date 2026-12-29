@@ -50,10 +50,13 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
     if (item.unavailable) MenuRow("Not available here", icon = Icon.Info) { over.close(); app.open(item) }
     else if (item.kind == "track" || item.kind == "episode" || item.kind == "chapter")
         MenuRow("Play", icon = Icon.Play) { over.close(); play(from ?: item.path, item.path.takeIf { from != null }) }
-    for (option in options) MenuRow(option.label, icon = icon(option.label)) {
-        if (option.rename) actions.rename(option) else { over.close(); actions.choose(option) }
+    for (option in options) MenuRow(option.label, icon = icon(option.label), trailing = if (option.on) null else outside) {
+        if (option.rename && option.on) actions.rename(option) else { over.close(); actions.choose(option) }
     }
-    if (member && item.kind in listable && (waited || options.isNotEmpty())) MenuRow(ADD_TO_LIST, icon = Icon.Plus, chevron = true) { choosePlaylist(item) }
+    if (member && item.kind in listable && (waited || options.isNotEmpty())) {
+        if (proven(ADD_TO_LIST, item.path)) MenuRow(ADD_TO_LIST, icon = Icon.Plus, chevron = true) { choosePlaylist(item) }
+        else MenuRow(ADD_TO_LIST, icon = Icon.Plus, trailing = outside) { over.close(); actions.elsewhere(item.path, ADD_TO_LIST, item.title) }
+    }
     if (options.isEmpty() && member) {
         if (!waited) RowBones(3, 24.dp)
         else if (item.kind !in listable) Text("Spotify offers no changes for this here. You can still use its own page.",
@@ -74,6 +77,21 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
     }
     if (shareable(item.path)) MenuRow("Share", icon = Icon.Share) { share(item.path, item.title) }
     MenuRow("See it on Spotify", icon = Icon.Out, line = false) { over.close(); visit(item.path, item.title) }
+}
+
+/** Marks a change that opens Spotify's page. */
+private val outside: @Composable () -> Unit = { Glyph(Icon.Out, colors.muted, size = 18.dp) }
+
+private val inPlace = setOf("Move up", "Move down", "Remove from queue", "Clear queue", "Add to this playlist", "Remove from this playlist",
+    "Hide song", "Unhide song", "Make collaborator", "Remove as collaborator")
+
+/** Offers Spotify's own page for a change the applet does not make, on the list when the change belongs to one. */
+internal fun App.elsewhere(path: String, label: String, title: String) {
+    val list = trail.path.takeIf { label in inPlace && (it == "/queue" || it?.startsWith("/playlist/") == true) }
+    val what = when { list == "/queue" -> "your queue"; list != null -> "this playlist"; path == SETTINGS -> "Spotify’s settings"; else -> "“$title”" }
+    over.ask("${label.replace("Draft", "Change")} on Spotify?", "This opens $what on Spotify’s own page, where you can do it. It can pause what’s playing.", "Open Spotify") {
+        visit(list ?: path, title)
+    }
 }
 
 private val listable = setOf("track", "episode", "album")
