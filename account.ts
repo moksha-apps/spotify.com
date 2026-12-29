@@ -28,7 +28,8 @@ export function provenOwner(doc: Document) {
   const proof = proofs.get(doc);
   if (!proof || doc.location.origin !== origin) return null;
   // The phone layout has no account button to compare, so its way to log in ends the proof.
-  if (!proof.label && shown(doc, '[data-testid="login-button"]')) return null;
+  // Once either button has shown, coming back without it proves nothing, so the account is read again.
+  if (!proof.label && (widget(doc) || shown(doc, '[data-testid="login-button"]'))) { proofs.delete(doc); return null; }
   return (widget(doc)?.label ?? '') === proof.label ? proof.id : null;
 }
 

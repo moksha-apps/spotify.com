@@ -131,6 +131,8 @@ internal class Player(private val client: Session, private val sound: Sound) {
     val starting get() = sound.pending
     /** Something plays that the applet cannot name, because its page has not said whose it is. */
     val unnamed get() = now == null && confirmed?.playing == true
+    /** Spotify shows a player, and what is in it stays out of sight until both pages agree on the account. */
+    val withheld get() = confirmed != null && !ours()
     /** The clock ticks every second. These two change only with the song and with play and pause. */
     val song by derivedStateOf { now?.item }
     val sounding by derivedStateOf { now?.playing == true }

@@ -48,7 +48,6 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     /** Music has played since this page loaded, so protected audio works in it. */
     var heard = false; private set
     private var at = ""
-    private var movedAt = 0L
     private val turn = Mutex()
 
     /** Moves on this page never overlap. */
@@ -78,10 +77,8 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     /** Stays in the same document, so whatever is playing carries on. */
     suspend fun slide(path: String): Boolean {
         repeat(3) {
-            movedAt = SystemClock.uptimeMillis()
             val there = client.openPath("main", path)
-            movedAt = SystemClock.uptimeMillis()
-            if (there) { at = path; return true }
+            if (there) { at = path; if (owner == null) round++; return true }
             // Moving away can cost the page its proof just as this is asked.
             if (withTimeoutOrNull(2000) { while (client.accountScope("main") == null) delay(150); true } == null) return false
         }
@@ -98,15 +95,22 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         round++
     }
 
+    /** Whose page this is has to be proven again. */
+    fun apart() { owner = null; track = null }
+
+    /** Waits until both pages name [member]. Never call it while holding the page, which the proof may need. */
+    private suspend fun agree(member: String) =
+        withTimeoutOrNull(10_000) { snapshotFlow { owner == member && site.agreed }.first { it } } == true
+
     suspend fun run() = coroutineScope {
         launch { landing() }
         launch { albums() }
         var epoch: String? = null
         client.onSignal { event ->
             if (event is SessionSignal.Account && event.context == "main") {
-                if (event.verified && event.epoch != epoch) round++
-                else if (!event.verified && SystemClock.uptimeMillis() - movedAt > 1500) { owner = null; track = null }
-                epoch = event.epoch
+                // Also after its own moves, what this page reports counts as nobody's until it names the account again.
+                if (!event.verified) apart() else if (event.epoch != epoch) round++
+                epoch = event.epoch.takeIf { event.verified }
             }
         }.use {
             snapshotFlow { Triple(settled && !visible, site.holder, round) }.collectLatest { (ready, member) ->
@@ -218,8 +222,13 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     }
 
     /** Presses Play in Spotify's own player, for the song [state] was read from. */
-    suspend fun resume(state: TransportState, member: String, press: Sound.Press): Start = alone {
-        val live = { press.live && owner == member && site.holder == member }
+    suspend fun resume(state: TransportState, member: String, press: Sound.Press): Start {
+        if (!agree(member)) return Start.Unproven
+        return again(state, member, press)
+    }
+
+    private suspend fun again(state: TransportState, member: String, press: Sound.Press): Start = alone {
+        val live = { press.live && owner == member && site.holder == member && site.agreed }
         if (!live()) return@alone Start.Unproven
         if (!press.open()) return@alone Start.Loud
         // Making sure that nothing plays retired the player that was drawn, so the same song is looked up again.
@@ -253,26 +262,28 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     }
 
     /** Null when Spotify shows no button for it. */
-    private suspend fun press(path: String, item: String?, member: String, press: Sound.Press): Start? = alone {
+    private suspend fun press(path: String, item: String?, member: String, press: Sound.Press): Start? {
         // A song's own page can only play that song. For a list Spotify chooses the first one.
         val wanted = (item ?: path).takeIf { Regex("/(track|episode)/[A-Za-z0-9]{22}").matches(it) }?.substringAfterLast('/')
         val request = JSONObject().put("action", "Ready").put("path", path)
         if (item != null) request.put("item", item)
         repeat(12) {
+            if (!press.live || site.holder != member) return Start.Refused
             // Someone else's page must never play for this account.
-            val live = { press.live && owner == member && site.holder == member }
-            if (!live()) return@alone Start.Refused
-            val reply = control(request)
-            if (reply?.optBoolean("covered") == true) control(JSONObject().put("action", "Close"))
-            else if (reply?.optBoolean("ready") == true) {
+            if (!agree(member)) return Start.Unproven
+            alone<Start?> {
+                val live = { press.live && owner == member && site.holder == member && site.agreed }
+                val reply = if (live()) control(request) else null
+                if (reply?.optBoolean("covered") == true) control(JSONObject().put("action", "Close"))
+                if (reply?.optBoolean("ready") != true) return@alone null
                 if (!press.open()) return@alone Start.Loud
                 // Without an answer the press may still have gone through, so the clock decides.
                 if (!tap(path, item, member, press, live)) return@alone Start.Refused
-                return@alone listen(wanted, press)
-            }
+                listen(wanted, press)
+            }?.let { return it }
             delay(350)
         }
-        null
+        return null
     }
 
     private suspend fun control(input: JSONObject) = try { client.control("main", "playback", input, ControlJson, ControlJson) }

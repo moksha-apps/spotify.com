@@ -39,6 +39,11 @@ internal class ListView {
     var layout by mutableStateOf("List")
     var searching by mutableStateOf(false)
     val scroll = LazyListState()
+    private var left: Pair<Int, Int>? = null
+
+    /** Notes where the list stood before its rows go out of sight. */
+    fun park() { if (left == null) left = scroll.firstVisibleItemIndex to scroll.firstVisibleItemScrollOffset }
+    fun unpark() { left?.let { (row, by) -> scroll.requestScrollToItem(row, by) }; left = null }
 
     /** What was typed or chosen here can say as much as the rows themselves. */
     fun forget() { term = ""; place = ""; date = ""; kind = ""; mine = ""; searching = false }
@@ -65,7 +70,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private enum class Check { None, Lists, Player }
     private var check by mutableStateOf(Check.None)
     val checking get() = check != Check.None
-    /** The proof has just ended. Names and choices go at once, the rows as soon as the page is not coming straight back. */
+    /** The proof ended, and nothing of the account's shows or acts until it is back. */
     var lapsed by mutableStateOf(false); private set
     /** The account whose proof holds right now. */
     val owner get() = held.takeUnless { covered }
@@ -90,7 +95,9 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private var person by mutableStateOf("")
     val profile get() = if (covered) "" else person
     /** The player's song, once its page has proven the same account. */
-    val track get() = stage.track.takeIf { held != null && stage.owner == held }
+    val track get() = stage.track.takeIf { agreed }
+    /** Both pages name the same account right now. What plays shows, and takes commands, only then. */
+    val agreed get() = owner.let { it != null && stage.owner == it }
     val album get() = stage.album
     private val pages = mutableStateMapOf<String, Page>()
     private val hidden = HashMap<String, Page>()
@@ -112,32 +119,69 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         catalog.closed = { if (held != null) lost() }
     }
 
-    fun page(path: String): Page = if (covered) hidden.getOrPut(path) { Page(path) } else pages.getOrPut(path) { Page(path) }
+    fun page(path: String): Page {
+        if (!covered) return own(path)
+        if (hidden.size >= 40 && path !in hidden) hidden.clear()
+        return hidden.getOrPut(path) { Page(path) }
+    }
+
+    /** The rows themselves, also while they are out of sight. */
+    private fun own(path: String) = pages[path] ?: Page(path).also { pages[path] = it; trim(path) }
+
     fun view(path: String): ListView = views[path] ?: ListView().also {
         views[path] = it
         if (views.size > 80) (views.keys - needed() - path).take(views.size - 80).forEach(views::remove)
     }
 
-    /** Drops the lists that were read longest ago. */
-    private fun trim() {
+    /**
+     * Holds at most 40 lists. Those no screen can come back to go first, then the ones read longest ago,
+     * which load again when they are next opened.
+     */
+    private fun trim(fresh: String) {
         if (pages.size <= 40) return
-        val keep = needed() + listOfNotNull(wanted, catalog.at)
-        pages.values.filter { it.path !in keep }.sortedBy { it.readAt }.take(pages.size - 40).forEach { pages.remove(it.path) }
+        val stay = listOfNotNull(fresh, wanted, catalog.at)
+        val screens = needed()
+        pages.values.filter { it.path !in stay }.sortedWith(compareBy({ it.path in screens }, { it.readAt }))
+            .take(pages.size - 40).forEach { pages.remove(it.path) }
+    }
+
+    private fun veil() {
+        lapsed = true
+        veiled = true
+        views.values.forEach { it.park(); it.forget() }
+    }
+
+    /** The same account is proven again, so its lists come back where they stood. */
+    private fun unveil() {
+        views.values.forEach { it.unpark() }
+        veiled = false
+        lapsed = false
+        hidden.clear()
+    }
+
+    private var asleep = false
+    private var halfway = false
+
+    /** The applet is out of sight. Nothing asks for a proof there, and the next look at a list needs a new one. */
+    fun sleep() {
+        asleep = true
+        doubt?.cancel()
+        halfway = move?.isActive == true
+        move?.cancel()
+        if (held != null) veil()
     }
 
     /**
-     * Each move of the page makes it prove its account again, which takes a moment. The lists stay in
-     * sight for that moment only. In every other case they go at once, and come back only for the same account.
+     * Each move of the page makes it prove its account again, which takes a moment. The lists go out of
+     * sight at once, and come back only for the same account.
      */
     private fun lost() {
         if (shut || check == Check.Lists) return
-        lapsed = true
-        views.values.forEach { it.forget() }
-        if (!catalog.moving) veiled = true
+        veil()
+        if (asleep) return
         left(false)
         if (doubt?.isActive == true) return
         doubt = scope.launch {
-            val veil = launch { delay(600); veiled = true }
             val rested = catalog.resting
             catalog.awake()
             val name = withTimeoutOrNull(if (rested) 45_000 else 20_000) {
@@ -150,16 +194,13 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 }
                 name
             }
-            veil.cancel()
-            if (shut) { veiled = true; left(false); catalog.renew(); return@launch }
+            if (shut) { left(false); catalog.renew(); return@launch }
             if (name == null || name != held) {
                 // A page that cannot name its account any more is not asked again. The next one starts fresh.
                 if (name == null) catalog.renew()
                 return@launch leave()
             }
-            veiled = false
-            lapsed = false
-            hidden.clear()
+            unveil()
             round++
             // A page that was closed opens at Home again. Take it back to the list on the screen, so what
             // is shown and what can be changed stay the same thing.
@@ -230,13 +271,16 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     /** Reads [path] next. Nothing loads for a page Spotify is already showing. */
     fun want(path: String, force: Boolean = false) {
         if (shut || check != Check.None || account == Account.Checking || (path == wanted && !force && !page(path).stuck)) return
+        // What waits in the queue changes without its page being told, so every visit reads it anew.
+        val again = force || path == "/queue" && path != wanted && catalog.at == path
+        if (path == "/queue" && path != wanted) own(path).rows = null
         wanted = path
         move?.cancel()
-        move = scope.launch { go(path, force) }
+        move = scope.launch { go(path, again) }
     }
 
     private suspend fun go(path: String, force: Boolean = false) {
-        val page = page(path)
+        val page = own(path)
         page.stuck = false
         val there = try {
             when {
@@ -250,7 +294,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             }
         } catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
         if (there) delay(9000)
-        if (page.rows == null) page.stuck = true
+        own(path).let { if (it.rows == null) it.stuck = true }
     }
 
     suspend fun run() {
@@ -275,6 +319,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         var epoch: String? = null
         var waiting = false
         try {
+            asleep = false
             if (clash || shut) awaitCancellation()
             catalog.mount()
             client.onSignal { event ->
@@ -292,15 +337,16 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 if (member == null) { identify(); awaitCancellation() }
                 if (held != null && member != held) leave()
                 held = member
-                veiled = false
-                hidden.clear()
+                unveil()
                 // What was queued before may have been played, so only a fresh reading counts.
                 pages["/queue"]?.rows = null
-                lapsed = false
                 known = true
                 account = Account.Member
                 unsure = false
                 if (check != Check.None) launch { compare(member) }
+                // The applet left the front while this was loading.
+                else if (halfway) wanted?.let { wanted = null; want(it) }
+                halfway = false
                 launch { library(member) }
                 val query = Query("browse", "collection", mapOf("feedKey" to "current"), "account", emptyList(), "private")
                 client.observeObjects(query, Bounds(0, 100)).use { feed ->
@@ -394,19 +440,18 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         if (moves && account == Account.Member && !catalog.moving) catalog.at = path
         if (moves && path != "/queue") pages["/queue"]?.rows = null
         if (top.optBoolean("empty")) {
-            pages.getOrPut(path) { Page(path) }.apply { this.rows = emptyList(); name = top.optString("heading"); byline = top.optString("byline"); readAt = SystemClock.elapsedRealtime(); stuck = false }
+            own(path).apply { this.rows = emptyList(); name = top.optString("heading"); byline = top.optString("byline"); readAt = SystemClock.elapsedRealtime(); stuck = false }
             return
         }
         val items = withContext(Dispatchers.Default) { rows.mapNotNull(::readItem) }
         if (!ours()) return
         items.firstNotNullOfOrNull { it.profile.takeIf(collectionPath::matches) }?.let { person = it }
         if (items.isEmpty()) return
-        val page = pages.getOrPut(path) { Page(path) }
+        val page = own(path)
         page.rows = items
         page.readAt = SystemClock.elapsedRealtime()
         page.stuck = false
-        trim()
     }
 
-    val queue get() = page("/queue").rows.orEmpty().filter { it.queueGroup.isNotEmpty() }
+    val queue by derivedStateOf { if (covered) emptyList() else pages["/queue"]?.rows.orEmpty().filter { it.queueGroup.isNotEmpty() } }
 }

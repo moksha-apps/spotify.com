@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.coroutineScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.launch
 
 /** One screen as the shell sees it: a tab's root, or the place on top of it. */
@@ -45,13 +48,13 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
                 Notices(app)
                 if (app.site.checking) Asking(app, Modifier.weight(1f)) else Scenes(app, Modifier.weight(1f))
-                if (!door.full) MessageHost(app.over)
+                if (!door.full) key(app.over.drops) { MessageHost(app.over) }
                 if (!typing) Below(app, door)
             }
             FullPlayer(app.player, door, app.playerActions(door::raise, door::lower))
             // The player covers the usual place for messages, so it shows them itself.
-            if (door.full) MessageHost(app.over, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 60.dp))
-            CoverPage(app)
+            if (door.full) key(app.over.drops) { MessageHost(app.over, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 60.dp)) }
+            key(app.over.drops) { CoverPage(app) }
             ProtectedPage(app)
             Overlays(app.over)
         }
@@ -75,8 +78,12 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
 @Composable private fun Work(app: App) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(app) {
-        launch { app.stage.run() }
-        launch { app.site.run() }
+        launch {
+            // Nothing keeps asking Spotify's pages while the applet is out of sight.
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                try { coroutineScope { launch { app.stage.run() }; launch { app.site.run() } } } finally { app.sleep() }
+            }
+        }
         launch { app.actions.watch() }
         launch { app.player.run(lifecycle) }
     }
@@ -161,7 +168,7 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
             }
         }) { scene ->
             CompositionLocalProvider(LocalMorph provides Morph(this@SharedTransitionLayout, this)) {
-                Box(Modifier.fillMaxSize().background(colors.page)) { Screen(app, scene) }
+                Box(Modifier.fillMaxSize().inert { scene != trail.scene() }.background(colors.page)) { Screen(app, scene) }
             }
         }
     }
@@ -230,7 +237,7 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
         exit = fadeOut(tween(Motion.STATE)) + if (still) ExitTransition.None else scaleOut(tween(Motion.STATE), .95f)) {
         val (art, title, byline) = kept ?: return@AnimatedVisibility
         val pull = remember { mutableFloatStateOf(0f) }
-        BackGesture(wanted != null, { pull.floatValue = it }, { pull.floatValue = 0f }) { app.cover = null }
+        BackGesture(wanted != null, { if (!still) pull.floatValue = it }, { pull.floatValue = 0f }) { app.cover = null }
         Column(Modifier.fillMaxSize().graphicsLayer { val s = 1f - .1f * pull.floatValue; scaleX = s; scaleY = s }
             .background(Night.page).safeDrawingPadding()) {
             IconButton(Icon.Close, "Close", Modifier.padding(4.dp), tint = Night.text) { app.cover = null }

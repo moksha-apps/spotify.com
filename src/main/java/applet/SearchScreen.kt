@@ -45,16 +45,19 @@ private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "
 
 @Composable private fun ColumnScope.Typing(app: App, done: () -> Unit) {
     val search = app.search
+    // What was looked for says something about the person, so it waits for the proof like their lists.
+    val hidden = app.member && app.site.owner == null
+    val recent = if (hidden) emptyList() else search.recent
     LazyColumn(Modifier.weight(1f)) {
-        if (search.recent.isNotEmpty()) item("title") { SectionTitle("Recent searches", action = "Clear") { app.forgetSearches() } }
-        items(search.recent, key = { it }) { term ->
+        if (recent.isNotEmpty()) item("title") { SectionTitle("Recent searches", action = "Clear") { app.forgetSearches() } }
+        items(recent, key = { it }) { term ->
             MenuRow(term, glide(), Icon.Clock, trailing = {
                 IconButton(Icon.Close, "Remove $term", tint = colors.muted, size = 18.dp) { search.forget(term) }
             }) { done(); search.submit(term) }
         }
         item("note") {
             Column {
-                if (search.recent.isEmpty()) Text("Search for songs, artists, podcasts, books or people. Recent searches stay until you leave the applet.",
+                if (recent.isEmpty()) Text("Search for songs, artists, podcasts, books or people. Recent searches stay until you leave the applet.",
                     Modifier.padding(Gutter), small())
                 SwitchRow("Suggest while I type", search.suggest, "Sends each pause in your typing to Spotify.") { on ->
                     if (!on) search.suggest = false

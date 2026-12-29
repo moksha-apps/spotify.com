@@ -166,8 +166,8 @@ class MainActivity : ComponentActivity() {
         stage.site = site
         // Opening the full player also moves the page, which would lose a question still to come.
         player.unseen = { step -> stage.spare { if (stage.settled && !stage.visible) step() } }
-        player.ours = { stage.owner != null && stage.owner == site.holder }
-        player.proven = { site.holder.let { it != null && client.accountScope("main") == it } }
+        player.ours = { site.agreed }
+        player.proven = { site.agreed && client.accountScope("main").let { it != null && it == site.owner } }
         val actions = Actions(client, receipts, site, over, scope)
         app = App(host, site, stage, catalog, Search(client, catalog, scope), actions, over, player, sound, scope).apply {
             place?.let(::restore)

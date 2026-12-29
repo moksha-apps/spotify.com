@@ -34,6 +34,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.*
@@ -62,6 +64,20 @@ internal class Overlay {
 
     fun open(title: String = "", content: @Composable ColumnScope.() -> Unit) { sheet = Sheet(title, content) }
     fun close() { sheet = null }
+    /** Closes [one] and nothing that has taken its place. */
+    fun close(one: Sheet) { if (sheet === one) sheet = null }
+
+    /** Counts the times something had to vanish without fading, sheets apart from the rest. */
+    var sheets by mutableIntStateOf(0); private set
+    var drops by mutableIntStateOf(0); private set
+
+    /** Takes everything away at once, because it can name what belongs to an account that is no longer proven. */
+    fun drop(sheet: Boolean = true) {
+        if (sheet) { this.sheet = null; sheets++ }
+        question = null
+        message = null
+        drops++
+    }
     fun ask(title: String, note: String, yes: String, no: String = "Cancel", danger: Boolean = false, other: () -> Unit = {}, act: () -> Unit) {
         question = Question(title, note, yes, no, danger, other, act)
     }
@@ -75,11 +91,11 @@ internal val LocalOverlay = staticCompositionLocalOf { Overlay() }
 /** Draws the sheet and the question. Keep it last in the window, above the player. */
 @Composable internal fun Overlays(over: Overlay) {
     SheetHost(over)
-    QuestionHost(over)
+    key(over.drops) { QuestionHost(over) }
 }
 
 /** Takes no touch, key or spoken action once [gone] is true, even from a finger that is already down. */
-private fun Modifier.inert(gone: () -> Boolean) = composed {
+internal fun Modifier.inert(gone: () -> Boolean) = composed {
     val block = pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) awaitPointerEvent(PointerEventPass.Initial).let { event -> if (gone()) event.changes.forEach { it.consume() } }
@@ -88,29 +104,42 @@ private fun Modifier.inert(gone: () -> Boolean) = composed {
     if (gone()) block.clearAndSetSemantics { } else block
 }
 
+/** Tells when the system takes a touch away, which looks like a finger that stopped and let go. */
+internal fun Modifier.taken(tell: (Boolean) -> Unit) = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach {
+            if (it.changedToDownIgnoreConsumed()) tell(false) else if (it.changedToUpIgnoreConsumed() && it.isConsumed) tell(true)
+        }
+    }
+}
+
 @Composable private fun SheetHost(over: Overlay) {
     val wanted = over.sheet
-    val close = over::close
-    var shown by remember { mutableStateOf(wanted) }
+    var shown by remember(over.sheets) { mutableStateOf<Overlay.Sheet?>(null) }
     val scope = rememberCoroutineScope()
     // 0 is open and 1 is out of sight.
     val away = remember { Slide(1f, scope) }
     val still = reducedMotion()
     var tall by remember { mutableIntStateOf(1) }
     val scroll = remember(shown) { androidx.compose.foundation.ScrollState(0) }
-    LaunchedEffect(wanted) {
+    LaunchedEffect(wanted, over.sheets) {
         if (wanted != null) {
+            if (shown == null) away.set(1f)
             shown = wanted
-            away.to(0f, tween(Motion.SHEET_IN, easing = Motion.Settle))
-        } else if (shown != null) away.to(1f, tween(Motion.SHEET_OUT, easing = Motion.Leave)) { shown = null }
+            away.to(0f, tween(if (still) Motion.PRESS else Motion.SHEET_IN, easing = Motion.Settle))
+        } else if (shown != null) away.to(1f, tween(if (still) Motion.PRESS else Motion.SHEET_OUT, easing = Motion.Leave)) { shown = null }
     }
     val sheet = shown ?: return
-    BackHandler(wanted != null, close)
+    val close = { over.close(sheet) }
+    // A press or drag that began on this sheet never reaches the one that took its place.
+    val live = { over.sheet === sheet }
+    BackHandler(wanted === sheet, close)
+    var taken by remember(sheet) { mutableStateOf(false) }
     fun release(speed: Float) {
-        if (over.sheet == null) return
-        if (away.value > .35f || speed > 1400f) close() else away.to(0f, speed = speed / tall)
+        if (!live()) return
+        if (!taken && (away.value > .35f || speed > 1400f)) close() else away.to(0f, speed = if (taken) 0f else speed / tall)
     }
-    fun drag(by: Float) { if (over.sheet != null) away.set(away.value + by / tall) }
+    fun drag(by: Float) { if (live()) away.set(away.value + by / tall) }
     // A list inside the sheet scrolls first. Pulled past its top, the sheet follows the finger.
     val nested = remember(sheet) { object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
@@ -120,12 +149,13 @@ private fun Modifier.inert(gone: () -> Boolean) = composed {
         override suspend fun onPreFling(available: Velocity): Velocity =
             if (away.value > 0f) { release(available.y); available } else Velocity.Zero
     } }
-    Box(Modifier.fillMaxSize().inert { over.sheet == null }) {
+    key(sheet) { Box(Modifier.fillMaxSize().inert { !live() }) {
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * (1f - away.value)) }
             .pointerInput(Unit) { detectTapGestures { close() } }
             .semantics { contentDescription = "Close"; role = Role.Button; onClick { close(); true } })
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().widthIn(max = 560.dp)
             .padding(top = 48.dp).statusBarsPadding().onSizeChanged { tall = it.height.coerceAtLeast(1) }
+            .taken { taken = it; if (it && live() && away.value > 0f) away.to(0f) }
             .graphicsLayer { if (still) alpha = 1f - away.value else translationY = tall * away.value }
             .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).background(colors.bar)
             .pointerInput(Unit) { detectTapGestures { } }.semantics { paneTitle = sheet.title.ifEmpty { "Menu" } }
@@ -142,7 +172,7 @@ private fun Modifier.inert(gone: () -> Boolean) = composed {
             }
             Column(Modifier.nestedScroll(nested).verticalScroll(scroll).padding(bottom = 8.dp)) { sheet.content(this) }
         }
-    }
+    } }
 }
 
 @Composable private fun QuestionHost(over: Overlay) {

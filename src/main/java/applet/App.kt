@@ -69,9 +69,9 @@ internal class App(
         sound.ended = { starting = null }
         site.left = { gone ->
             // A menu that sent the page to its own item keeps its place, and shows nothing until the proof is back.
-            if (gone || site.checking || !site.moving || actions.subject == null) actions.forget()
-            over.answer()
-            over.hush()
+            val menu = !gone && !site.checking && site.moving && actions.subject != null
+            if (!menu) actions.forget()
+            over.drop(sheet = !menu)
             cover = null
             // A search moves Spotify's page too, and must not cost what was picked for it. It stays covered until the proof is back.
             if (gone || site.checking || !site.moving) { draft = null; plans.clear() }
@@ -86,6 +86,15 @@ internal class App(
                 search.forget()
             }
         }
+    }
+
+    /** The applet is out of sight. What it showed of the account is gone when it comes back, until a new proof. */
+    fun sleep() {
+        site.sleep()
+        stage.apart()
+        actions.forget()
+        over.drop()
+        cover = null
     }
 
     val member get() = site.account == Account.Member

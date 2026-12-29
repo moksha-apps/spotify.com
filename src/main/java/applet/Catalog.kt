@@ -135,12 +135,14 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
                 mounted = false
             }
             mounted = true
+            // Nothing may come between opening the page and silencing it.
+            val silent = withContext(NonCancellable) {
             session.mount("browse", host, View(host.context).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
             }, android.graphics.Color.BLACK, if (wide) SiteOptions(desktop = DesktopPage()) else SiteOptions()) { }
             at = "/"
             // This page must never sound. Without a confirmed mute it does not stay open.
-            val silent = try { session.setAudioMuted("browse", true) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
+            try { session.setAudioMuted("browse", true) } catch (_: Exception) { false } }
             if (!silent) return@repeat
             // mount starts its own navigation. Wait for that document before replacing it.
             if (withTimeoutOrNull(20_000) { ready() } == true) return

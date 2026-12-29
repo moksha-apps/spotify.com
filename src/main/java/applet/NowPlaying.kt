@@ -52,6 +52,10 @@ internal class PlayerActions(
 /** How far the full player is open, from 0 (a bar above the tabs) to 1. One value moves everything. */
 internal class PlayerDoor(scope: CoroutineScope) {
     val open = Slide(0f, scope)
+    /** Where it stands or is going, which is also where a drag that is taken away returns to. */
+    private var goal by mutableFloatStateOf(0f)
+    val lowering get() = goal == 0f
+    private var taken = false
     /** Nothing plays, so there is nothing to open. */
     var empty = false
     var tall by mutableIntStateOf(1)
@@ -61,12 +65,16 @@ internal class PlayerDoor(scope: CoroutineScope) {
     val full by derivedStateOf { open.value > .5f }
     val between by derivedStateOf { open.value > 0f && open.value < 1f }
 
-    fun raise() = open.to(if (empty) 0f else 1f)
-    fun lower() = open.to(0f)
+    fun raise() { goal = if (empty) 0f else 1f; open.to(goal) }
+    fun lower() { goal = 0f; open.to(goal) }
+    /** The system took the finger away, or a new one came down. */
+    fun taken(yes: Boolean) { taken = yes; if (yes && between) open.to(goal) }
     fun drag(by: Float) { if (!empty) open.set(open.value - by / tall) }
     fun release(speed: Float) {
+        if (taken) return open.to(goal)
         val up = !empty && if (kotlin.math.abs(speed) > 900f) speed < 0 else open.value > .5f
-        open.to(if (up) 1f else 0f, speed = -speed / tall)
+        goal = if (up) 1f else 0f
+        open.to(goal, speed = -speed / tall)
     }
 }
 
@@ -75,14 +83,15 @@ internal class PlayerDoor(scope: CoroutineScope) {
     return remember { PlayerDoor(scope) }
 }
 
-@Composable private fun Modifier.pull(door: PlayerDoor) = draggable(rememberDraggableState { door.drag(it) },
+@Composable private fun Modifier.pull(door: PlayerDoor) = taken(door::taken).draggable(rememberDraggableState { door.drag(it) },
     Orientation.Vertical, onDragStopped = { door.release(it) })
 
 /** The night bar above the tabs. It is the same surface that becomes the full player. */
 @Composable internal fun MiniPlayer(player: Player, door: PlayerDoor, visited: Boolean, actions: PlayerActions) {
     val now = player.now
-    val elsewhere = now == null && player.devices.output != Output.Unspecified
-    if (now == null && !elsewhere && !visited && !player.unknown && !player.starting && !player.unnamed) return
+    val withheld = player.withheld
+    val elsewhere = now == null && !withheld && player.devices.output != Output.Unspecified
+    if (now == null && !elsewhere && !visited && !player.unknown && !player.starting && !withheld) return
     Column(Modifier.fillMaxWidth().background(Night.page)) {
         val moved = animateFloatAsState(if (now == null) 0f else now.at / now.length.toFloat(),
             if (reducedMotion()) snap() else tween(if (now?.playing == true) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
@@ -93,7 +102,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
             player.uncertain || player.unknown -> "Check the last change in Spotify"
             player.starting -> "Press pause to stop it"
             actions.quiet -> "This applet is muted"
-            player.unnamed -> "Spotify hasn’t said whose player this is"
+            withheld -> "Waiting for Spotify to confirm your account"
             now == null -> player.devices.output.detail
             actions.stops.isNotEmpty() -> "Stops ${actions.stops}"
             now.byline.isNotEmpty() -> now.byline
@@ -108,7 +117,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
             else Glyph(if (elsewhere) Icon.Speaker else Icon.Note, Night.accent, Modifier.padding(horizontal = 10.dp))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
                 AnimatedContent(if (player.starting && now == null) "Starting" else now?.title?.ifBlank { "Now playing" }
-                    ?: if (player.unnamed) "Something is playing" else player.devices.output.title,
+                    ?: if (player.unnamed) "Something is playing" else if (withheld) "Spotify’s player" else player.devices.output.title,
                     transitionSpec = { Motion.swap() }, label = "title") {
                     Text(it, style = TextStyle(Night.text, 14.sp, FontWeight.Bold, lineHeight = 18.sp), maxLines = 1)
                 }
@@ -129,18 +138,21 @@ internal class PlayerDoor(scope: CoroutineScope) {
 @Composable internal fun FullPlayer(player: Player, door: PlayerDoor, actions: PlayerActions) {
     val latest = player.now
     var kept by remember { mutableStateOf(latest) }
-    if (latest != null) kept = latest
+    val withheld = player.withheld
+    if (latest != null) kept = latest else if (withheld) kept = null
+    val empty = latest == null && !withheld
     SideEffect { door.empty = latest == null }
-    LaunchedEffect(latest == null) { if (latest == null && !door.shut) door.lower() }
+    LaunchedEffect(empty) { if (empty && !door.shut) door.lower() }
     val still = reducedMotion()
     Box(Modifier.fillMaxSize().onSizeChanged { door.tall = it.height.coerceAtLeast(1) }) {
         val now = kept
-        if (door.shut || now == null) return@Box
+        if (door.shut || (now == null && !withheld)) return@Box
         BackGesture(true, { if (!still) door.open.set(1f - it * .25f) }, door::raise, door::lower)
         Box(Modifier.fillMaxSize().graphicsLayer {
             if (still) alpha = door.open.value else translationY = size.height * (1f - door.open.value)
-        }.background(Night.page).pointerInput(Unit) { detectTapGestures { } }
-            .semantics { paneTitle = "Player" }) { NightPage(player, now, door, actions) }
+        }.inert { door.lowering }.background(Night.page).pointerInput(Unit) { detectTapGestures { } }
+            .semantics { paneTitle = "Player" }) { if (now == null) Withheld(player, door) else NightPage(player, now, door, actions) }
+        if (now == null) return@Box
         // While the page moves, one floating copy of the cover stands in for both.
         if (door.between && !still && door.small != Rect.Zero && door.large != Rect.Zero) {
             val density = LocalDensity.current
@@ -152,6 +164,20 @@ internal class PlayerDoor(scope: CoroutineScope) {
             }) { Cover(now.cover, with(density) { door.large.width.toDp() }, name = now.title, large = true) }
         }
     }
+}
+
+/** The open player while the two pages do not agree on the account. Pausing always works. */
+@Composable private fun Withheld(player: Player, door: PlayerDoor) = Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 4.dp),
+    horizontalAlignment = Alignment.CenterHorizontally) {
+    Row(Modifier.fillMaxWidth().pull(door).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(Icon.Down, "Close the player", tint = Night.text, action = door::lower)
+    }
+    Spacer(Modifier.weight(1f))
+    Text("Waiting for Spotify to confirm your account", Modifier.padding(horizontal = 24.dp).semantics { heading(); liveRegion = LiveRegionMode.Polite },
+        TextStyle(Night.text, 18.sp, FontWeight.Bold, lineHeight = 24.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+    Text("What plays shows again once it has.", Modifier.padding(top = 6.dp, bottom = 24.dp), small(Night.muted))
+    if (player.can("Pause")) PlayButton(true, "Pause", 72.dp, Night.accent, Night.onAccent) { player.send("Pause") }
+    Spacer(Modifier.weight(1f))
 }
 
 @Composable private fun NightPage(player: Player, now: TransportState, door: PlayerDoor, actions: PlayerActions) {
