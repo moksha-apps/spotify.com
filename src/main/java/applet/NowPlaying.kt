@@ -47,6 +47,8 @@ internal const val END = -1
 internal class PlayerActions(
     val stops: String, val timer: (Int) -> Unit, val quiet: Boolean, val unmute: () -> Unit,
     val site: () -> Unit, val queue: (() -> Unit)?, val about: (TransportState) -> Unit,
+    /** Asks again for what was chosen and didn't start. */
+    val again: (() -> Unit)? = null,
 )
 
 /** How far the full player is open, from 0 (a bar above the tabs) to 1. One value moves everything. */
@@ -309,6 +311,14 @@ internal class PlayerDoor(scope: CoroutineScope) {
 /** Says why the controls are off, with the way forward. Silent when all is well. */
 @Composable private fun Trouble(player: Player, actions: PlayerActions) {
     val now = player.now
+    val again = actions.again
+    if (again != null && !actions.quiet) return Column(Modifier.fillMaxWidth().padding(top = 16.dp).border(1.dp, Night.line, colors.shape).padding(start = 14.dp, top = 12.dp)) {
+        Text("What you chose didn’t start.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, small(Night.text))
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            for ((name, act) in listOf("Try again" to again, "See original" to actions.site))
+                Box(Modifier.press(null, action = act).heightIn(min = 48.dp), Alignment.Center) { Text(name, style = small(Night.accent, FontWeight.Bold)) }
+        }
+    }
     val (text, action) = when {
         actions.quiet -> "This applet is muted. Unmute it, then press play." to "Unmute"
         player.uncertain -> "Spotify hasn’t confirmed the last change. Check it on the original page." to "See original"

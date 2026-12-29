@@ -94,7 +94,7 @@ internal fun ProfileChooser(profiles: Profiles, busy: Boolean, unsaved: Boolean,
                 MenuRow("Profile ${index + 1}", icon = Icon.Person, enabled = !busy, chevron = true) { open(index) }
             MenuRow("Add another profile", icon = Icon.Plus, note = "Starts signed out", enabled = !busy, line = false, action = add)
             if (unsaved) Note("Your choice couldn’t be saved. Try again.", Modifier.padding(horizontal = Gutter, vertical = 12.dp))
-            if (profiles.unread) Note("Saved sign-ins that can’t be read stay on this phone. They aren’t opened or removed.",
+            if (profiles.unread) Note("At least one more profile was started or saved here and can’t be read. It may be one you were adding when the applet closed. It stays on this phone, unopened.",
                 Modifier.padding(horizontal = Gutter, vertical = 16.dp))
         }
     }

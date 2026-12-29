@@ -48,7 +48,8 @@ private val openToGuests = setOf("genre", "concerts")
             if (first != null) item("tools") {
                 Column {
                     if (first.kind == "concert") ConcertTools(app, all, view)
-                    val kinds = remember(all) { kinds(all) }
+                    if (path == "/content-feed") Note("The latest from artists, podcasts and shows you follow.", Modifier.padding(horizontal = Gutter, vertical = 8.dp))
+                    val kinds = remember(all) { if (path == "/content-feed") listOf(MUSIC, SPOKEN) else kinds(all) }
                     if (kinds.isNotEmpty()) Choices(listOf("All") + kinds, view.kind.ifEmpty { "All" }, Gutter) {
                         view.kind = if (it == "All" || it == view.kind) "" else it
                     }

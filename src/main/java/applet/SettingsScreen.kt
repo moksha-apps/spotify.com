@@ -139,7 +139,7 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
     val art = LocalArtwork.current
     val context = LocalContext.current
     var bytes by remember { mutableIntStateOf(art.bytes) }
-    var recent by remember { mutableIntStateOf(app.search.recent.size) }
+    var recent by remember { mutableIntStateOf(app.search.recent.size + app.search.opened.size) }
     MenuRow("Covers", icon = Icon.Disc, note = Formatter.formatShortFileSize(context, bytes.toLong()), trailing = {
         Button("Clear", look = Look.Outline, enabled = bytes > 0, height = 44.dp) {
             app.over.ask("Clear covers?", "They load again when you’re online.", "Clear") {

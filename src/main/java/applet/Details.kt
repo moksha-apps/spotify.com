@@ -74,7 +74,7 @@ import androidx.compose.ui.unit.sp
                     val artist = album?.tracks?.firstOrNull()?.credits?.firstOrNull { it.name == album.artist }
                     val art = album?.art?.ifBlank { null } ?: place.art
                     CollectionHead(place.title.ifEmpty { "Album" }, album?.artist ?: place.byline,
-                        album?.let { if (it.clipped) "First ${it.tracks.size} songs" else songs(it.tracks.size) }.orEmpty(), art, "Album", place.path,
+                        album?.let { if (it.clipped) "First ${it.tracks.size} songs" else listOfNotNull(songs(it.tracks.size), it.tracks.total()).joinToString(" · ") }.orEmpty(), art, "Album", place.path,
                         cover = if (art.isEmpty()) null else ({ app.cover = Triple(art, place.title, album?.artist ?: place.byline) }),
                         open = artist?.let { { app.open("/artist/" + it.id, it.name) } })
                     Tools(Modifier.padding(start = 4.dp), {
@@ -117,13 +117,22 @@ import androidx.compose.ui.unit.sp
                 if (matches.isEmpty()) Empty("Nothing matches", "No loaded song fits this search.", action = "Clear search") { state.query = "" }
                 else Column {
                     if (album.clipped) ListFoot(app, place.path, album.tracks.size, "songs loaded")
-                    album.tracks.firstOrNull()?.credits?.firstOrNull { it.name == album.artist }?.let { by ->
+                    val names = album.artist.split(", ")
+                    // The whole name first, since a band's own name can hold a comma.
+                    val credits = album.tracks.flatMap { it.credits }.distinctBy { it.id }
+                    for (by in credits.filter { it.name == album.artist }.ifEmpty { credits.filter { it.name in names } })
                         MenuRow("More by ${by.name}", Modifier.padding(top = 12.dp), Icon.Disc, chevron = true, line = false) { app.open("/artist/" + by.id, by.name) }
-                    }
                 }
             }
         }
     }
+}
+
+/** How long the whole list plays, or nothing when the length of any song is missing. */
+private fun List<Track>.total(): String? {
+    if (isEmpty() || any { !it.duration.matches(Regex("""\d+(:\d\d){1,2}""")) }) return null
+    val minutes = (sumOf { seconds(it.duration) } + 30) / 60
+    return if (minutes >= 60) "${minutes / 60} hr ${minutes % 60} min" else "${minutes.coerceAtLeast(1)} min"
 }
 
 internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"

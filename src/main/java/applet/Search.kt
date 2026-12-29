@@ -29,6 +29,8 @@ internal class Search(private val session: Session, private val catalog: Catalog
     var kind by mutableStateOf(SearchKind.All); private set
     var focused by mutableStateOf(false)
     var recent by mutableStateOf(emptyList<String>()); private set
+    /** What was opened from the results, newest first. */
+    var opened by mutableStateOf(emptyList<Item>()); private set
     var suggest by mutableStateOf(false)
     /** The term the shown results belong to. */
     var asked by mutableStateOf(""); private set
@@ -74,7 +76,14 @@ internal class Search(private val session: Session, private val catalog: Catalog
         run()
     }
 
-    fun forget(item: String? = null) { recent = if (item == null) emptyList() else recent - item }
+    fun forget(item: String? = null) {
+        if (item == null) opened = emptyList()
+        recent = if (item == null) emptyList() else recent - item
+    }
+
+    fun keep(item: Item) { opened = (listOf(item.copy(section = "", queueGroup = "")) + opened.filter { it.path != item.path }).take(12) }
+
+    fun drop(item: Item) { opened = opened.filter { it.path != item.path } }
 
     private fun drop() {
         catalog.release()

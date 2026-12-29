@@ -48,8 +48,14 @@ private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "
     // What was looked for says something about the person, so it waits for the proof like their lists.
     val hidden = app.member && app.site.owner == null
     val recent = if (hidden) emptyList() else search.recent
+    val opened = if (hidden) emptyList() else search.opened
     LazyColumn(Modifier.weight(1f)) {
-        if (recent.isNotEmpty()) item("title") { SectionTitle("Recent searches", action = "Clear") { app.forgetSearches() } }
+        if (recent.isNotEmpty() || opened.isNotEmpty()) item("title") { SectionTitle("Recent searches", action = "Clear") { app.forgetSearches() } }
+        items(opened, key = { it.path }, contentType = { "opened" }) { item ->
+            ItemRow(app, item, null, glide(), note = listOf(named(if (item.book) "book" else item.kind), item.creator).filter { it.isNotBlank() }.distinct().joinToString(" · ")) {
+                IconButton(Icon.Close, "Remove ${item.title}", tint = colors.muted, size = 18.dp) { search.drop(item) }
+            }
+        }
         items(recent, key = { it }) { term ->
             MenuRow(term, glide(), Icon.Clock, trailing = {
                 IconButton(Icon.Close, "Remove $term", tint = colors.muted, size = 18.dp) { search.forget(term) }
@@ -57,7 +63,7 @@ private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "
         }
         item("note") {
             Column {
-                if (recent.isEmpty()) Text("Search for songs, artists, podcasts, books or people. Recent searches stay until you leave the applet.",
+                if (recent.isEmpty() && opened.isEmpty()) Text("Search for songs, artists, podcasts, books or people. Recent searches stay until you leave the applet.",
                     Modifier.padding(Gutter), small())
                 SwitchRow("Suggest while I type", search.suggest, "Sends each pause in your typing to Spotify.") { on ->
                     if (!on) search.suggest = false

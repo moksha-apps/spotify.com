@@ -104,7 +104,12 @@ internal class App(
     }
 
     /** Opens a row, or plays it when it is something to hear. [from] is the list it sits in. */
-    fun open(item: Item, from: String? = null) = when {
+    fun open(item: Item, from: String? = null) {
+        if (trail.tab == Tab.Search && trail.stack.isEmpty() && item.path.isNotEmpty() && !item.unavailable) search.keep(item)
+        go(item, from)
+    }
+
+    private fun go(item: Item, from: String?) = when {
         item.path.isEmpty() -> Unit
         item.unavailable -> over.ask("“${item.title}” isn’t available", "Spotify doesn’t offer it here now. Another release of it may still play.",
             "Find another version", "Close") {
@@ -155,7 +160,7 @@ internal class App(
     fun sounding(path: String) = player.sounding && site.track != null && path == "/track/" + site.track
 
     fun play(path: String, item: String? = null) {
-        if (!member) return needAccount("Log in to listen", "Spotify plays music for signed-in listeners. You can still look around.")
+        if (!member) return needAccount("Log in to listen", "Spotify plays for people with an account, and a free one is enough. You can still look around.")
         if (loading(item ?: path) || (sounding(item ?: path) && !sound.pending)) return player.send("Pause")
         begin(Wish(site.holder ?: return, path, item))
     }
@@ -186,8 +191,15 @@ internal class App(
         return true
     }
 
+    /** What was asked for last and didn't start, for the player to say. */
+    private var stuck by mutableStateOf<Wish?>(null)
+
+    /** Asks again for what didn't start, while the same account is here. */
+    val again: (() -> Unit)? get() = stuck?.takeIf { due(it) && !sound.pending }?.let { { begin(it) } }
+
     private fun begin(wish: Wish) {
         if (!ready(wish.owner) { begin(wish) }) return
+        stuck = null
         val (path, item) = wish.path to wish.item
         sound.play({ !away && due(wish) }) { press, clean ->
             val end = stage.start(path, item, wish.owner, press, clean)
@@ -202,6 +214,7 @@ internal class App(
         val owner = site.holder ?: return
         val wish = Wish(owner, (if (state.episode) "/episode/" else "/track/") + state.item, null)
         if (!ready(owner) { resume(state) }) return
+        stuck = null
         sound.play({ !away && due(wish) }) { press, clean ->
             val end = if (clean) stage.resume(state, owner, press) else stage.start(wish.path, null, owner, press, false)
             if (press.live) finish(end, wish)
@@ -211,6 +224,7 @@ internal class App(
 
     private fun finish(end: Start, wish: Wish) {
         starting = null
+        stuck = wish.takeIf { end != Start.Playing && end != Start.Alone && end != Start.Ask }
         when (end) {
             Start.Playing -> silences = 0
             Start.Alone -> over.say("Only this one plays. Spotify hasn’t loaded its place in the list.")
@@ -291,7 +305,7 @@ internal fun pageFor(path: String): PlayerPage = if (path in destinations) Playe
 internal val LocalApp = staticCompositionLocalOf<App> { error("No session") }
 
 internal fun App.playerActions(raise: () -> Unit = {}, lower: () -> Unit = {}): PlayerActions = PlayerActions(host.stops, host::timer, sound.chosen && sound.silent, { sound.choose(false) },
-    site = { host.website() }, queue = { lower(); open("/queue", "Queue") },
+    site = { host.website() }, queue = { lower(); open("/queue", "Queue") }, again = again,
     about = { now ->
         val id = site.track
         if (id != null) menu(Item(now.title, "track", "/track/$id", art = now.cover, creator = now.byline))

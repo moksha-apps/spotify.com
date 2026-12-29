@@ -26,6 +26,10 @@ private fun Item.group() = when {
 }
 
 /** The filters this list can use, named as they read on a chip. */
+internal const val MUSIC = "Music"
+internal const val SPOKEN = "Podcasts & shows"
+private val Item.spoken get() = kind == "show" || kind == "episode"
+
 internal fun kinds(rows: List<Item>): List<String> {
     if (rows.any { it.chapter }) return rows.map { it.group() }.filter { it.isNotEmpty() }.distinct()
     val names = rows.map { plural(it.kind, it.book) }.distinct()
@@ -46,7 +50,7 @@ internal fun arrange(rows: List<Item>, view: ListView): List<Item> {
     val term = view.term.trim()
     val kept = rows.filter {
         val kind = view.kind
-        (kind.isEmpty() || plural(it.kind, it.book) == kind || it.group() == kind ||
+        (kind.isEmpty() || (kind == MUSIC && !it.spoken) || (kind == SPOKEN && it.spoken) || plural(it.kind, it.book) == kind || it.group() == kind ||
             (kind == "Collaborators" && it.kind == "user" && it.creator == "Collaborator")) &&
             (view.mine.isEmpty() || it.owned == (view.mine == "By you")) &&
             (view.place.isBlank() || it.venue.contains(view.place.trim(), true)) &&
