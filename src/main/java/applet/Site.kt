@@ -126,6 +126,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private var known = false
     /** Somebody else used the applet since the last account was proven, signed in or not. */
     private var met = false
+    /** A page said that nobody is signed in while somebody was, and a new one has been asked since. */
+    private var doubted = false
     /** Runs when private content has to go: out of sight, or for good when true. */
     var left: (Boolean) -> Unit = {}
     /** Runs when an account is proven where none was. True when what was typed before may be somebody else's. */
@@ -226,11 +228,9 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 name
             }
             if (shut) { left(false); catalog.renew(); return@launch }
-            if (name == null || name != held) {
-                // A page that cannot name its account any more is not asked again. The next one starts fresh.
-                if (name == null) catalog.renew()
-                return@launch leave()
-            }
+            // A page that cannot name its account any more is not asked again. The next one starts fresh.
+            if (name == null) return@launch recheck()
+            if (name != held) return@launch leave()
             unveil()
             round++
             // A page that was closed opens at Home again. Take it back to the list on the screen, so what
@@ -250,6 +250,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         move?.cancel()
         tenure++
         met = true
+        doubted = false
         left(true)
         pages.clear(); views.clear()
         offlineRows = emptyList(); person = ""
@@ -292,14 +293,22 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         doubt?.cancel()
         move?.cancel()
         clash = false
-        if (account == Account.Member) {
-            check = Check.Lists
-            shut = false
-            park()
-            left(false)
-        } else { account = Account.Checking; wanted = null }
-        catalog.renew()
+        doubted = false
         asked++
+        if (account == Account.Member) return recheck()
+        account = Account.Checking
+        wanted = null
+        catalog.renew()
+        round++
+    }
+
+    /** A new page has to name the account. Everything personal waits out of sight, and only its answer ends that. */
+    private fun recheck() {
+        check = Check.Lists
+        shut = false
+        park()
+        left(false)
+        catalog.renew()
         round++
     }
 
@@ -389,6 +398,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             if (held != null && member != held) leave()
             val first = held == null
             held = member
+            doubted = false
             unveil()
             // What was queued before may have been played, so only a fresh reading counts.
             pages["/queue"]?.rows = null
@@ -445,8 +455,9 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     }
 
     /**
-     * Waits until Spotify's page names its account and gives that. Null once it says twice that nobody is
-     * signed in, or when only the page that plays can still say it.
+     * Waits until Spotify's page names its account and gives that. Null once it says long enough that nobody is
+     * signed in, or when only the page that plays can still say it. A slow page draws an offer to log in before it
+     * knows better, so while somebody was signed in a second, new page has to say the same.
      */
     private suspend fun identify(): String? {
         val start = SystemClock.elapsedRealtime()
@@ -462,6 +473,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 check = Check.None
                 val first = held == null
                 held = name
+                doubted = false
                 veiled = true
                 shut = true
                 known = true
@@ -476,7 +488,12 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 // Guests get their public rows from the page that plays, so it opens while this is made sure of.
                 absent()
             }
-            if (nobody >= 2) {
+            if (nobody >= if (held == null) 2 else 4) {
+                if (held != null && !doubted) {
+                    doubted = true
+                    recheck()
+                    return null
+                }
                 unsure = false
                 check = Check.None
                 if (held != null) leave(Account.Expired)

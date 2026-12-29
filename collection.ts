@@ -4,8 +4,13 @@ const origin = 'https://open.spotify.com';
 const hidden = '[hidden],[inert],[aria-hidden="true"]';
 const visible = (node: Element) => node.getClientRects().length > 0 && !node.closest(hidden);
 
+const account = '[data-testid="user-widget"],[data-testid="user-widget-link"]';
+
+// An account button that Spotify keeps on the page but doesn't show says nothing.
 export function guest(doc: Document) {
-  return doc.location.origin === origin && !doc.querySelector('[data-testid="user-widget"],[data-testid="user-widget-link"]') &&
+  const button = doc.querySelector(account);
+  if (button && (visible(button) || Array.from(doc.querySelectorAll(account)).some(visible))) return false;
+  return doc.location.origin === origin &&
     Array.from(doc.querySelectorAll('[data-testid="login-button"]')).some(visible);
 }
 

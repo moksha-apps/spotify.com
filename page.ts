@@ -482,8 +482,11 @@ function standing() {
       const observer = new MutationObserver(() => { timer ??= window.setTimeout(publish, 450); });
       observer.observe(doc, { subtree: true, childList: true, attributes: true,
         attributeFilter: ['hidden', 'inert', 'aria-hidden', 'role', 'data-testid'] });
+      // A header can also come or go through its style or its words alone, which nothing above notices.
+      const check = window.setInterval(() => { if (!doc.hidden) timer ??= window.setTimeout(publish, 0); }, 2000);
       signal.addEventListener('abort', () => {
         observer.disconnect();
+        window.clearInterval(check);
         window.clearTimeout(timer);
       }, { once: true });
       publish();

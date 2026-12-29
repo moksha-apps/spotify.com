@@ -245,15 +245,18 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         while (true) {
             try {
                 client.observeObjects(query, Bounds(0, 1)).use { feed ->
+                    fun out(state: FeedState<JSONObject>) =
+                        (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value?.optBoolean("out")
                     feed.states.mapNotNull { state ->
                         if (state is FeedState.Closed || state is FeedState.Failed) throw IllegalStateException()
-                        (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value?.optBoolean("out")
+                        out(state)
                     }.distinctUntilChanged().collectLatest { out ->
                         if (!out) return@collectLatest
                         // The page can draw its signed-out header for a moment while it loads.
                         delay(2500)
                         snapshotFlow { site.account == Account.Member && !site.checking }.first { it }
-                        if (told) return@collectLatest
+                        // That can have taken long, so the page's word right now is what counts.
+                        if (told || out(feed.states.value) != true) return@collectLatest
                         told = true
                         apart()
                         sound.lapse()
