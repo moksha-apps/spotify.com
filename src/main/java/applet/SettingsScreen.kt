@@ -75,44 +75,49 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
     var term by remember { mutableStateOf("") }
     fun shows(vararg words: String) = term.isBlank() || words.any { it.contains(term.trim(), true) }
     Field(term, "Find a setting", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it }
+    // While searching, each match stands alone and says where it belongs.
+    val finding = term.isNotBlank()
+    fun note(section: String, usual: String = "") = if (finding) section else usual
+    val here = "This applet"; val there = "On Spotify"; val phone = "On this phone"
     val account = topics.filter { shows(it.first, it.third) }
     val hidden = shows("Private session", "Privacy") && app.hidden != null && app.site.owner != null
-    val look = shows("Appearance", "Theme", "Dark", "Text size", "Compact library", "Reduce motion", "Plays on artist pages", "Display")
-    val sound = shows("Sound", "Mute", "Audio", "Sleep timer")
-    val phone = shows("Storage", "Covers", "Moksha Settings", "Browser", "About", "Version")
+    val theme = shows("Appearance", "Theme", "Dark", "Display")
+    val text = shows("Text size", "Font", "Display")
+    val compact = shows("Compact library", "Covers", "Names only")
+    val still = shows("Reduce motion", "Animation")
+    val plays = shows("Plays on artist pages")
+    val sleep = shows("Sleep timer")
+    val mute = shows("Mute this applet", "Sound", "Audio", "Volume") && app.sound.able
+    val storage = shows("Storage", "Covers", "Recent searches")
+    val moksha = shows("Moksha Settings", "Browser", "Developer tools")
+    val about = shows("About", "Version")
 
-    if (look) {
-        Group("This applet")
-        MenuRow("Appearance", icon = Icon.Sun, value = host.appearance.label, chevron = true) {
-            over.pick("Appearance", Theme.entries.map { it.label }, host.appearance.label) { name -> host.appearance = Theme.entries.first { it.label == name } }
-        }
+    if (!finding) Group(here)
+    if (theme) MenuRow("Appearance", icon = Icon.Sun, note = note(here), value = host.appearance.label, chevron = true) {
+        over.pick("Appearance", Theme.entries.map { it.label }, host.appearance.label) { name -> host.appearance = Theme.entries.first { it.label == name } }
+    }
+    if (text) {
         val size = sizes.firstOrNull { it.second == host.textScale }?.first ?: "System size"
-        MenuRow("Text size", icon = Icon.Type, value = size, chevron = true) {
+        MenuRow("Text size", icon = Icon.Type, note = note(here), value = size, chevron = true) {
             over.pick("Text size", sizes.map { it.first }, size) { name -> host.textScale = sizes.first { it.first == name }.second }
         }
     }
-    if (look) {
-        SwitchRow("Compact library", host.layout == "Compact", "Names only, no covers", Icon.Lines) { host.layout = if (it) "Compact" else "List" }
-        SwitchRow("Reduce motion", host.still, "Pages fade instead of moving", Icon.Hidden) { host.still = it }
-        SwitchRow("Plays on artist pages", host.plays, "How often each song was played", Icon.Play) { host.plays = it }
+    if (compact) SwitchRow("Compact library", host.layout == "Compact", note(here, "Names only, no covers"), Icon.Lines) { host.layout = if (it) "Compact" else "List" }
+    if (still) SwitchRow("Reduce motion", host.still, note(here, "Pages fade instead of moving"), Icon.Hidden) { host.still = it }
+    if (plays) SwitchRow("Plays on artist pages", host.plays, note(here, "How often each song was played"), Icon.Play) { host.plays = it }
+    if (sleep) MenuRow("Sleep timer", icon = Icon.Moon, note = note(here), value = host.stops.replaceFirstChar { it.uppercase() }.ifEmpty { "Off" }, chevron = true) {
+        sleepSheet(over, app.playerActions())
     }
-    if (sound) {
-        if (!look) Group("This applet")
-        MenuRow("Sleep timer", icon = Icon.Moon, value = host.stops.replaceFirstChar { it.uppercase() }.ifEmpty { "Off" }, chevron = true) {
-            sleepSheet(over, app.playerActions())
-        }
-        if (app.sound.able) SwitchRow("Mute this applet", app.sound.chosen,
-            if (!app.sound.chosen) "Pauses this phone and keeps its sound off" else if (app.sound.silent) "Muted until you turn this off" else "Turning the sound off",
-            Icon.Volume) { app.sound.choose(it) }
-    }
+    if (mute) SwitchRow("Mute this applet", app.sound.chosen,
+        note(here, if (!app.sound.chosen) "Pauses this phone and keeps its sound off" else if (app.sound.silent) "Muted until you turn this off" else "Turning the sound off"),
+        Icon.Volume) { app.sound.choose(it) }
+    if (!finding) Group(there)
     if (hidden) {
-        Group("On Spotify")
         val on = app.hidden == true
-        SwitchRow("Private session", on, "Nobody sees what you play while it’s on", Icon.Hidden) { app.privacy(!on) }
+        SwitchRow("Private session", on, note(there, "Nobody sees what you play while it’s on"), Icon.Hidden) { app.privacy(!on) }
     }
     if (account.isNotEmpty()) {
-        if (!hidden) Group("On Spotify")
-        for ((name, icon, note) in account) MenuRow(name, icon = icon, note = note, chevron = name in prepared,
+        for ((name, icon, about) in account) MenuRow(name, icon = icon, note = note(there, about), chevron = name in prepared,
             trailing = if (name in prepared) null else ({ Glyph(Icon.Out, colors.muted, size = 18.dp) })) {
             val own = prepared[name]
             if (own != null) app.open(PREFS + own, name)
@@ -122,15 +127,13 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
             }
         }
     }
-    if (phone) {
-        Group("On this phone")
-        MenuRow("Storage", icon = Icon.Folder, chevron = true) { app.open(STORAGE, "Storage") }
-        MenuRow("Moksha Settings", icon = Icon.Settings, note = "Browser and developer tools", chevron = true) { MokshaSettings.show(host.activity) }
-        MenuRow("About", icon = Icon.Info, chevron = true) { app.open(ABOUT, "About") }
-        if (!host.activity.usesWebView()) Text("This browser can’t play protected songs. Choose Android System WebView in Moksha Settings, then log in again.",
-            Modifier.padding(Gutter), small())
-    }
-    if (!look && !sound && !hidden && account.isEmpty() && !phone) Text("No setting matches “${term.trim()}”.", Modifier.padding(Gutter), small())
+    if (!finding) Group(phone)
+    if (storage) MenuRow("Storage", icon = Icon.Folder, note = note(phone), chevron = true) { app.open(STORAGE, "Storage") }
+    if (moksha) MenuRow("Moksha Settings", icon = Icon.Settings, note = note(phone, "Browser and developer tools"), chevron = true) { MokshaSettings.show(host.activity) }
+    if (about) MenuRow("About", icon = Icon.Info, note = note(phone), chevron = true) { app.open(ABOUT, "About") }
+    if (moksha && !host.activity.usesWebView()) Text("This browser can’t play protected songs. Choose Android System WebView in Moksha Settings, then log in again.",
+        Modifier.padding(Gutter), small())
+    if (account.isEmpty() && listOf(theme, text, compact, still, plays, sleep, mute, hidden, storage, moksha, about).none { it }) Text("No setting matches “${term.trim()}”.", Modifier.padding(Gutter), small())
     if (app.member && term.isBlank()) MenuRow("Log out", icon = Icon.Leave, danger = true, line = false) {
         over.ask("Log out of Spotify?", "Spotify’s own menu does this. Open it, choose your picture, then Log out. What’s playing stops.", "Open Spotify") { app.visit("/", "Spotify") }
     }
