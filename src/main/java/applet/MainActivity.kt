@@ -159,7 +159,6 @@ class MainActivity : ComponentActivity() {
     private suspend fun begin(saved: Bundle?, traces: Boolean) {
         val notes = try { withContext(Dispatchers.IO) { prefs.all } } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
         profiles = Profiles.read(notes.orEmpty(), traces || notes == null)
-        if (profiles.open != null && !profiles.fresh && !profiles.unread) withContext(Dispatchers.IO) { dropEarly() }
         welcome = FirstVisit.pending(notes?.get("welcome") as? Boolean, !profiles.fresh)
         theme = Theme.entries.firstOrNull { it.name == notes?.get("appearance") } ?: Theme.Moksha
         scale = notes?.get("textScale") as? Float ?: 1f
@@ -178,7 +177,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         active = chosen
-        if (welcome) busy = false else start(saved?.getBundle("place")?.takeIf { it.getInt("profile") == active })
+        if (welcome) return run { busy = false }
+        start(saved?.getBundle("place")?.takeIf { it.getInt("profile") == active })
+        // Nobody waits for this, so it comes well after everything else has opened.
+        if (!profiles.fresh && !profiles.unread && session != null) scope.launch(Dispatchers.IO) { delay(30_000); dropEarly { isActive } }
     }
 
     private suspend fun start(place: Bundle? = null) {
@@ -628,12 +630,16 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Drops only copies that hold nothing the notes could have lost: no newer file, or one like the older.
-     * What can't be read or removed stays, and the applet opens all the same.
+     * What can't be read or removed stays, and so do large ones. It looks at a few each time and stops after a
+     * second or once nothing is [wanted] any more.
      */
-    private fun dropEarly() {
+    private fun dropEarly(wanted: () -> Boolean) {
+        val end = SystemClock.elapsedRealtime() + 1_000
         try {
-            for (old in earlies()) {
+            for (old in earlies().shuffled().take(8)) {
+                if (!wanted() || SystemClock.elapsedRealtime() > end) return
                 val names = old.list() ?: continue
+                if (names.sumOf { File(old, it).length() } > 1_000_000) continue
                 if (paired[1] in names && (paired[0] !in names || same(File(old, paired[0]), File(old, paired[1])))) old.deleteRecursively()
             }
             // Goes only when nothing else was kept.
