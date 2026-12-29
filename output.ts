@@ -46,6 +46,20 @@ function classify(label: string, node: Element) {
   return 'unknown';
 }
 
+/**
+ * Where a press would be heard, for a press that has not happened. "neutral" is Spotify's own control in the
+ * player saying that no device is chosen. It proves no local output. "missing" is a page that says nothing.
+ */
+export function destination(doc: Document, media: HTMLMediaElement[], owner: string) {
+  const { output } = outputState(doc, media, owner);
+  if (output) return output;
+  const free = Array.from(doc.querySelectorAll<HTMLElement>(controls)).filter(node =>
+    visible(node) && !node.closest(disabled) && belongsTo(node, owner) &&
+    [node.getAttribute('aria-label')?.trim(), node.innerText?.trim()].filter(Boolean).every(label => /^Connect to a device$/i.test(label!)) &&
+    !!(node.getAttribute('aria-label')?.trim() || node.innerText?.trim()));
+  return free.length === 1 ? 'neutral' : 'missing';
+}
+
 export function outputState(doc: Document, media: HTMLMediaElement[], owner: string) {
   const signals = doc.querySelectorAll<HTMLElement>(status + ',' + notices);
   if (signals.length > 32) return { output: 'unknown' };

@@ -1,4 +1,5 @@
 import { locator } from './actions.ts';
+import { sight } from './sight.ts';
 
 const origin = 'https://open.spotify.com';
 type Request = { action?: string; generation?: string; expected?: string; previousRate?: string; path?: string; item?: string; turn?: number };
@@ -9,11 +10,11 @@ type OutputReader = typeof import('./output');
 const route = (path: string) => path.replace(/^\/intl-[a-z-]+(?=\/|$)/, '').replace(/\/$/, '') || '/';
 
 // What can be asked for while playing from the applet is off. None of it starts or changes what plays.
-const harmless = ['where', 'stopLocal', 'sounding', 'idle', 'Ready', 'Close'];
+const harmless = ['where', 'sight', 'stopLocal', 'sounding', 'idle', 'Ready', 'Close'];
 
 /** With [on] false every command that could start or change what plays is refused here, whoever sends it. */
 export function playerReader(currentOwner: (doc: Document) => string | false | null,
-    { visible, belongsTo, outputState }: OutputReader, on = true) {
+    { visible, belongsTo, outputState, destination }: OutputReader, on = true) {
   // The opaque handle is valid only while the same player and local clock
   // remain observable. A transfer away and back retires the old controls.
   let previous: { root: Element; item: string; owner: string; media?: HTMLMediaElement; generation: string } | undefined;
@@ -88,6 +89,17 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     view.addEventListener('click', last, true);
   }
 
+  // Reads what stands on the page and leaves it, and everything remembered here, alone.
+  function look(doc: Document, request: Request) {
+    const base = { page, now: performance.now() };
+    const owner = currentOwner(doc);
+    if (!owner || doc.hidden || doc.defaultView?.navigator.onLine === false) return base;
+    const media = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'));
+    const seen = sight(doc, { visible, idle: idle(doc), output: destination(doc, media, owner),
+      button: startButton(request, doc, visible) ?? startButton(request, doc, visible, /^Pause\b/), item: request.item ?? request.path });
+    return currentOwner(doc) === owner ? { ...base, member: true, ...seen } : base;
+  }
+
   function playback(request: Request, document: Document) {
     if (document.location.origin !== origin) { previous = undefined; return {}; }
     if (!on && request.action && !harmless.includes(request.action)) return {};
@@ -98,6 +110,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     }
     if (request.action === 'where')
       return { page, born, there: !!request.path && route(decodeURI(document.location.pathname)) === route(decodeURI(request.path)) };
+    if (request.action === 'sight') return look(document, request);
     follow(document);
     const before = previous;
     previous = undefined;
