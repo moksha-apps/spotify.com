@@ -53,19 +53,13 @@ import kotlinx.coroutines.delay
     }
 }
 
-/** Spotify makes these. Each one is prepared here first. */
-@Composable internal fun CreateScreen(app: App) {
-    Column(Modifier.fillMaxSize()) {
-        RootHeader("Create") { AccountButton(app) }
-        LazyColumn(Modifier.weight(1f)) {
-            item {
-                Column {
-                    if (!app.member) Text("Log in to make playlists. You can still search and look around.", Modifier.padding(Gutter), small())
-                    MenuRow("Playlist", icon = Icon.Note, note = "Collect songs and episodes", chevron = true) { app.newPlaylist() }
-                    MenuRow("Blend", icon = Icon.People, note = "Mix your taste with a friend’s", chevron = true) { app.open(BLEND, "Blend") }
-                    MenuRow("Folder", icon = Icon.Folder, note = "Keep playlists together", chevron = true) { app.newFolder() }
-                }
-            }
-        }
+/** Spotify makes these. Each one is prepared here first, over whatever page is open. */
+internal fun App.create() {
+    val app = this
+    over.open("Create") {
+        if (!member) Text("Log in to make playlists. You can still search and look around.", Modifier.padding(Gutter), small())
+        MenuRow("Playlist", icon = Icon.AddToList, note = "Songs or episodes, in your order") { newPlaylist() }
+        MenuRow("Blend", icon = Icon.People, note = "A shared mix of your taste and a friend’s") { over.close(); app.open(BLEND, "Blend") }
+        MenuRow("Playlist folder", icon = Icon.Folder, note = "Keep playlists together", line = false) { newFolder() }
     }
 }

@@ -69,7 +69,7 @@ internal class Place(val path: String, title: String = "", art: String = "", byl
 }
 
 internal enum class Tab(val label: String, val icon: Icon) {
-    Home("Home", Icon.Home), Search("Search", Icon.Search), Library("Library", Icon.Library), Create("Create", Icon.Plus);
+    Home("Home", Icon.Home), Search("Search", Icon.Search), Library("Library", Icon.Library);
 
     /** The Spotify page this tab reads, if it needs one. */
     val path get() = when (this) { Home -> "/"; Library -> "/collection"; else -> null }

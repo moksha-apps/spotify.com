@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -194,7 +195,6 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
         Tab.Home -> HomeScreen(app)
         Tab.Search -> SearchScreen(app)
         Tab.Library -> LibraryScreen(app)
-        Tab.Create -> CreateScreen(app)
     } else when {
         place.path == "/" -> ShelfScreen(app, place)
         place.path == "/queue" -> QueueScreen(app)
@@ -213,7 +213,7 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     }
 }
 
-/** The selected mark is one line that glides between the four tabs. */
+/** The selected mark is one line that glides between the tabs. Create is no page: it opens a sheet over the one that is open. */
 @Composable private fun TabBar(app: App) {
     val now = app.trail.tab
     val at = animateFloatAsState(now.ordinal.toFloat(), Motion.move(), label = "tab")
@@ -221,7 +221,7 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     val mark = colors.accent
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Row(Modifier.fillMaxWidth().background(colors.bar).drawBehind {
-        val wide = size.width / Tab.entries.size
+        val wide = size.width / (Tab.entries.size + 1)
         drawRect(line, size = Size(size.width, 1.dp.toPx()))
         val x = wide * at.value
         drawRect(mark, Offset(if (rtl) size.width - x - wide else x, 0f), Size(wide, 2.dp.toPx()))
@@ -229,17 +229,20 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
         for (tab in Tab.entries) {
             val on = tab == now
             val tint by animateColorAsState(if (on) colors.accent else colors.muted, Motion.state(), label = "tint")
-            Column(Modifier.weight(1f).semantics { selected = on }.press(role = Role.Tab) { app.choose(tab) }
-                .heightIn(min = 56.dp).padding(top = 8.dp, bottom = 6.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                Glyph(tab.icon, tint, wash = on)
-                // Four labels share the width. The largest text sizes give up a little only where a label would be cut.
-                BasicText(tab.label, Modifier.padding(top = 2.dp),
-                    TextStyle(tint, 11.sp, if (on) FontWeight.Bold else FontWeight.Medium, fontFamily = Sans, textAlign = TextAlign.Center),
-                    maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(9.sp, 11.sp, .25.sp))
-            }
+            TabCell(tab.label, tab.icon, tint, on, Modifier.weight(1f).semantics { selected = on }.press(role = Role.Tab) { app.choose(tab) })
         }
+        TabCell("Create", Icon.Plus, colors.muted, false, Modifier.weight(1f).press { app.create() })
     }
 }
+
+@Composable private fun TabCell(label: String, icon: Icon, tint: Color, on: Boolean, modifier: Modifier) =
+    Column(modifier.heightIn(min = 56.dp).padding(top = 8.dp, bottom = 6.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        Glyph(icon, tint, wash = on)
+        // Four labels share the width. The largest text sizes give up a little only where a label would be cut.
+        BasicText(label, Modifier.padding(top = 2.dp),
+            TextStyle(tint, 11.sp, if (on) FontWeight.Bold else FontWeight.Medium, fontFamily = Sans, textAlign = TextAlign.Center),
+            maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(9.sp, 11.sp, .25.sp))
+    }
 
 /** A cover at full width on the night page. */
 @Composable private fun CoverPage(app: App) {
@@ -252,16 +255,18 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
         val (art, title, byline) = kept ?: return@AnimatedVisibility
         val pull = remember { mutableFloatStateOf(0f) }
         BackGesture(wanted != null, { if (!still) pull.floatValue = it }, { pull.floatValue = 0f }) { app.cover = null }
-        Column(Modifier.fillMaxSize().graphicsLayer { val s = 1f - .1f * pull.floatValue; scaleX = s; scaleY = s }
+        BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { val s = 1f - .1f * pull.floatValue; scaleX = s; scaleY = s }
             .background(Night.page).safeDrawingPadding()) {
-            IconButton(Icon.Close, "Close", Modifier.padding(4.dp), tint = Night.text) { app.cover = null }
-            Spacer(Modifier.weight(1f))
-            Picture(art, Modifier.fillMaxWidth().aspectRatio(1f), name = title, large = true)
-            Column(Modifier.padding(Gutter)) {
-                Text(title, style = TextStyle(Night.text, 22.sp, FontWeight.Bold, lineHeight = 28.sp))
-                if (byline.isNotEmpty()) Text(byline, style = body(Night.muted))
+            // A short window gives up some of the picture, so its name and Close keep their room.
+            val side = minOf(maxWidth, maxHeight - 200.dp)
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.weight(1f).fillMaxWidth()) { IconButton(Icon.Close, "Close", Modifier.padding(4.dp), tint = Night.text) { app.cover = null } }
+                Picture(art, Modifier.size(side), name = title, large = true)
+                Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = Gutter, vertical = 28.dp), Arrangement.Bottom, Alignment.CenterHorizontally) {
+                    Text(title, style = TextStyle(Night.text, 18.sp, FontWeight.Bold, lineHeight = 24.sp, textAlign = TextAlign.Center), maxLines = 3)
+                    if (byline.isNotEmpty()) Text(byline, Modifier.padding(top = 2.dp), body(Night.muted).copy(textAlign = TextAlign.Center), maxLines = 2)
+                }
             }
-            Spacer(Modifier.weight(1f))
         }
     }
 }

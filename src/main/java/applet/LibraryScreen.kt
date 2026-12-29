@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
         RootHeader("Library") {
             if (app.member) {
                 IconButton(Icon.Search, "Search your library", chosen = view.searching) { view.searching = !view.searching; view.term = "" }
-                IconButton(Icon.Plus, "Create") { app.choose(Tab.Create) }
+                IconButton(Icon.Plus, "Create") { app.create() }
             }
             AccountButton(app)
         }
