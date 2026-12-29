@@ -1,16 +1,20 @@
 package applet
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal const val SITE_ORDER = "Spotify’s order"
-internal val layouts = listOf("List", "Compact", "Grid", "Small grid")
+/** Every way to show a list, by its saved name, with what it is called and drawn as. */
+internal val layouts = mapOf("Compact" to ("Compact list" to Icon.Numbers), "List" to ("List" to Icon.List),
+    "Small grid" to ("Small grid" to Icon.Grid), "Grid" to ("Large grid" to Icon.LargeGrid))
 
 internal fun orders(rows: List<Item>) = listOfNotNull(SITE_ORDER, "Alphabetical",
     "Creator".takeIf { rows.any { it.creator.isNotBlank() } },
@@ -102,10 +106,16 @@ internal class Picked {
         number = number, explicit = item.explicit, current = current, playing = app.player.sounding,
         enabled = !item.unavailable, line = compact, saved = app.actions.saved(item.path) == true,
         progress = item.heard?.takeIf { it > 0f && it < 1f },
-        lead = if (choosing) ({ Box(Modifier.size(50.dp), Alignment.Center) { CheckMark(item.path in picked.paths) } }) else null,
+        lead = if (choosing) ({ Box(Modifier.size(50.dp), Alignment.Center) { CheckMark(item.path in picked.paths) } })
+            else if (item.kind == "folder" && !compact) ({ FolderTile(50.dp) }) else null,
         trailing = trailing ?: if (item.duration.isEmpty()) null else ({ Text(item.duration, Modifier.padding(horizontal = 4.dp), mono()) }),
         menu = if (choosing || item.path.isEmpty()) null else ({ app.menu(item, from) }),
         open = if (item.path.isEmpty()) null else ({ if (choosing) picked.toggle(item.path) else app.open(item, from) }))
+}
+
+/** Folders have no cover of their own. */
+@Composable private fun FolderTile(size: Dp) = Box(Modifier.size(size).background(colors.tile, colors.shape), Alignment.Center) {
+    Glyph(Icon.Folder, colors.accent, size = minOf(size * .44f, 48.dp))
 }
 
 /** A cover with its name under it, for shelves and grids. */
@@ -113,7 +123,7 @@ internal class Picked {
     val spot = "card" + item.section
     Column(modifier.width(size).touched(app, item, spot).press("Open", sink = true, long = { app.menu(item) }) { app.open(item) },
         horizontalAlignment = if (item.person) Alignment.CenterHorizontally else Alignment.Start) {
-        Cover(item.art, size, Modifier.morphFrom(app, item, spot), name = item.title, round = item.person, large = size > 160.dp)
+        if (item.kind == "folder") FolderTile(size) else Cover(item.art, size, Modifier.morphFrom(app, item, spot), name = item.title, round = item.person, large = size > 160.dp)
         Text(item.title, Modifier.padding(top = 8.dp), body(weight = FontWeight.Medium), maxLines = 2)
         if (note) Text(item.release.ifBlank { item.creator }.ifBlank { named(item.kind) }, style = small(), maxLines = 1)
     }
@@ -139,7 +149,7 @@ internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, fro
 /** Lists that are empty for a new listener. Spotify draws no row in them, so the words allow for both causes. */
 private val unfilled = mapOf(
     "/collection/tracks" to Triple("No songs to show yet", "Songs you like are kept here.", "Find songs to like"),
-    "/collection/episodes" to Triple("No episodes to show yet", "Episodes you save are kept here.", "Find a podcast"),
+    "/collection/episodes" to Triple("No episodes to show yet", "Episodes you save are kept here.", "Find podcasts"),
     "/recently-played" to Triple("Nothing played to show yet", "What you play turns up here.", "Find something to play"),
     "/content-feed" to Triple("Nothing new to show", "New music and episodes from people you follow turn up here.", "Find someone to follow"),
     "/queue" to Triple("Your queue looks empty", "Add songs from their menu, or start a playlist.", "Find something to play"),
@@ -160,7 +170,7 @@ private val upsold = setOf("/collection", "/queue", "/recently-played", "/settin
             "What’s playing keeps going. Restarting the applet opens your lists again and stops the music.",
             action = "Restart", second = "Open Spotify", other = { if (path in upsold) app.host.website() else app.visit(path) }) { app.host.restart() }
         page.stuck && path in unfilled -> unfilled.getValue(path).let { (title, note, action) ->
-            Empty(title, "Spotify showed no rows here. $note", art = "chill", action = action, second = "Try again", other = { app.site.want(path, true) }) { app.choose(Tab.Search) }
+            Empty(title, "Spotify showed no rows here. $note", art = "chill", action = action, second = "Try again", other = { app.site.want(path, true) }) { if (path == "/collection/episodes") app.podcasts() else app.choose(Tab.Search) }
         }
         page.stuck && path.startsWith("/playlist/") -> Empty("This playlist didn’t load", "It may be private or gone, or Spotify’s page may have changed. What’s playing keeps going.",
             action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.want(path, true) }
@@ -182,9 +192,13 @@ private val upsold = setOf("/collection", "/queue", "/recently-played", "/settin
             app.over.pick("Sort by", orders(rows), view.order.ifEmpty { SITE_ORDER }) { view.order = it; view.scroll.requestScrollToItem(0) }
         }
         Spacer(Modifier.weight(1f))
-        if (grids) IconButton(when (layout) { "Compact" -> Icon.Lines; "Grid" -> Icon.Grid; "Small grid" -> Icon.SmallGrid; else -> Icon.List },
-            "Layout: $layout", size = 22.dp) { app.over.pick("Layout", layouts, layout, choose) }
+        if (grids) layouts.getValue(layout).let { (name, icon) -> IconButton(icon, "Show as: $name", size = 22.dp) { app.over.showAs(layout, choose) } }
     }
+}
+
+internal fun Overlay.showAs(chosen: String, choose: (String) -> Unit) = open("Show as") {
+    for ((value, shown) in layouts) MenuRow(shown.first, Modifier.semantics(true) { selected = value == chosen; role = Role.RadioButton }, shown.second,
+        trailing = if (value == chosen) ({ Glyph(Icon.Check, colors.accent) }) else null) { choose(value); close() }
 }
 
 /** Only the rows Spotify has drawn are here. The rest of a long list is on its page. */
