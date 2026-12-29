@@ -62,7 +62,6 @@ internal class App(
     init {
         actions.queue = { open("/queue", "Queue") }
         actions.elsewhere = ::elsewhere
-        actions.prepare = ::prepareName
         site.needed = { trail.paths + listOfNotNull(actions.subject) }
         player.said = over::say
         player.resuming = ::resume
@@ -270,7 +269,20 @@ internal class App(
 
     fun needAccount(title: String, note: String) = over.ask(title, note, "Log in", "Not now") { host.login() }
 
-    fun visit(path: String, title: String = "Spotify") = host.website(pageFor(path), title)
+    fun visit(path: String, title: String = "Spotify", detail: String = "") = host.website(pageFor(path), title, detail)
+
+    /** The name of the signed-in person, or their username until their profile has been read. */
+    val account get() = site.profile.takeIf { it.startsWith("/user/") }?.let { path ->
+        site.page(path).rows?.firstOrNull()?.heading?.ifBlank { null } ?: path.substringAfterLast('/')
+    }.orEmpty()
+
+    /** What to look at on Spotify's page before anything is changed there. */
+    fun check(item: String) = if (account.isEmpty()) "Check your account and “$item” first" else "Check it’s $account and “$item” first"
+
+    /** Whether this playlist belongs to the person, as far as the lists read here can tell. */
+    fun owns(path: String?) = member && path?.startsWith("/playlist/") == true && site.owner != null &&
+        (site.page("/collection").rows.orEmpty().any { it.path == path && it.owned } ||
+            actions.of(path).any { it.label == "Make public" || it.label == "Make private" })
 }
 
 private val destinations = setOf("/", "/search", "/collection", "/content-feed", "/recently-played", "/settings", "/concerts", "/queue")

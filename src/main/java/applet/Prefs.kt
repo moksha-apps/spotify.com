@@ -27,11 +27,11 @@ private val sheets = mapOf(
     "language" to ("Language" to listOf(Pref("Language", languages))),
 )
 
-/** What only Spotify's phone app changes, so nobody looks for it on the page that opens. */
+/** What this applet has not seen on Spotify's page, so nobody hunts for it there in vain. */
 private val elsewhere = mapOf(
-    "sound" to "Volume level and mobile data quality are set in Spotify’s phone app.",
-    "playback" to "If Spotify’s page has no switch for this, use Spotify’s own app. Fading between songs, skipping silence and what happens during calls are set in Spotify’s phone app.",
-    "content" to "If Spotify’s page has no switch for this, use Spotify’s own app. The list of people you blocked is in Spotify’s phone app.",
+    "sound" to "Look in Spotify’s own app for the equalizer, the volume level and mobile data quality if its page doesn’t show them.",
+    "playback" to "Look in Spotify’s own app for fading between songs, skipping silence and what happens during calls.",
+    "content" to "Look in Spotify’s own app for the people and artists you blocked.",
 )
 
 @Composable internal fun PrefScreen(app: App, place: Place) {
@@ -59,7 +59,7 @@ private val elsewhere = mapOf(
         Column(Modifier.hairline(colors.hairline, top = true).padding(horizontal = Gutter, vertical = 10.dp)) {
             Button("Next", Modifier.fillMaxWidth(), enabled = ready.isNotEmpty()) {
                 if (!app.member) app.needAccount("Log in to change this", "These settings belong to your Spotify account.")
-                else app.handOff("Change on Spotify", ready.map { "Set ${it.name.replaceFirstChar(Char::lowercase)} to “${chosen[it.name]}”." }, SETTINGS, "Settings")
+                else app.handOff("Change on Spotify", ready.map { "Set ${it.name.replaceFirstChar(Char::lowercase)} to “${chosen[it.name]}”." }, SETTINGS, "Settings", unseen = true)
             }
         }
     }

@@ -54,12 +54,11 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
     else if (from != "/queue" && (item.kind == "track" || item.kind == "episode" || item.kind == "chapter"))
         MenuRow("Play", icon = Icon.Play) { over.close(); play(from ?: item.path, item.path.takeIf { from != null }) }
     val copies = if (list?.startsWith("/playlist/") == true) site.page(list).rows.orEmpty().count { it.path == item.path } else 0
-    val mine = member && item.kind == "playlist" && (item.owned || options.any { it.rename } || site.page("/collection").rows.orEmpty().any { it.path == item.path && it.owned })
-    for (option in options) if (copies > 1 && option.label == "Remove from this playlist") MenuRow("Remove one copy", icon = Icon.Minus, trailing = outside) {
-        over.close(); removeCopy(item, list!!, copies)
-    } else if (!(mine && option.rename && !option.on)) MenuRow(option.label, icon = icon(option.label), trailing = if (option.on) null else outside) {
-        if (option.rename && option.on) actions.rename(option) else { over.close(); actions.choose(option, list) }
-    }
+    val mine = member && item.kind == "playlist" && (item.owned || app.owns(item.path))
+    // Spotify's own remove entry cannot say which copy it means, so this way stays open without it.
+    if (copies > 1 && app.owns(list)) MenuRow("Remove one copy", icon = Icon.Minus, trailing = outside) { over.close(); removeCopy(item, list!!, copies) }
+    for (option in options) if (copies < 2 || option.label != "Remove from this playlist")
+        MenuRow(option.label, icon = icon(option.label), trailing = if (option.on) null else outside) { over.close(); actions.choose(option, list) }
     if (member && item.kind in listable && (waited || options.isNotEmpty())) {
         MenuRow(ADD_TO_LIST, icon = Icon.Plus, trailing = outside) { over.close(); actions.elsewhere(item.path, ADD_TO_LIST, item.title, null) }
     }
@@ -74,8 +73,12 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
         MenuRow("Rename", icon = Icon.Pencil, chevron = true) { renameFolder(item) }
         MenuRow("Delete folder", icon = Icon.Trash, danger = true, trailing = outside) { over.close(); deleteFolder(item) }
     }
-    if (member && item.kind == "user" && site.profile.isNotEmpty() && item.path != site.profile)
+    if (member && item.kind == "user" && site.profile.isNotEmpty()) if (item.path == site.profile) {
+        MenuRow("Change your name", icon = Icon.Pencil, chevron = true) { changeName(item.title) }
+    } else {
+        MenuRow("Report", icon = Icon.Info, trailing = outside) { over.close(); report(item) }
         MenuRow("Block", icon = Icon.Block, danger = true, trailing = outside) { over.close(); block(item) }
+    }
     if (options.isEmpty() && member) {
         if (!waited) RowBones(3, 24.dp)
         else if (item.kind !in listable && !mine && item.kind != "folder") Text("Spotify offers no changes for this here. You can still use its own page.",
@@ -84,7 +87,8 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
     if (!member) MenuRow("Log in to save this", icon = Icon.Person) { over.close(); host.login() }
     if (item.creatorLink.isNotEmpty() && collectionPath.matches(item.creatorLink)) {
         val person = item.creatorLink.startsWith("/user/")
-        MenuRow(if (person) "Go to profile" else "Go to artist", icon = Icon.Person) {
+        val show = item.creatorLink.startsWith("/show/")
+        MenuRow(if (person) "Go to profile" else if (show) "Go to show" else "Go to artist", icon = if (show) Icon.Podcast else Icon.Person) {
             over.close(); app.open(item.creatorLink, item.creator)
         }
     }
@@ -95,6 +99,7 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
         over.close(); app.open(item.albumLink, item.album, item.art)
     }
     if (item.kind == "track" && (credits.isNotEmpty() || item.creator.isNotEmpty())) MenuRow("Credits", icon = Icon.Info, chevron = true) { credits(item, credits) }
+    if (item.kind == "user" && shareable(item.path)) MenuRow("Copy link", icon = Icon.Link) { copyLink(item.path) }
     if (shareable(item.path)) MenuRow("Share", icon = Icon.Share) { share(item.path, item.title) }
     MenuRow("See it on Spotify", icon = Icon.Out, line = false) { over.close(); visit(item.path, item.title) }
 }
@@ -112,7 +117,7 @@ internal fun App.elsewhere(path: String, label: String, title: String, from: Str
     val what = when { list == "/queue" -> "your queue"; list != null -> "this playlist"; path == SETTINGS -> "Spotify’s settings"; else -> "“$title”" }
     over.ask("${label.replace("Draft", "Change")} on Spotify?", "This opens $what on Spotify’s own page, where you can do it. It can pause what’s playing.", "Open Spotify") {
         // Spotify opens on whoever is signed in now, and this was chosen by somebody else.
-        if (site.holder == who) visit(list ?: path, title) else over.say("The account changed, so nothing was opened")
+        if (site.holder == who) visit(list ?: path, title, check(title)) else over.say("The account changed, so nothing was opened")
     }
 }
 

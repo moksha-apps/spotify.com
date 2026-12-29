@@ -379,7 +379,10 @@ class MainActivity : ComponentActivity() {
                 if (session !== client) return@launch
                 // Moving the page takes a while, and the account can end meanwhile.
                 if (page != null && app.site.holder != owner) return@launch app.over.say("The account changed, so Spotify stayed closed")
-                if (!front(client, app, title, detail)) app.over.say("Spotify didn’t open. Try again.")
+                // The page can move again while this waits its turn, so both are looked at right before it shows.
+                var moved = false
+                val same = { (page == null || app.site.holder == owner && (page is PlayerPage.Search || app.stage.at == page.path)).also { moved = !it } }
+                if (!front(client, app, title, detail, same)) app.over.say(if (moved) "Something changed, so Spotify stayed closed. Try again." else "Spotify didn’t open. Try again.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -395,14 +398,14 @@ class MainActivity : ComponentActivity() {
      * something, so the page beside it stays closed until the person is back, and the answer counts for
      * the player alone. Only the person closes the page.
      */
-    private suspend fun front(client: Session, app: App, title: String, detail: String = ""): Boolean {
+    private suspend fun front(client: Session, app: App, title: String, detail: String = "", same: () -> Boolean = { true }): Boolean {
         if (websiteVisible) return true
-        if (!webView) return client.showWebsite("main", WebsiteSheet(title, detail))
+        if (!webView) return same() && client.showWebsite("main", WebsiteSheet(title, detail))
         val shown = CompletableDeferred<Boolean>()
         scope.launch {
             try {
                 app.catalog.rest {
-                    val open = client.showWebsite("main", WebsiteSheet(title, detail))
+                    val open = same() && client.showWebsite("main", WebsiteSheet(title, detail))
                     shown.complete(open)
                     if (open) awayFrom()
                 }

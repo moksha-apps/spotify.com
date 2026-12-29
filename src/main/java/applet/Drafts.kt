@@ -34,31 +34,45 @@ internal class Draft(val who: String, val path: String, val title: String, val a
     val picks = mutableStateListOf<Item>()
 }
 
-/** Shows what is left to do on Spotify's page, with every prepared word ready to copy. */
-internal fun App.handOff(title: String, steps: List<String>, path: String, place: String, copies: List<String> = emptyList()) {
+/** Words to paste on Spotify's page, with what tells two alike apart. */
+internal class Copy(val text: String, val note: String = "")
+
+/**
+ * Shows what is left to do on Spotify's page, with every prepared word ready to copy. [item] is what the
+ * change is about. [unseen] marks a control nobody has confirmed on Spotify's page yet.
+ */
+internal fun App.handOff(title: String, steps: List<String>, path: String, place: String, copies: List<Copy> = emptyList(), item: String = place, unseen: Boolean = false) {
     val who = site.owner ?: return over.say("Spotify is still checking your account. Try again.")
     over.open(title) {
-        var copied by remember { mutableStateOf("") }
+        var copied by remember { mutableIntStateOf(-1) }
+        val name = remember { account }
+        val all = listOf((if (name.isEmpty()) "Check that Spotify shows your account" else "Check that Spotify is open as $name") +
+            if (item in destinationsByName) "." else ", and that you’re changing “$item”.") + steps + listOfNotNull(FALLBACK.takeIf { unseen })
         Column(Modifier.padding(horizontal = Gutter, vertical = 14.dp), Arrangement.spacedBy(14.dp)) {
             Note("Nothing has changed yet. Finish it on Spotify’s own page:")
-            steps.forEachIndexed { index, step ->
+            all.forEachIndexed { index, step ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("${index + 1}", Modifier.padding(top = 3.dp).widthIn(min = 14.dp), mono(colors.accent))
                     Text(step, Modifier.weight(1f), body())
                 }
             }
         }
-        for (text in copies) MenuRow(text, icon = Icon.Link, note = if (copied == text) "Copied" else "Tap to copy",
-            trailing = if (copied == text) ({ Glyph(Icon.Check, colors.accent) }) else null) { if (clip(text)) copied = text }
+        copies.forEachIndexed { index, copy ->
+            MenuRow(copy.text, icon = Icon.Link, note = listOf(copy.note, if (copied == index) "Copied" else "Tap to copy").filter { it.isNotEmpty() }.joinToString(" · "),
+                trailing = if (copied == index) ({ Glyph(Icon.Check, colors.accent) }) else null) { if (clip(copy.text)) copied = index }
+        }
         Column(Modifier.padding(horizontal = Gutter).padding(top = 14.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
             Button("Open Spotify", Modifier.fillMaxWidth(), icon = Icon.Out) {
                 over.close()
-                if (site.holder == who) visit(path, place) else over.say("The account changed, so nothing was opened")
+                if (site.holder == who) visit(path, place, check(item)) else over.say("The account changed, so nothing was opened")
             }
             Text("Opening it can pause what’s playing.", style = small())
         }
     }
 }
+
+private const val FALLBACK = "If Spotify’s page has no such choice, use Spotify’s own app."
+private val destinationsByName = setOf("Your Library", "Settings")
 
 /** Asks for one name, then passes it on. */
 private fun App.name(title: String, was: String, note: String, action: String, limit: Int = 100, next: (String) -> Unit) = over.open(title) {
@@ -81,62 +95,62 @@ internal fun App.newPlaylist(copy: Boolean = false) {
     name(if (copy) "Copy into a new playlist" else "New playlist", "", "Spotify makes the playlist. This only prepares its name.", "Next") { name ->
         handOff("Make “$name”", listOfNotNull("Choose Create, then Playlist. Spotify makes the list at once.",
             "Open Name & details, put in the name and save.",
-            "Open Liked Songs and add the songs you want to the new playlist.".takeIf { copy }), "/collection", "Your Library", listOf(name))
+            "Open Liked Songs and add the songs you want to the new playlist.".takeIf { copy }), "/collection", "Your Library", listOf(Copy(name)))
     }
 }
 
-/** A name Spotify offers to change: the person's own, or a playlist's. */
-internal fun App.prepareName(option: Option) {
-    if ("display" !in option.label) return prepare(Item(option.title, "playlist", option.path), EDIT)
-    name("Change your name", option.title, "People see this name. It can differ from your username.", "Next", 30) { name ->
-        handOff("Change your name", listOf("Choose your name at the top of your profile.", "Put in the new one and save."), option.path, option.title, listOf(name))
-    }
+internal fun App.changeName(was: String) = name("Change your name", was, "People see this name. It can differ from your username.", "Next", 30) { name ->
+    handOff("Change your name", listOf("Choose your name at the top of your profile.", "Put in the new one and save."), site.profile, was, listOf(Copy(name)), unseen = true)
 }
 
 internal fun App.newFolder() {
     if (!member) return needAccount("Log in to make a folder", "Playlists and folders are kept in your Spotify library.")
     name("New folder", "", "Folders keep playlists together. Only you see them.", "Next") { name ->
-        handOff("Make “$name”", listOf("Choose Create, then Folder.", "Give the new folder its name."), "/collection", "Your Library", listOf(name))
+        handOff("Make “$name”", listOf("Choose Create, then Folder.", "Give the new folder its name."), "/collection", "Your Library", listOf(Copy(name)))
     }
 }
 
 internal fun App.renameFolder(folder: Item) = name("Rename folder", folder.title, "Only you see folder names.", "Next") { name ->
-    handOff("Rename “${folder.title}”", listOf("Find the folder in Your Library and open its menu.", "Rename it."), "/collection", "Your Library", listOf(name))
+    handOff("Rename “${folder.title}”", listOf("Find the folder in Your Library and open its menu.") + twin(folder) + "Rename it.", "/collection", "Your Library",
+        listOf(Copy(name)), folder.title, unseen = true)
 }
 
-internal fun App.deleteFolder(folder: Item) = over.ask("Delete “${folder.title}”?", "The playlists inside go back to your library. You delete it on Spotify’s page, " +
-    "from the folder’s own menu. Opening it can pause what’s playing.", "Open Spotify", danger = true, act = still { visit("/collection", "Your Library") })
+/** Folders can share a name, and Spotify shows nothing here that tells them apart. */
+private fun App.twin(folder: Item) = listOfNotNull("Another folder has this name. Look inside to find the right one.".takeIf {
+    site.page("/collection").rows.orEmpty().count { it.kind == "folder" && it.title.equals(folder.title, true) } > 1 })
 
-internal fun App.deletePlaylist(list: Item) = over.ask("Delete “${list.title}”?", "You delete it on Spotify’s page, from the playlist’s own menu. Spotify’s account page " +
-    "can bring it back for 90 days. Opening it can pause what’s playing.", "Open Spotify", danger = true, act = still { visit(list.path, list.title) })
+internal fun App.deleteFolder(folder: Item) = handOff("Delete “${folder.title}”", listOf("Find the folder in Your Library and open its menu.") + twin(folder) +
+    "Read what Spotify says about the playlists inside, then delete the folder.", "/collection", "Your Library", item = folder.title, unseen = true)
 
-internal fun App.block(person: Item) = over.ask("Block ${person.title}?", "They can’t see your profile or listening activity. You block them on Spotify’s page, " +
-    "from the menu of their profile. Opening it can pause what’s playing.", "Open Spotify", danger = true, act = still { visit(person.path, person.title) })
+internal fun App.deletePlaylist(list: Item) = handOff("Delete “${list.title}”", listOf("Open the playlist’s menu and choose Delete.",
+    "Read what Spotify asks before you confirm. This applet can’t bring the playlist back."), list.path, list.title)
 
-/** Runs only while the account that was asked is still the one signed in. */
-private fun App.still(act: () -> Unit): () -> Unit {
-    val who = site.holder
-    return { if (who != null && site.holder == who) act() else over.say("The account changed, so nothing was opened") }
-}
+internal fun App.block(person: Item) = handOff("Block ${person.title}", listOf("Open the menu of their profile and choose to block them.",
+    "Read what Spotify says it changes before you confirm."), person.path, person.title, unseen = true)
+
+/** Spotify's page may offer this in the person's own menu. Nobody has confirmed it there yet. */
+internal fun App.report(person: Item) = handOff("Report ${person.title}", listOf("Open the menu of their profile and look for a way to report it.",
+    "Spotify’s form asks what is wrong."), person.path, person.title, unseen = true)
 
 internal fun App.moveToFolder(list: Item) = over.open("Move to folder") {
     val folders = remember { site.page("/collection").rows.orEmpty().filter { it.kind == "folder" } }
     var term by remember { mutableStateOf("") }
     var chosen by remember { mutableStateOf<String?>(null) }
-    fun next(steps: List<String>, copy: List<String> = emptyList()) =
+    fun next(steps: List<String>, copy: List<Copy> = emptyList()) =
         handOff("Move “${list.title}”", listOf("Open the playlist’s menu and choose Move to folder.") + steps, list.path, list.title, copy)
     if (folders.size > 6) Field(term, "Find a folder", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it }
     MenuRow("New folder", icon = Icon.Plus) {
-        name("New folder", "", "The playlist moves into it.", "Next") { next(listOf("Choose Create folder and give it its name."), listOf(it)) }
+        name("New folder", "", "The playlist moves into it.", "Next") { next(listOf("Choose Create folder and give it its name."), listOf(Copy(it))) }
     }
     if (folders.isNotEmpty() && term.isBlank()) RadioRow("No folder", chosen == "") { chosen = "" }
-    for (folder in folders) if (folder.title.contains(term.trim(), true)) RadioRow(folder.title, chosen == folder.path) { chosen = folder.path }
+    for (folder in folders) if (folder.title.contains(term.trim(), true)) RadioRow(folder.title, chosen == folder.path,
+        note = if (folders.count { it.title.equals(folder.title, true) } > 1) "Another folder has this name" else "") { chosen = folder.path }
     if (folders.isEmpty()) Text("No folder is loaded here. Spotify’s own menu lists all of them.", Modifier.padding(Gutter), small())
     val folder = folders.firstOrNull { it.path == chosen }
     Column(Modifier.padding(Gutter)) {
         Button("Next", Modifier.fillMaxWidth(), enabled = chosen != null || folders.isEmpty()) {
-            if (chosen == "") handOff("Move “${list.title}”", listOf("Find the playlist in Your Library.", "Take it out of its folder."), "/collection", "Your Library")
-            else next(listOf(if (folder == null) "Pick the folder there." else "Pick “${folder.title}”."))
+            if (chosen == "") handOff("Move “${list.title}”", listOf("Find the playlist in Your Library.", "Take it out of its folder."), "/collection", "Your Library", item = list.title, unseen = true)
+            else next(if (folder == null) listOf("Pick the folder there.") else twin(folder) + "Pick “${folder.title}”.")
         }
     }
 }
@@ -156,14 +170,14 @@ internal fun App.credits(item: Item, people: List<Credit>) = over.open("Credits"
     Label("Performed by", Modifier.padding(start = Gutter, top = 16.dp, bottom = 4.dp))
     for (person in people) MenuRow(person.name, icon = Icon.Person, chevron = true) { over.close(); app.open("/artist/" + person.id, person.name) }
     if (people.isEmpty()) MenuRow(item.creator, icon = Icon.Person)
-    Text("Writers, producers and sources are listed on Spotify’s page, where you can also report a wrong credit.", Modifier.padding(Gutter), small())
-    MenuRow("See all credits on Spotify", icon = Icon.Out, line = false) { over.close(); visit(item.path, item.title) }
+    Text("Spotify’s page for this song may also name its writers and producers.", Modifier.padding(Gutter), small())
+    MenuRow("See the song on Spotify", icon = Icon.Out, line = false) { over.close(); visit(item.path, item.title) }
 }
 
 /** Spotify names the list and the song but not which copy, so the person picks the copy there. */
-internal fun App.removeCopy(item: Item, list: String, count: Int) = over.ask("Remove one copy?",
-    "“${item.title}” is in this playlist ${if (count == 2) "twice" else "$count times"}. On Spotify’s page, open the menu of the copy you don’t want and remove only that one.",
-    "Open Spotify", act = still { visit(list, "Playlist") })
+internal fun App.removeCopy(item: Item, list: String, count: Int) = handOff("Remove one copy", listOf(
+    "“${item.title}” is in this playlist at least ${if (count == 2) "twice" else "$count times"}. Find the copy you don’t want.", "Open the menu of that row and remove only that one."),
+    list, site.page(list).rows?.firstOrNull()?.heading?.ifBlank { null } ?: "Playlist", item = item.title)
 
 internal fun App.rate(show: Place) {
     if (!member) return needAccount("Log in to rate this", "Ratings belong to your Spotify account.")
@@ -179,7 +193,7 @@ internal fun App.rate(show: Place) {
             Note("Spotify asks you to play an episode or two before it takes a rating.")
             Button("Next", Modifier.fillMaxWidth(), enabled = stars > 0) {
                 handOff("Give it ${if (stars == 1) "1 star" else "$stars stars"}", listOf("Choose the rating under the show’s name.",
-                    "Pick ${if (stars == 1) "1 star" else "$stars stars"} and send it.", "If the page takes no rating, rate the show in Spotify’s phone app."), show.path, show.title)
+                    "Pick ${if (stars == 1) "1 star" else "$stars stars"} and send it."), show.path, show.title, unseen = true)
             }
         }
     }
@@ -207,7 +221,7 @@ internal fun App.prepare(list: Item, screen: String) {
     val changed = name != draft.title || about.isNotEmpty()
     fun save() = app.handOff("Save “${name}”", listOfNotNull("Open the playlist’s menu and choose Edit details.",
         "Change the name.".takeIf { name != draft.title }, "Put in the description.".takeIf { about.isNotEmpty() }, "Save there."),
-        draft.path, draft.title, listOfNotNull(name.takeIf { it != draft.title }, about.takeIf { it.isNotEmpty() }))
+        draft.path, draft.title, listOfNotNull(name.takeIf { it != draft.title }, about.takeIf { it.isNotEmpty() }).map { Copy(it) })
     Column(Modifier.fillMaxSize().imePadding()) {
         PageHeader("Edit playlist", { app.back() }, cross = true) {
             Button("Next", Modifier.padding(end = 8.dp), enabled = changed && name.isNotEmpty() && !hidden, height = 44.dp, action = ::save)
@@ -228,7 +242,7 @@ internal fun App.prepare(list: Item, screen: String) {
             Label("Order and songs", Modifier.padding(start = Gutter, top = 20.dp, bottom = 4.dp))
             MenuRow("Add songs", icon = Icon.Plus, chevron = true) { app.open(ADD, "Add songs") }
             MenuRow("Reorder or remove songs", icon = Icon.Sort, note = "On Spotify’s page. It can pause what’s playing.", trailing = { Glyph(Icon.Out, colors.muted, size = 18.dp) }) {
-                app.visit(draft.path, draft.title)
+                app.visit(draft.path, draft.title, app.check(draft.title))
             }
         }
     }
@@ -282,7 +296,12 @@ internal fun App.prepare(list: Item, screen: String) {
             Button("Next", enabled = !hidden, height = 44.dp) {
                 app.handOff(if (count == 1) "Add 1 song" else "Add $count songs", listOf("Copy a name below and look for it with the search on the playlist’s page.",
                     "Choose Add beside the right one. Repeat for the rest."), draft.path, draft.title,
-                    draft.picks.map { listOf(it.title, it.creator).filter { word -> word.isNotEmpty() }.joinToString(" ") }.distinct())
+                    draft.picks.map { pick ->
+                        // Two different songs can share a name and a singer. The album and the length tell them apart.
+                        val twin = draft.picks.any { it !== pick && it.title.equals(pick.title, true) }
+                        Copy(listOf(pick.title, pick.creator, if (twin) pick.album else "").filter { it.isNotEmpty() }.joinToString(" "),
+                            if (twin) listOf(pick.album, pick.duration, "Another pick has this name").filter { it.isNotEmpty() }.joinToString(" · ") else "")
+                    })
             }
         }
     }
@@ -299,7 +318,7 @@ private fun App.pick(draft: Draft, item: Item) {
         Empty("Two tastes, one playlist", "Send an invitation. When your friend joins, Spotify makes a playlist from what you both play and refreshes it.",
             art = "chill", action = "Invite someone") {
             if (!app.member) app.needAccount("Log in to make a Blend", "A Blend is kept in your Spotify library.")
-            else app.handOff("Invite someone", listOf("Choose Create, then Blend.", "Send the invitation to your friend. The Blend appears once they join."), "/collection", "Your Library")
+            else app.handOff("Invite someone", listOf("Choose Create, then Blend.", "Send the invitation to your friend. The Blend appears once they join."), "/collection", "Your Library", unseen = true)
         }
     }
 }

@@ -47,7 +47,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     private var named = 0
     /** Music has played since this page loaded, so protected audio works in it. */
     var heard = false; private set
-    private var at = ""
+    var at = ""; private set
     private val turn = Mutex()
 
     /** Moves on this page never overlap. */

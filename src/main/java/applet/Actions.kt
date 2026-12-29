@@ -4,8 +4,6 @@ import android.content.SharedPreferences
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import computer.nirvana.moksha.client.SessionSignal
 import computer.nirvana.moksha.contracts.Bounds
@@ -26,8 +24,6 @@ internal data class Option(val path: String, val title: String, val label: Strin
     val exact: Boolean = false) {
     /** Whether the applet may make this change itself. The control must also name the item it changes. */
     val on get() = exact && proven(label, path)
-    val rename get() = label in listOf("Change playlist name", "Draft playlist name", "Change display name", "Draft display name")
-    val draft get() = rename && label.startsWith("Draft ")
 }
 
 /**
@@ -116,7 +112,7 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
         }
     }
 
-    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false, name: String? = null, by: String? = null): Boolean {
+    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false, by: String? = null): Boolean {
         if (working || (option != null && (!option.on || by == null || by != owner))) return false
         var confirmed = false
         working = true
@@ -142,7 +138,6 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
                     status = if (reviewed) "reviewed" else session.lookup(key)?.status
                 } else if (maySend) {
                     checkNotNull(option)
-                    check(option.rename == (name != null))
                     undo = null
                     val target = resource(option.path)
                     val revision = session.actionRevision("browse", "changeItem", target)
@@ -152,7 +147,6 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
                     save(scope, key)
                     requireOwner(scope, generation)
                     val args = JSONObject().put("token", option.token)
-                    if (name != null) args.put("name", name)
                     val handle = session.perform(key, args, ControlJson)
                     status = try {
                         withContext(NonCancellable) { handle.await().status }
@@ -177,7 +171,6 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
                     "confirmed" -> {
                         message = when {
                             stored != null -> "Spotify confirmed the previous step. Check the page for any unsaved edits."
-                            option?.draft == true -> "Name filled in. Review all details and choose Save or Cancel in Spotify."
                             else -> option?.let { said[it.label] } ?: "Changed on Spotify"
                         }
                         if (stored == null && option != null && proven(option.inverse, option.path)) undo = option
@@ -226,8 +219,6 @@ internal class Actions(
     private var own = 0
     /** Opens the queue, for the message after something joins it. */
     var queue: () -> Unit = {}
-    /** Takes a new name down before Spotify's page opens for it. */
-    var prepare: (Option) -> Unit = {}
     /** Offers Spotify's own page for a change the applet does not make: the item, the change, the item's name and the list it was chosen in. */
     var elsewhere: (String, String, String, String?) -> Unit = { _, _, _, _ -> }
 
@@ -387,7 +378,7 @@ internal class Actions(
     }
 
     /** Makes one change for [who], the account it was chosen under. Under any other it is dropped. */
-    private suspend fun apply(option: Option, who: String?, name: String? = null): Boolean {
+    private suspend fun apply(option: Option, who: String?): Boolean {
         if (!mine(who)) return false
         if (changes.working || changes.blocked) {
             if (changes.blocked && !changes.working) review() else over.say("Still checking the last change")
@@ -396,7 +387,7 @@ internal class Actions(
         val now = hold { find(option.path, setOf(option.label)) }
         if (!mine(who)) return false
         if (now == null) { over.say("Spotify changed this page. Try again."); return false }
-        val done = hold { changes.reconcile(now, name = name, by = who) }
+        val done = hold { changes.reconcile(now, by = who) }
         if (!mine(who)) return false
         val last = changes.undo?.takeIf { done && it.path == option.path }
         if (done && option.label == "Add to queue") over.say(changes.message, "View", queue)
@@ -448,26 +439,6 @@ internal class Actions(
             if (changes.blocked) Button("Check again", Modifier.fillMaxWidth(), Look.Outline, busy = changes.working) {
                 scope.launch { changes.reconcile(); if (!changes.blocked) over.close() }
             }
-        }
-    }
-
-    /** Spotify only offers a name change while its own edit form is open. */
-    fun rename(option: Option) = if (!option.on) prepare(option) else over.open(if ("display" in option.label) "Change your name" else "Rename playlist") {
-        val who = remember { site.holder }
-        var draft by remember { mutableStateOf(option.title) }
-        val focus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { focus.requestFocus() }
-        val next = draft.trim()
-        val clean = next.isNotEmpty() && next.none { it.isISOControl() } && "  " !in next
-        Column(Modifier.padding(horizontal = Gutter, vertical = 14.dp), Arrangement.spacedBy(12.dp)) {
-            Field(draft, "New name", icon = Icon.Pencil, focus = focus, keyboard = ImeAction.Done) { draft = it }
-            Note(when {
-                next.isNotEmpty() && !clean -> "Use single spaces between words."
-                option.draft -> "This fills in the name on Spotify’s form. Save it there."
-                else -> "Anyone who can see this can see the new name."
-            })
-            Button(if (option.draft) "Fill in name" else "Save", Modifier.fillMaxWidth(), Look.Primary,
-                enabled = clean && next != option.title) { over.close(); scope.launch { apply(option, who, next) } }
         }
     }
 }

@@ -35,6 +35,8 @@ internal fun App.share(path: String, title: String) = over.open("Share “$title
         MenuRow("Copy embed code", icon = Icon.Code, note = "For a blog or website", line = false) { app.copy(embed(path), "Embed code copied") }
 }
 
+internal fun App.copyLink(path: String) = copy(SITE + path, "Link copied")
+
 private fun App.copy(text: String, done: String) {
     over.close()
     if (clip(text)) over.say(done)

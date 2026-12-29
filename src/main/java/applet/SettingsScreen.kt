@@ -117,7 +117,7 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
             if (own != null) app.open(PREFS + own, name)
             else if (!app.member) app.needAccount("Log in to change this", "These settings belong to your Spotify account.")
             else over.ask("Open $name on Spotify?", "Spotify keeps these on its own settings page. Opening it can pause what’s playing.", "Open Spotify") {
-                app.visit(if (name == "Profile and account" && app.site.profile.isNotEmpty()) app.site.profile else "/settings", name)
+                app.visit(if (name == "Profile and account" && app.site.profile.isNotEmpty()) app.site.profile else "/settings", name, if (app.account.isEmpty()) "Check that this is your account" else "Check it’s ${app.account} first")
             }
         }
     }
