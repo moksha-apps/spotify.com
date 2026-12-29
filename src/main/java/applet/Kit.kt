@@ -364,7 +364,11 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     var active by remember { mutableStateOf(false) }
     var met by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    if (auto) Summon(focus, { active }, { met }, settled) else SideEffect { met = false }
+    // The wish is given up before the request, which then still runs to its end. Another opening starts anew.
+    var busy by remember { mutableStateOf(false) }
+    var opening by remember { mutableIntStateOf(0) }
+    if (auto || busy) key(opening) { Summon(focus, { active }, { met }, settled) { busy = it; if (!it) opening++ } }
+    else SideEffect { met = false }
     val hands = LocalHands.current
     if (active) DisposableEffect(hands) { hands.typing(true); onDispose { hands.typing(false) } }
     val edge by animateColorAsState(if (active) colors.accent else colors.line, Motion.state(), label = "field")
@@ -373,7 +377,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
         if (icon != null) Glyph(icon, colors.muted, size = 20.dp)
         BasicTextField(value, { update(it.take(limit)) }, Modifier.weight(1f)
             .focusRequester(focus)
-            .onFocusChanged { active = it.isFocused; if (auto && active) met = true; focused(it.isFocused) }
+            .onFocusChanged { active = it.isFocused; if ((auto || busy) && active) met = true; focused(it.isFocused) }
             .semantics { contentDescription = hint }.padding(vertical = 12.dp),
             singleLine = true, textStyle = body(), cursorBrush = SolidColor(colors.accent),
             visualTransformation = if (covered) Blank else VisualTransformation.None,
@@ -390,34 +394,40 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
 private val Blank = VisualTransformation { TransformedText(AnnotatedString(" ".repeat(it.length)), OffsetMapping.Identity) }
 
 /**
- * Puts the cursor in a field and opens the keyboard, once for the choice that led here. A field that is still arriving
- * loses a request without a word, so this waits a moment until it is in front, looks whether it worked, and asks once
- * more. Anything that comes between ends it for good: another layer, another screen, another window, or a person who
- * puts the cursor elsewhere. The keyboard never opens later over something else.
+ * Puts the cursor in a field and opens the keyboard, for the choice that led here. A field that is still arriving
+ * loses a request without a word, so this waits until it is in front and drawn there. Then it asks a single time, and
+ * gives up the wish first with [settled], so nothing can ask again. If that goes wrong, a tap on the field does it.
+ * Anything that comes between ends it for good: another layer, screen or window, or a person who was in the field.
  */
-@Composable private fun Summon(focus: FocusRequester, active: () -> Boolean, met: () -> Boolean, settled: () -> Unit) {
+@Composable private fun Summon(focus: FocusRequester, active: () -> Boolean, met: () -> Boolean, settled: () -> Unit, busy: (Boolean) -> Unit) {
     val front by rememberUpdatedState(LocalFront.current)
     val chosen by rememberUpdatedState(LocalChosen.current)
     val spent by rememberUpdatedState(settled)
     val window = LocalWindowInfo.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val wish = remember { object { var open = true; fun spend() { if (open) { open = false; spent() } } } }
     fun ready() = front() && window.isWindowFocused
-    DisposableEffect(Unit) { onDispose { spent() } }
+    DisposableEffect(Unit) { onDispose { wish.spend() } }
     LaunchedEffect(Unit) {
-        withTimeoutOrNull(ARRIVAL) { snapshotFlow { ready() }.first { it || !chosen() } }
-        val asking = launch {
-            for (attempt in 1..2) {
+        busy(true)
+        try {
+            withTimeoutOrNull(ARRIVAL) { snapshotFlow { ready() }.first { it || !chosen() } }
+            val asking = launch {
+                // The layer that comes to the front accepts the cursor only once it is drawn as the one in front.
+                repeat(2) { withFrameNanos { } }
+                if (!ready() || met()) return@launch
+                wish.spend()
+                focus.requestFocus()
                 withFrameNanos { }
-                if (!ready() || met() && !active()) break
-                if (!active()) focus.requestFocus()
-                withFrameNanos { }
-                if (active() && ready()) { keyboard?.show(); break }
+                if (active() && ready()) keyboard?.show()
             }
+            val watch = launch { snapshotFlow { ready() }.first { !it }; asking.cancel() }
+            asking.join()
+            watch.cancel()
+        } finally {
+            wish.spend()
+            busy(false)
         }
-        val watch = launch { snapshotFlow { ready() }.first { !it }; asking.cancel() }
-        asking.join()
-        watch.cancel()
-        spent()
     }
 }
 
