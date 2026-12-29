@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.*
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class Hit(val id: String, val title: String, val byline: String, val art: String, val type: String = "album") {
+internal data class Hit(val id: String, val title: String, val byline: String, val art: String, val type: String = "album", val note: String = "") {
     val path get() = "/$type/$id"
     val book get() = type == "author" || (type == "show" && byline == "Audiobook")
     val group get() = when (type) {
@@ -26,14 +26,19 @@ internal data class Hit(val id: String, val title: String, val byline: String, v
     }
 }
 
-internal data class Episode(val id: String, val title: String)
+internal data class Episode(val id: String, val title: String, val date: String = "", val duration: String = "", val summary: String = "") {
+    val meta get() = listOf(date, duration).filter { it.isNotBlank() }.joinToString(" · ")
+}
 internal data class Show(
     val name: String, val episodes: List<Episode>, val description: String, val rating: String, val book: BookPage? = null,
+    val author: String = "", val more: Boolean = false,
 )
 internal data class Cue(val seconds: Int, val label: String)
 internal data class Notes(val title: String, val summary: String, val meta: String, val chapters: List<Cue>, val transcript: List<Cue>)
+/** One of an artist’s best known songs. [plays] is Spotify’s own count, when its page shows one. */
+internal data class Popular(val id: String, val title: String, val art: String, val plays: String, val explicit: Boolean)
 internal data class Discography(
-    val albums: List<Hit>, val popular: List<Track>, val bio: String, val appearances: List<Credit>, val related: List<Credit>,
+    val albums: List<Hit>, val popular: List<Popular>, val bio: String, val appearances: List<Hit>, val related: List<Hit>, val listeners: String,
 )
 
 internal fun normalized(term: String) = term.trim().replace(Regex("\\s+"), " ").lowercase()
@@ -276,7 +281,11 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
                 place.album = album
                 place.title = album.title
             }
-            "artist" -> place.artist = settle({ artist(it, place) }) { if (it.albums.isEmpty()) 3000L else 800L }
+            "artist" -> {
+                place.artist = settle({ artist(it, place) }) { if (it.albums.isEmpty()) 3000L else 800L }
+                // The pictures further down the page arrive after its names.
+                withTimeoutOrNull(15_000) { rows { artist(it, place) }.distinctUntilChanged().collect { place.artist = it } }
+            }
             "episode" -> {
                 val notes = settle({ readEpisode(it, place) }) { if (it.summary.isBlank()) 2000L else 700L }
                 place.notes = notes
@@ -316,11 +325,11 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
             else -> if (normalized(name) != normalized(place.title)) "The artist name didn’t match the one you opened." else ""
         }
         if (place.reason.isNotEmpty()) return null
-        fun links(key: String) = data.getJSONArray(key).map(8) { Credit(it.id(), it.getString("title")) }.distinctBy { it.id }
+        fun links(key: String, type: String) = data.getJSONArray(key).map(8) { Hit(it.id(), it.getString("title"), "", it.optString("art"), type) }.distinctBy { it.id }
         return Discography(
-            data.getJSONArray("releases").map(24) { Hit(it.id(), it.getString("title"), place.title, it.optString("art")) }.distinctBy { it.id },
-            data.getJSONArray("popular").map(10) { Track(it.id(), "", it.getString("title"), "", emptyList()) }.distinctBy { it.id },
-            data.optString("bio"), links("appearances"), links("related"))
+            data.getJSONArray("releases").map(24) { Hit(it.id(), it.getString("title"), place.title, it.optString("art"), note = it.optString("note").replace(" • ", " · ")) }.distinctBy { it.id },
+            data.getJSONArray("popular").map(10) { Popular(it.id(), it.getString("title"), it.optString("art"), it.optString("plays"), it.optBoolean("explicit")) }.distinctBy { it.id },
+            data.optString("bio"), links("appearances", "album"), links("related", "artist"), data.optString("listeners"))
     }
 
     private fun show(data: JSONObject, place: Place): Show? {
@@ -350,9 +359,38 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
             else -> ""
         }
         if (place.reason.isNotEmpty()) return null
-        val rows = data.getJSONArray("episodes").map(30) { Episode(it.id(), it.getString("title")) }.distinctBy { it.id }
+        val rows = data.getJSONArray("episodes").map(30, ::episode).distinctBy { it.id }
         require(rows.isNotEmpty())
-        return Show(data.getString("title"), rows, data.optString("description"), data.optString("rating"))
+        return Show(data.getString("title"), rows, data.optString("description"), data.optString("rating"),
+            author = data.optString("author"), more = data.optBoolean("more"))
+    }
+
+    private fun episode(row: JSONObject) =
+        Episode(row.id(), row.getString("title"), row.optString("date"), row.optString("duration"), row.optString("summary"))
+
+    /** Adds the next episodes Spotify lists. False when its page gave none. */
+    suspend fun more(place: Place): Boolean {
+        val job = scope.async {
+            if (at != place.path) load(place.path, place.desktop)
+            repeat(20) {
+                val reply = session.control("browse", "moreEpisodes", JSONObject().put("id", place.id), ControlJson, ControlJson)
+                val show = place.show ?: return@async false
+                when (reply?.optString("state")) {
+                    "more" -> {
+                        val rows = show.episodes + reply.getJSONArray("episodes").map(200, ::episode)
+                        place.show = show.copy(episodes = rows.distinctBy { it.id })
+                        return@async true
+                    }
+                    "all" -> { place.show = show.copy(more = false); return@async true }
+                    "slow" -> return@async false
+                }
+                delay(400)
+            }
+            false
+        }
+        trip?.cancel()
+        trip = job
+        return try { job.await() } catch (stop: CancellationException) { currentCoroutineContext().ensureActive(); false } catch (_: Exception) { false }
     }
 
     private fun readEpisode(data: JSONObject, place: Place): Notes? {

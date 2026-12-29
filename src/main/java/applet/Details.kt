@@ -137,6 +137,7 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
     val look = remember(place) { ListView().apply { layout = "Grid" } }
     // A picture appears only once Spotify's own page has shown one for this person.
     val art = place.art.ifBlank { app.site.page(path).rows?.firstOrNull()?.cover.orEmpty() }
+    val listeners = artist?.listeners.orEmpty().let { if (it.isEmpty()) "" else "$it monthly listeners" }
     Column(Modifier.fillMaxSize()) {
         PageHeader(if (titled || art.isEmpty()) place.title else "", { app.back() }, line = titled)
         if (place.failed && artist == null) return@Column Failed(app, place, "This artist didn’t load")
@@ -148,11 +149,14 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
                             drawContent()
                             drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to Color.Transparent, 1f to Color(0xe6231a1d)))
                         }, name = place.title, large = true)
-                        Text(place.title, Modifier.align(Alignment.BottomStart).padding(Gutter),
-                            TextStyle(Color.White, 34.sp, FontWeight.Bold, lineHeight = 40.sp), maxLines = 3)
+                        Column(Modifier.align(Alignment.BottomStart).padding(Gutter)) {
+                            Text(place.title, style = TextStyle(Color.White, 34.sp, FontWeight.Bold, lineHeight = 40.sp), maxLines = 3)
+                            if (listeners.isNotEmpty()) Text(listeners, Modifier.padding(top = 4.dp), small(Color(0xe6ffffff)))
+                        }
                     } else Column(Modifier.padding(horizontal = Gutter, vertical = 12.dp)) {
                         Label("Artist", color = colors.red)
                         Text(place.title, Modifier.padding(top = 4.dp), TextStyle(colors.ink, 34.sp, FontWeight.Bold, lineHeight = 40.sp))
+                        if (listeners.isNotEmpty()) Text(listeners, Modifier.padding(top = 4.dp), small())
                     }
                     Tools(Modifier.padding(start = Gutter, top = 12.dp), {
                         FollowButton(app, path)
@@ -167,8 +171,9 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
             if (artist.popular.isNotEmpty()) {
                 item("popular") { SectionTitle("Popular") }
                 itemsIndexed(if (place.songs) artist.popular else artist.popular.take(5), key = { _, track -> "p-" + track.id }) { index, track ->
-                    val item = Item(track.name, "track", "/track/" + track.id, creator = place.title)
-                    ItemRow(app, item, null, number = (index + 1).toString())
+                    val item = Item(track.title, "track", "/track/" + track.id, art = track.art, creator = place.title, explicit = track.explicit)
+                    ItemRow(app, item, null, number = (index + 1).toString(), cover = track.art.isNotEmpty(),
+                        note = if (track.plays.isEmpty()) item.note else track.plays + " plays")
                 }
                 if (artist.popular.size > 5) item("songs") {
                     Link(if (place.songs) "See fewer" else "See more", Modifier.padding(horizontal = Gutter)) { place.songs = !place.songs }
@@ -178,7 +183,7 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
                 Column {
                     SectionTitle("Discography", action = if (place.every) "Show fewer" else "See all") { place.every = !place.every }
                     if (!place.every) LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(artist.albums, key = { it.id }) { hit -> Card(app, hit.item(), 144.dp, note = false) }
+                        items(artist.albums, key = { it.id }) { hit -> Card(app, hit.item(), 144.dp, note = hit.note.isNotEmpty()) }
                     }
                 }
             }
@@ -196,8 +201,8 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
                     More(artist.bio)
                 }
             }
-            people(app, "Appears with", artist.appearances)
-            people(app, "Fans also like", artist.related)
+            shelf(app, "Appears on", artist.appearances)
+            shelf(app, "Fans also like", artist.related)
             if (artist.popular.isEmpty() && artist.albums.isEmpty()) item("none") {
                 Empty("Nothing listed here", "Spotify’s page for this artist showed no songs or releases.", action = "See it on Spotify") { app.visit(path) }
             }
@@ -205,19 +210,19 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
     }
 }
 
-private fun LazyListScope.people(app: App, title: String, rows: List<Credit>) {
+private fun LazyListScope.shelf(app: App, title: String, rows: List<Hit>) {
     if (rows.isEmpty()) return
     item(title) {
         Column {
             SectionTitle(title)
             LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(rows, key = { it.id }) { Card(app, Item(it.name, "artist", "/artist/" + it.id), 116.dp, note = false) }
+                items(rows, key = { it.id }) { Card(app, it.item(), if (it.type == "artist") 116.dp else 144.dp, note = false) }
             }
         }
     }
 }
 
-internal fun Hit.item() = Item(title, type, path, art = art, creator = byline)
+internal fun Hit.item() = Item(title, type, path, art = art, creator = byline, release = note)
 
 /** Long text, cut to a few lines until asked for. */
 @Composable internal fun More(text: String, lines: Int = 4) {

@@ -1,5 +1,6 @@
 import { checkAccount, watchAccount } from './account.ts';
 import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './details';
+import { desktopArtist, desktopEpisode, desktopShow, moreEpisodes } from './desktop';
 import { actionReader } from './actions';
 import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
 import { playerReader } from './playback';
@@ -139,6 +140,8 @@ function artistPage(body: Element, id: string) {
   const doc = body.ownerDocument;
   const pending = (stage: string) => ({payload: JSON.stringify({artistId: id, pending: stage})});
   if (searchNotice(body)) return pending('notice');
+  const desktop = desktopArtist(doc, id);
+  if (desktop !== undefined) return desktop ? {payload: JSON.stringify(desktop)} : pending('address');
   const canonical = doc.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href;
   const initial = performance.getEntriesByType('navigation')[0]?.name;
   // Mobile documents may omit the canonical link. Only a direct load can substitute.
@@ -189,12 +192,20 @@ function podcastPage(body: Element, id: string, type: 'episode' | 'show') {
   const address = doc.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href ||
     performance.getEntriesByType('navigation')[0]?.name;
   if (searchNotice(body)) return pending('notice');
+  const main = body.querySelector('main,[role="main"]') ?? body;
+  if (type === 'show') {
+    const desktop = desktopShow(doc, id);
+    if (desktop !== undefined) return desktop ? {payload: JSON.stringify(desktop)} : pending('address');
+  } else {
+    const desktop = desktopEpisode(doc, id);
+    if (desktop === null) return pending('address');
+    if (desktop) return {payload: JSON.stringify({episodeId: id, ...episodeInfo(main, id), ...desktop})};
+  }
   if (!address) return pending('address');
   let url: URL;
   try { url = new URL(address); } catch { return pending('address'); }
   if (url.origin !== doc.location.origin || url.username || url.password ||
       url.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== '/' + type + '/' + id) return pending('address');
-  const main = body.querySelector('main,[role="main"]') ?? body;
   const visible = (node: Element) => node.getClientRects().length &&
     !node.closest('aside,nav,footer,[role="dialog"],[hidden],[inert],[aria-hidden=true]');
   const headings = Array.from(main.querySelectorAll('h1,[role="heading"][aria-level="1"]')).filter(visible);
@@ -471,7 +482,7 @@ startAgent(definePageModule({
     doc.addEventListener('visibilitychange', silenceHidden);
     doc.addEventListener('play', silenceHidden, true);
   },
-  controls: { playback, account: async (_: unknown, doc: Document) => ({ state: await checkAccount(doc) }), itemMenu: actions.itemMenu },
+  controls: { playback, account: async (_: unknown, doc: Document) => ({ state: await checkAccount(doc) }), itemMenu: actions.itemMenu, moreEpisodes },
   commands: { changeItem: actions.plan, startPlaying: startPlan },
   readers: {
     changeResult: value(actions.evidence),

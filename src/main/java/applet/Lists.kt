@@ -83,11 +83,11 @@ internal class Picked {
 
 /** One loaded row, wherever it appears. A tap plays or opens it, a long press or the dots open its menu. */
 @Composable internal fun ItemRow(app: App, item: Item, from: String?, modifier: Modifier = Modifier, compact: Boolean = false,
-    number: String? = null, picked: Picked? = null, trailing: (@Composable RowScope.() -> Unit)? = null) {
+    number: String? = null, note: String = item.note, cover: Boolean = number == null, picked: Picked? = null, trailing: (@Composable RowScope.() -> Unit)? = null) {
     val current = app.sounding(item.path) || item.current
     val choosing = picked?.on == true
     val spot = "row" + item.section
-    MediaRow(item.title, item.note, modifier.touched(app, item, spot), travel = Modifier.morphFrom(app, item, spot), art = if (compact || number != null) null else item.art, round = item.person,
+    MediaRow(item.title, note, modifier.touched(app, item, spot), travel = Modifier.morphFrom(app, item, spot), art = if (compact || !cover) null else item.art, round = item.person,
         number = number, explicit = item.explicit, current = current, playing = app.player.now?.playing == true,
         enabled = !item.unavailable, line = compact, saved = app.actions.saved(item.path) == true,
         progress = item.heard?.takeIf { it > 0f && it < 1f },
@@ -104,7 +104,7 @@ internal class Picked {
         horizontalAlignment = if (item.person) Alignment.CenterHorizontally else Alignment.Start) {
         Cover(item.art, size, Modifier.morphFrom(app, item, spot), name = item.title, round = item.person, large = size > 160.dp)
         Text(item.title, Modifier.padding(top = 8.dp), body(weight = FontWeight.Medium), maxLines = 2)
-        if (note) Text(item.creator.ifBlank { named(item.kind) }, style = small(), maxLines = 1)
+        if (note) Text(item.release.ifBlank { item.creator }.ifBlank { named(item.kind) }, style = small(), maxLines = 1)
     }
 }
 

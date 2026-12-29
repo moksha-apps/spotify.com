@@ -13,6 +13,8 @@ internal data class Item(
     val current: Boolean = false, val creatorLink: String = "", val albumLink: String = "", val album: String = "",
     val queueGroup: String = "", val byline: String = "", val cover: String = "", val details: String = "",
     val chapter: Boolean = false, val progress: String = "",
+    /** When a release came out and what kind it is, as Spotify words it. */
+    val release: String = "",
 ) {
     val id get() = path.substringAfterLast('/')
     val person get() = kind == "user" || kind == "artist" || kind == "author"
@@ -27,7 +29,7 @@ internal data class Item(
     }
     val note get() = listOf(
         if (chapter) progress else creator.ifBlank { if (kind in setOf("track", "episode", "concert")) "" else named(kind) },
-        venue, time, if (unavailable) "Not available here" else "").filter { it.isNotBlank() }.joinToString(" · ")
+        release, venue, time, if (unavailable) "Not available here" else "").filter { it.isNotBlank() }.joinToString(" · ")
 }
 
 internal fun named(kind: String) = when (kind) {

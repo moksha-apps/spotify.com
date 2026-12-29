@@ -6,7 +6,9 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 /** A podcast, an audiobook or an author. Spotify uses one kind of page for all three. */
 @Composable internal fun ShowScreen(app: App, place: Place) {
@@ -27,9 +29,11 @@ import androidx.compose.ui.unit.dp
             Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { view.term = it }
         if (place.failed && show == null && live.isEmpty()) return@Column Failed(app, place, if (place.book) "This book didn’t load" else "This show didn’t load")
         val rows = remember(show, live, view.term, view.kind, view.order) {
-            val all = live.ifEmpty {
+            // Rows that say what each episode is about are worth more than the plain ones of the same page.
+            val told = show?.episodes?.any { it.summary.isNotEmpty() } == true
+            val all = (if (told) emptyList() else live).ifEmpty {
                 book?.rows?.map { Item(it.title, it.path.split('/')[1], it.path, section = if (author) "Audiobooks" else "", chapter = !author, art = place.art) }
-                    ?: show?.episodes.orEmpty().map { Item(it.title, "episode", "/episode/" + it.id, art = place.art) }
+                    ?: show?.episodes.orEmpty().map { Item(it.title, "episode", "/episode/" + it.id, art = place.art, creator = it.meta, byline = it.summary) }
             }
             arrange(all, view).let { if (view.order == "Oldest first") it.reversed() else it }
         }
@@ -40,7 +44,7 @@ import androidx.compose.ui.unit.dp
                         Cover(place.art, 190.dp, Modifier.morph(place.path), name = place.title, large = true)
                         Title(place.title.ifEmpty { "Audiobook" }, Modifier.padding(top = 16.dp))
                         for (credit in book?.authors.orEmpty()) Link(credit.title) { app.open(credit.path, credit.title) }
-                    } else CollectionHead(place.title.ifEmpty { if (author) "Author" else "Podcast" }, place.byline, "", place.art, if (author) "Author" else "Podcast", place.path)
+                    } else CollectionHead(place.title.ifEmpty { if (author) "Author" else "Podcast" }, show?.author.orEmpty().ifEmpty { place.byline }, "", place.art, if (author) "Author" else "Podcast", place.path)
                     val next = live.firstOrNull { val heard = it.heard; heard != null && heard > 0f && heard < 1f }
                     if (!author) Tools(Modifier.padding(start = if (place.book) 4.dp else Gutter), {
                         if (place.book) SaveButton(app, place.path, place.title) else FollowButton(app, place.path)
@@ -80,6 +84,7 @@ import androidx.compose.ui.unit.dp
             }
             items(keyed(rows), key = { it.first }, contentType = { "row" }) { (_, row) ->
                 // The page already names the show, so each episode says when it came out and how long it is.
+                if (row.kind == "episode" && row.byline.isNotEmpty()) return@items EpisodeRow(app, row, place, Modifier.animateItem(fadeInSpec = null))
                 val item = if (row.kind != "episode") row else row.copy(creator = listOf(shortDate(row.date), row.duration).filter { it.isNotBlank() }.joinToString(" · "))
                 ItemRow(app, item, place.path.takeIf { !author }, Modifier.animateItem(fadeInSpec = null), compact = place.book && !author,
                     trailing = if (item.kind != "episode") null else ({
@@ -88,9 +93,49 @@ import androidx.compose.ui.unit.dp
             }
             item("foot") {
                 if (rows.isEmpty()) Empty("Nothing matches", "Try another word, or see the full list on Spotify.", action = "See it on Spotify") { app.visit(place.path) }
-                else ListFoot(app, place.path, rows.size)
+                else Column {
+                    if (show?.more == true) MoreEpisodes(app, place)
+                    ListFoot(app, place.path, rows.size)
+                }
             }
         }
+    }
+}
+
+/** An episode in its own podcast, with what it is about. The podcast's cover is already on the page. */
+@Composable private fun EpisodeRow(app: App, item: Item, place: Place, modifier: Modifier) {
+    val playing = app.player.now?.let { it.playing && it.title == item.title } == true
+    Column(modifier.fillMaxWidth().hairline(colors.hairline).press("Open", sink = false, long = { app.menu(item, place.path) }) {
+        app.open(item.path, item.title, item.art, place.title)
+    }.padding(top = 14.dp, bottom = 4.dp)) {
+        Column(Modifier.padding(horizontal = Gutter)) {
+            Text(item.title, style = body(if (playing) colors.accent else colors.ink, FontWeight.Bold), maxLines = 3)
+            Text(item.byline, Modifier.padding(top = 4.dp), small(), maxLines = 2)
+            if (item.creator.isNotEmpty()) Text(item.creator, Modifier.padding(top = 6.dp), mono())
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            ShareButton("episode", item.id, item.title)
+            IconButton(Icon.More, "More for ${item.title}", tint = colors.muted) { app.menu(item, place.path) }
+            Spacer(Modifier.weight(1f))
+            IconButton(if (playing) Icon.Pause else Icon.Play, "${if (playing) "Pause" else "Play"} ${item.title}", tint = colors.accent) {
+                if (playing) app.player.send("Pause") else app.play(place.path, item.path)
+            }
+        }
+    }
+}
+
+@Composable private fun MoreEpisodes(app: App, place: Place) {
+    val scope = rememberCoroutineScope()
+    var waiting by remember(place) { mutableStateOf(false) }
+    var missed by remember(place) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 12.dp)) {
+        Button("Load more episodes", Modifier.fillMaxWidth(), look = Look.Outline, busy = waiting) {
+            if (!waiting) scope.launch {
+                waiting = true
+                try { missed = !app.catalog.more(place) } finally { waiting = false }
+            }
+        }
+        if (missed) Note("Spotify didn’t add any episodes. Try again, or see the full list there.", Modifier.padding(top = 8.dp))
     }
 }
 
