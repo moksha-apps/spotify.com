@@ -69,6 +69,8 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
     var steady: () -> Boolean = { true }
     /** The page was closed, and its account proof with it. */
     var closed: () -> Unit = {}
+    /** This page may sound and could not be closed, so nothing of the session may stay open. */
+    var loose: () -> Unit = {}
     /** Where the page is. */
     var at by mutableStateOf("/")
     private var arrival: Arrival? = null
@@ -122,8 +124,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
             trip?.cancel()
             arrival?.job?.cancelAndJoin()
             arrival = null
-            withTimeoutOrNull(4000) { while (!session.unmount("browse")) delay(100); true } ?: return null
-            mounted = false
+            if (!detach()) return null
             closed()
             return work()
         } finally {
@@ -137,25 +138,43 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
 
     private suspend fun arrive(wide: Boolean) {
         repeat(2) {
-            if (mounted) {
-                check(withTimeoutOrNull(4000) { while (!session.unmount("browse")) delay(100); true } == true)
-                mounted = false
-            }
-            mounted = true
-            // Nothing may come between opening the page and silencing it.
-            val silent = withContext(NonCancellable) {
+            check(detach())
+            open(wide)
+            // mount starts its own navigation. Wait for that document before replacing it.
+            if (silent && withTimeoutOrNull(20_000) { ready() } == true) return
+        }
+        detach()
+        error("Browse unavailable")
+    }
+
+    /** The page that is open has confirmed its mute. */
+    private var silent = false
+
+    /**
+     * Opens the page and silences it as one step, which nothing can interrupt. It must never sound, so
+     * without a confirmed mute it is closed again within the same step.
+     */
+    private suspend fun open(wide: Boolean) = withContext(NonCancellable) {
+        silent = false
+        mounted = true
+        try {
             session.mount("browse", host, View(host.context).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
             }, android.graphics.Color.BLACK, if (wide) SiteOptions(desktop = DesktopPage()) else SiteOptions()) { }
             at = "/"
-            // This page must never sound. Without a confirmed mute it does not stay open.
-            try { session.setAudioMuted("browse", true) } catch (_: Exception) { false } }
-            if (!silent) return@repeat
-            // mount starts its own navigation. Wait for that document before replacing it.
-            if (withTimeoutOrNull(20_000) { ready() } == true) return
-        }
-        if (withTimeoutOrNull(4000) { while (!session.unmount("browse")) delay(100); true } == true) mounted = false
-        error("Browse unavailable")
+            silent = try { session.setAudioMuted("browse", true) } catch (_: Exception) { false }
+        } finally { if (!silent) detach() }
+    }
+
+    /** Closes the page. One that may still sound and won't close takes the session with it. */
+    private suspend fun detach(): Boolean = withContext(NonCancellable) {
+        if (!mounted) return@withContext true
+        val gone = withTimeoutOrNull(4000) {
+            while (!(try { session.unmount("browse") } catch (_: Exception) { false })) delay(100)
+            true
+        } == true
+        if (gone) mounted = false else if (!silent) loose()
+        gone
     }
 
     private suspend fun ready(): Boolean {

@@ -170,6 +170,7 @@ class MainActivity : ComponentActivity() {
         val over = Overlay()
         val player = Player(client, sound)
         val catalog = Catalog(client, catalogHost, scope)
+        catalog.loose = { if (session === client) { loud = true; giveUp(root, surface) } }
         val stage = Stage(client, scope, player, sound, webView)
         val site = Site(client, scope, catalog, stage)
         stage.site = site
