@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -251,7 +252,11 @@ private fun Trail.near(): List<Scene> {
                 Box(Modifier.zIndex(scene.order.toFloat()).layout { content, room ->
                     if (!shown) layout(room.maxWidth, room.maxHeight) { }
                     else content.measure(room).let { layout(it.width, it.height) { it.place(0, 0) } }
-                }.fillMaxSize().graphicsLayer { translationX = size.width * aside.value; alpha = clear.value }
+                }.fillMaxSize().graphicsLayer {
+                    translationX = size.width * aside.value; alpha = clear.value
+                    // Each part fades by itself, so the graphics chip needs no second copy of the whole screen.
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
                     .inert { !open() || scene != trail.scene() }.drawBehind { if (moving) drawRect(page) }) { Screen(app, scene) }
             }
         }

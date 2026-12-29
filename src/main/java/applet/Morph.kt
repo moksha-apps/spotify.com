@@ -34,12 +34,17 @@ internal fun Modifier.touched(app: App, item: Item, spot: String): Modifier =
     if (!item.travels) this else pointerInput(item.path, spot) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (app.touched[item.path] == spot) return@awaitEachGesture
             if (app.touched.size > 100) app.touched.clear()
             app.touched[item.path] = spot
         }
     }
 
-@Composable internal fun Modifier.morphFrom(app: App, item: Item, spot: String): Modifier =
-    morph(item.path.takeIf { item.travels && item.art.isNotEmpty() && app.touched[it] == spot })
+/** Every finger that comes down changes [App.touched], also the one that starts a scroll. Only the row it is on is built again for it. */
+@Composable internal fun Modifier.morphFrom(app: App, item: Item, spot: String): Modifier {
+    if (!item.travels || item.art.isEmpty()) return this
+    val mine by remember(app, item.path, spot) { derivedStateOf { app.touched[item.path] == spot } }
+    return morph(item.path.takeIf { mine })
+}
 
 private val Item.travels get() = kind in setOf("album", "playlist", "show", "episode", "user")

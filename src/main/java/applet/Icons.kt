@@ -1,11 +1,11 @@
 package applet
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -115,16 +115,15 @@ internal enum class Icon(private val line: String, private val solid: String = "
 ) {
     Box(modifier.size(size).then(if (description == null) Modifier else Modifier.semantics {
         contentDescription = description
-    }), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.matchParentSize()) {
-            scale(this.size.width / 24, Offset.Zero) {
-                icon.stroke?.let {
-                    if (wash) drawPath(it, tint.copy(alpha = .16f))
-                    drawPath(it, tint, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                }
-                icon.fill?.let { drawPath(it, tint) }
+    }).drawBehind {
+        scale(this.size.width / 24, Offset.Zero) {
+            icon.stroke?.let {
+                if (wash) drawPath(it, tint.copy(alpha = .16f))
+                drawPath(it, tint, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
+            icon.fill?.let { drawPath(it, tint) }
         }
+    }, contentAlignment = Alignment.Center) {
         if (seconds != null) Text(seconds, style = mono(tint).copy(
             fontSize = with(LocalDensity.current) { (size * .32f).toSp() }))
     }

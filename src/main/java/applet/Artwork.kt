@@ -4,29 +4,31 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.animation.core.animate
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.ByteArrayOutputStream
@@ -150,33 +152,57 @@ internal val LocalArtwork = staticCompositionLocalOf<Artwork> { error("Missing p
 @Composable internal fun Cover(
     id: String, size: Dp, modifier: Modifier = Modifier, name: String = "", round: Boolean = false,
     cachedOnly: Boolean = false, large: Boolean = false,
-) = Picture(id, modifier.size(size), name, round, cachedOnly, large)
+) = Picture(id, modifier.size(size), name, round, cachedOnly, large, side = size)
 
+/**
+ * Everything here is one drawing, so a picture that arrives during a scroll is only drawn again and nothing
+ * is built or measured for it. [side] is about how wide it shows.
+ */
 @Composable internal fun Picture(
     id: String, modifier: Modifier, name: String = "", round: Boolean = false,
-    cachedOnly: Boolean = false, large: Boolean = false, shape: Shape = if (round) CircleShape else colors.shape,
+    cachedOnly: Boolean = false, large: Boolean = false, shape: Shape = if (round) CircleShape else colors.shape, side: Dp = 360.dp,
 ) {
     val store = LocalArtwork.current
+    val on = LocalMorph.current?.on
     // Each address starts from its own picture, so the one before it is never taken for this one.
-    var bitmap by remember(store, id, large) { mutableStateOf(store.cached(id, large) ?: store.cached(id)) }
-    if (!cachedOnly && id.isNotEmpty()) LaunchedEffect(store, id, large) {
-        if (store.cached(id, large) == null) store.load(id, large)?.let { bitmap = it } else bitmap = store.cached(id, large)
+    val turn = remember(store, id, large) { Turn(store.cached(id, large) ?: store.cached(id)) }
+    val shown = remember { Shown(turn.first?.asImageBitmap()) }
+    // A picture that was taken away is gone in this very frame, before the effect below runs.
+    SideEffect { shown.turnTo(turn) }
+    LaunchedEffect(turn, cachedOnly) {
+        val fade = turn.first?.let { launch { shown.show(it.asImageBitmap()) } }
+        val best = store.cached(id, large) ?: if (cachedOnly || id.isEmpty()) null else store.load(id, large)
+        if (best == null) return@LaunchedEffect
+        // A screen that is out of sight takes its pictures when it is seen again.
+        if (on != null) snapshotFlow { on() }.first { it }
+        fade?.cancelAndJoin()
+        shown.show(best.asImageBitmap())
     }
-    val shown = remember { Shown(bitmap?.asImageBitmap()) }
-    LaunchedEffect(bitmap) { shown.show(bitmap?.asImageBitmap()) }
-    // A picture that was taken away is gone in this very frame, before the effect above runs.
-    val none = bitmap == null
-    if (none) SideEffect { shown.clear() }
-    val covered by remember(none) { derivedStateOf { !none && shown.covers } }
+    if (name.isNotEmpty() && !round && turn.first == null) {
+        // Two sizes serve every tile, so the same few motifs are painted once and not once per layout.
+        val wide = if (side <= 64.dp) 160 else 384
+        LaunchedEffect(turn, name, wide) {
+            // Most pictures are there sooner than this, and then nothing has to be painted for them.
+            if (id.isNotEmpty() && !cachedOnly) delay(250)
+            if (!shown.covers) shown.blank = Painted.paint(motif(name, name.hashCode()), IntSize(wide, wide))
+        }
+    }
     val fog = colors.fog
+    val row = colors.row
+    val ink = colors.accent
+    val letters = if (round && name.isNotEmpty()) rememberTextMeasurer(1) else null
     // Once the picture hides everything under it, only the picture is drawn.
-    Box(modifier.clip(shape).drawWithContent {
-        if (!covered) { drawRect(fog); drawContent() }
-        if (!none) with(shown) { draw() }
-    }) {
-        if (name.isNotEmpty() && !covered) { if (round) Initial(name) else CategoryArt(name, name.hashCode(), Modifier.matchParentSize()) }
-    }
+    Spacer(modifier.clip(shape).drawBehind {
+        if (!shown.covers) {
+            drawRect(if (letters == null) fog else row)
+            if (letters != null) initial(letters, name, ink) else shown.blank?.let { fill(it, 1f) }
+        }
+        with(shown) { draw() }
+    })
 }
+
+/** One address in one tile, and what was there for it at once. */
+private class Turn(val first: Bitmap?)
 
 /** The picture of one tile, and the one it is replacing while they fade. */
 private class Shown(first: ImageBitmap?) {
@@ -184,11 +210,13 @@ private class Shown(first: ImageBitmap?) {
     private var over by mutableStateOf(first)
     private var amount by mutableFloatStateOf(1f)
     private var source = first?.asAndroidBitmap()
+    private var turn: Turn? = null
+    /** What is drawn for the name while there is no picture. */
+    var blank by mutableStateOf<ImageBitmap?>(null)
 
     val covers get() = under?.hasAlpha == false || (over?.hasAlpha == false && amount == 1f)
 
-    suspend fun show(next: ImageBitmap?) {
-        if (next == null) return clear()
+    suspend fun show(next: ImageBitmap) {
         // The change itself is one step. Only the fade can be cut short, and what comes next then replaces the newer picture.
         if (next.asAndroidBitmap() !== source) {
             source = next.asAndroidBitmap()
@@ -200,7 +228,13 @@ private class Shown(first: ImageBitmap?) {
         under = null
     }
 
-    fun clear() { source = null; under = null; over = null; amount = 1f }
+    fun turnTo(next: Turn) {
+        if (turn === next) return
+        if (turn != null) { blank = null; if (next.first == null) clear() }
+        turn = next
+    }
+
+    private fun clear() { source = null; under = null; over = null; amount = 1f }
 
     fun DrawScope.draw() {
         under?.let { fill(it, 1f) }
@@ -218,9 +252,7 @@ private fun DrawScope.fill(image: ImageBitmap, alpha: Float) {
 }
 
 /** People and artists without a picture show their first letter. */
-@Composable private fun BoxScope.Initial(name: String) {
-    BoxWithConstraints(Modifier.matchParentSize().background(colors.row), contentAlignment = Alignment.Center) {
-        val letter = with(LocalDensity.current) { (maxWidth * .4f).toSp() }
-        Text(name.trim().take(1).uppercase(), style = TextStyle(colors.accent, letter, FontWeight.Bold))
-    }
+private fun DrawScope.initial(letters: TextMeasurer, name: String, ink: Color) {
+    val text = letters.measure(name.trim().take(1).uppercase(), TextStyle(ink, (size.width * .4f).toSp(), FontWeight.Bold, fontFamily = Sans))
+    drawText(text, topLeft = Offset((size.width - text.size.width) / 2, (size.height - text.size.height) / 2))
 }

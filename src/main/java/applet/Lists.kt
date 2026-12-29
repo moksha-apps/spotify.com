@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -93,6 +95,20 @@ internal fun keyed(rows: List<Item>): List<Pair<String, Item>> {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun rail(): LazyListState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(4) })
 
+/**
+ * How many blocks of a page are built so far. The first frame gets [first] and each one after it [step] more, so no
+ * single frame has to build the whole page. One that comes back scrolled gets everything at once and stands where it was.
+ */
+@Composable internal fun paced(scroll: LazyListState, any: Boolean, first: Int = 1, step: Int = 1): State<Int> {
+    val built = remember { mutableIntStateOf(if (scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset == 0) first else Int.MAX_VALUE) }
+    LaunchedEffect(any) {
+        if (!any || built.intValue == Int.MAX_VALUE) return@LaunchedEffect
+        repeat(6) { withFrameNanos { }; built.intValue += step }
+        built.intValue = Int.MAX_VALUE
+    }
+    return built
+}
+
 /** Rows chosen for one change. */
 internal class Picked {
     var on by mutableStateOf(false)
@@ -119,7 +135,7 @@ internal class Picked {
 }
 
 /** Folders have no cover of their own. */
-@Composable private fun FolderTile(size: Dp) = Box(Modifier.size(size).background(colors.tile, colors.shape), Alignment.Center) {
+@Composable private fun FolderTile(size: Dp, square: Modifier = Modifier.size(size)) = Box(square.background(colors.tile, colors.shape), Alignment.Center) {
     Glyph(Icon.Folder, colors.accent, size = minOf(size * .44f, 48.dp))
 }
 
@@ -129,11 +145,15 @@ private val Item.credit get() = release.ifBlank { creator }.ifBlank { named(kind
 }
 
 /** A cover with its name under it, for shelves and grids. */
-@Composable internal fun Card(app: App, item: Item, size: Dp, modifier: Modifier = Modifier, note: Boolean = true) {
+@Composable internal fun Card(app: App, item: Item, size: Dp, modifier: Modifier = Modifier, note: Boolean = true) =
+    Card(app, item, Modifier.size(size), size, modifier.width(size), note)
+
+/** The same card where a grid gives it its width. [size] is about how wide that is. */
+@Composable private fun Card(app: App, item: Item, square: Modifier, size: Dp, modifier: Modifier, note: Boolean) {
     val spot = "card" + item.section
-    Column(modifier.width(size).touched(app, item, spot).press("Open", sink = true, long = { app.menu(item) }) { app.open(item) },
+    Column(modifier.touched(app, item, spot).press("Open", sink = true, long = { app.menu(item) }) { app.open(item) },
         horizontalAlignment = if (item.person) Alignment.CenterHorizontally else Alignment.Start) {
-        if (item.kind == "folder") FolderTile(size) else Cover(item.art, size, Modifier.morphFrom(app, item, spot), name = item.title, round = item.person, large = size > 160.dp)
+        if (item.kind == "folder") FolderTile(size, square) else Picture(item.art, Modifier.morphFrom(app, item, spot).then(square), item.title, item.person, large = size > 160.dp, side = size)
         Text(item.title, Modifier.padding(top = 8.dp), body(weight = FontWeight.Medium), maxLines = 2)
         if (note) Text(item.credit, style = small(), maxLines = 1)
     }
@@ -142,12 +162,11 @@ private val Item.credit get() = release.ifBlank { creator }.ifBlank { named(kind
 internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, from: String?, picked: Picked? = null, dated: Boolean = false, note: (Item) -> String = Item::note) {
     if (layout == "Grid" || layout == "Small grid") {
         val columns = if (layout == "Grid") 2 else 3
-        items(keyed(rows).chunked(columns), key = { it.first().first }) { group ->
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp)) {
-                val side = (maxWidth - 12.dp * (columns - 1)) / columns
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for ((_, item) in group) Card(app, item, side, note = columns == 2)
-                }
+        items(keyed(rows).chunked(columns), key = { it.first().first }, contentType = { "grid" }) { group ->
+            val side = (with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } - Gutter * 2 - 12.dp * (columns - 1)) / columns
+            Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+                for ((_, item) in group) Card(app, item, Modifier.fillMaxWidth().aspectRatio(1f), side, Modifier.weight(1f), columns == 2)
+                repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     } else items(keyed(rows), key = { it.first }, contentType = { "row" }) { (_, item) ->

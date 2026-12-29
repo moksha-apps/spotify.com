@@ -1,17 +1,29 @@
 package applet
 
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.toSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -62,12 +74,7 @@ private fun DrawScope.waveField(c: List<Color>, baselines: List<Float>, amp: Flo
         val a = size.height * amp
         val path = Path().apply {
             moveTo(0f, base)
-            var x = 0f
-            val step = size.width / 18f
-            while (x <= size.width) {
-                lineTo(x, base + a * sin(x / size.width * 6.2832f * cycles + i * 1.4f))
-                x += step
-            }
+            for (step in 0..18) lineTo(size.width * step / 18, base + a * sin(step / 18f * 6.2832f * cycles + i * 1.4f))
             lineTo(size.width, size.height); lineTo(0f, size.height); close()
         }
         drawPath(path, c[1 + i % 3])
@@ -153,12 +160,14 @@ private fun DrawScope.drawArch(c: List<Color>) {
     cols.forEachIndexed { i, col -> drawCircle(col, size.width * (0.52f - i * 0.11f), center) }
 }
 
-/** Full-bleed native category artwork: a distinct geometric motif per name. */
-@Composable internal fun CategoryArt(name: String, seed: Int, modifier: Modifier) {
-    val palette = ArtPalettes[((seed % ArtPalettes.size) + ArtPalettes.size) % ArtPalettes.size]
-    Canvas(modifier) {
+/** One motif in one set of colours. */
+internal data class Motif(private val shape: String, private val tones: Int) {
+    val base get() = ArtPalettes[tones][0]
+
+    fun DrawScope.paint() {
+        val palette = ArtPalettes[tones]
         clipRect {
-            when (motifFor(name)) {
+            when (shape) {
                 "rings" -> drawRings(palette)
                 "bottle" -> drawBottle(palette)
                 "bars" -> drawBars(palette)
@@ -171,6 +180,41 @@ private fun DrawScope.drawArch(c: List<Color>) {
             }
         }
     }
+}
+
+internal fun motif(name: String, seed: Int) = Motif(motifFor(name), seed.mod(ArtPalettes.size))
+
+/**
+ * Motifs as pictures. Their curves are too much work for the graphics chip to repeat in every frame of a
+ * scroll or a page change, so each is painted once per size, away from the thread that draws.
+ */
+internal object Painted {
+    private val done = object : LruCache<Pair<Motif, IntSize>, ImageBitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: Pair<Motif, IntSize>, value: ImageBitmap) = value.width * value.height * 4
+    }
+
+    fun cached(motif: Motif, size: IntSize): ImageBitmap? = done.get(motif to size)
+
+    suspend fun paint(motif: Motif, size: IntSize): ImageBitmap = cached(motif, size) ?: withContext(Dispatchers.Default) {
+        ImageBitmap(size.width, size.height).also { image ->
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(image), size.toSize()) { with(motif) { paint() } }
+            image.prepareToDraw()
+            done.put(motif to size, image)
+        }
+    }
+}
+
+/** Full-bleed native category artwork: a distinct geometric motif per name, with [over] on top of it. */
+@Composable internal fun CategoryArt(name: String, seed: Int, modifier: Modifier, over: Brush? = null) {
+    val motif = remember(name, seed) { motif(name, seed) }
+    var room by remember { mutableStateOf(IntSize.Zero) }
+    var image by remember(motif) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(motif, room) { if (room.width > 0 && room.height > 0) image = Painted.paint(motif, room) }
+    Spacer(modifier.onSizeChanged { room = it }.drawBehind {
+        val shown = image ?: Painted.cached(motif, IntSize(size.width.toInt(), size.height.toInt()))
+        if (shown == null) drawRect(motif.base) else drawImage(shown, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+        if (over != null) drawRect(over)
+    })
 }
 
 /** The ribbons over a Blend: start, bend and middle height of each on a 200-wide square, its colour and its width. */
@@ -195,6 +239,8 @@ private val ribbonColors = listOf(Color(0xfff6ebe0), Color(0xffeba985), Color(0x
     }
 }
 
+private val scrim = Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color(0xcc17090c))
+
 /** Landscape browse tile: full-bleed artwork, a bottom scrim, and a white label. */
 @Composable internal fun CategoryTile(label: String, seed: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
@@ -202,12 +248,7 @@ private val ribbonColors = listOf(Color(0xfff6ebe0), Color(0xffeba985), Color(0x
             .clip(colors.shape)
             .press("Browse $label", action = onClick)
     ) {
-        CategoryArt(label, seed, Modifier.matchParentSize())
-        Box(
-            Modifier.matchParentSize().background(
-                Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color(0xcc17090c))
-            )
-        )
+        CategoryArt(label, seed, Modifier.matchParentSize(), scrim)
         Text(
             label,
             Modifier.align(Alignment.BottomStart).padding(12.dp),

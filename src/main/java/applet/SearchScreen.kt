@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 
 private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "Pop", "Hip-Hop", "Rock", "Indie",
     "Jazz", "Classical", "Focus", "Chill", "Sleep", "Workout")
+private val topicPairs = topics.chunked(2)
 
 @Composable internal fun SearchScreen(app: App) {
     val search = app.search
@@ -36,14 +37,20 @@ private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "
         when {
             search.asked.isNotEmpty() -> Results(app)
             open -> Typing(app) { keys.clearFocus(true) }
-            else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = 24.dp)) {
-                item { Title("Browse all", Modifier.padding(top = 10.dp, bottom = 12.dp), 18) }
-                item { CategoryGrid(topics) { search.submit(it, if (it == "Podcasts") SearchKind.Shows else SearchKind.All) } }
-                item {
+            else -> {
+              val at = rememberLazyListState()
+              val built by paced(at, true, 2)
+              LazyColumn(Modifier.weight(1f), at, contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = 24.dp)) {
+                item { Title("Browse all", Modifier.padding(top = 10.dp, bottom = 2.dp), 18) }
+                itemsIndexed(topicPairs.take(built - 1), contentType = { _, _ -> "pair" }) { line, pair ->
+                    Box(Modifier.padding(top = 10.dp)) { CategoryPair(line, pair) { search.submit(it, if (it == "Podcasts") SearchKind.Shows else SearchKind.All) } }
+                }
+                if (built > topicPairs.size) item {
                     Column(Modifier.padding(top = 20.dp)) {
                         MenuRow("Concerts near you", icon = Icon.Calendar, chevron = true) { app.open("/concerts", "Concerts") }
                     }
                 }
+              }
             }
         }
     }

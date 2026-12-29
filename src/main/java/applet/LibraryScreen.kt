@@ -47,8 +47,9 @@ private val standing = listOf(
         // The controls keep their place while the list loads, so no row moves under a finger.
         if (rows != null) LibraryChips(offered, view) else if (!app.site.page(path).stuck && !app.site.waking) ToolBones()
         if (all.isNotEmpty() && !view.searching) SortBar(app, all, view, layout = app.host.layout) { app.host.layout = it }
+        val built by paced(view.scroll, rows != null, 3, 2)
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
-            items(app, shown, app.host.layout, null, note = ::describe)
+            items(app, if (built < shown.size) shown.take(built) else shown, app.host.layout, null, note = ::describe)
             if (rows == null) item("wait") { Waiting(app, path) { RowBones(tall = true) } }
             else if (shown.isEmpty()) item("none") {
                 val whole = Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState())
@@ -57,7 +58,7 @@ private val standing = listOf(
                     app.choose(Tab.Search)
                     app.search.submit(term, SearchKind.All)
                 }
-            } else if (term.isEmpty()) item("foot") { ListFoot(app, path, all.size) }
+            } else if (term.isEmpty() && built >= shown.size) item("foot") { ListFoot(app, path, all.size) }
         }
     }
 }

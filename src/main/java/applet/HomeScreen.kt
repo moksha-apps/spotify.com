@@ -49,6 +49,7 @@ private fun matches(item: Item, choice: String) = when (choice) {
         val shown = remember(home, view.kind) { home.filter { matches(it, view.kind) } }
         val quick = remember(shown) { shown.filter { it.section.equals("Quick access", true) || it.section == "Home" }.take(6) }
         val shelves = remember(shown) { val first = quick.toSet(); shown.filterNot { it in first }.groupBy { it.section }.map { (name, cards) -> name to keyed(cards) } }
+        val built by paced(view.scroll, home.isNotEmpty())
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
             if (home.isEmpty()) {
                 if (!app.member && site.account != Account.Checking) item("explore") { Explore(app) }
@@ -70,7 +71,7 @@ private fun matches(item: Item, choice: String) = when (choice) {
                     }
                 }
             }
-            for ((name, cards) in shelves) item("shelf-$name", "shelf") {
+            for ((name, cards) in shelves.take(if (quick.isEmpty()) built else built - 1)) item("shelf-$name", "shelf") {
                 Column {
                     SectionTitle(name.ifEmpty { "On Spotify" }) { app.open("/", name) }
                     LazyRow(state = rail(), contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -106,13 +107,14 @@ private fun greeting(): String = when (java.util.Calendar.getInstance().get(java
     }
 }
 
-@Composable internal fun CategoryGrid(names: List<String>, open: (String) -> Unit) {
+@Composable private fun CategoryGrid(names: List<String>, open: (String) -> Unit) =
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        for ((line, pair) in names.chunked(2).withIndex()) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            pair.forEachIndexed { at, name -> CategoryTile(name, line * 2 + at, Modifier.weight(1f).height(88.dp)) { open(name) } }
-            if (pair.size == 1) Spacer(Modifier.weight(1f))
-        }
+        for ((line, pair) in names.chunked(2).withIndex()) CategoryPair(line, pair, open)
     }
+
+@Composable internal fun CategoryPair(line: Int, pair: List<String>, open: (String) -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    pair.forEachIndexed { at, name -> CategoryTile(name, line * 2 + at, Modifier.weight(1f).height(88.dp)) { open(name) } }
+    if (pair.size == 1) Spacer(Modifier.weight(1f))
 }
 
 /** One Home shelf in full. */

@@ -223,7 +223,8 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
 
 /** Three moving bars over the cover of what is playing. */
 @Composable internal fun Playing(moving: Boolean, tint: Color = Color.White, size: Dp = 20.dp) {
-    val still = reducedMotion() || !moving
+    // Out of sight it holds still, since each step of it would ask for a new frame.
+    val still = reducedMotion() || !moving || LocalMorph.current?.on?.invoke() == false
     val phase = if (still) null else rememberInfiniteTransition(label = "playing")
         .animateFloat(0f, 6.2832f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "playing")
     Canvas(Modifier.size(size)) {

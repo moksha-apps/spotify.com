@@ -479,6 +479,10 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             return
         }
         val items = withContext(Dispatchers.Default) { rows.mapNotNull(::readItem) }
+        // Rows that change under a moving list cost it frames. They wait until it rests, but not for long.
+        if (pages[path]?.rows != null) views[path]?.scroll?.let { list ->
+            withTimeoutOrNull(1_500) { snapshotFlow { list.isScrollInProgress }.first { !it } }
+        }
         if (!ours()) return
         items.firstNotNullOfOrNull { it.profile.takeIf(collectionPath::matches) }?.let { person = it }
         if (items.isEmpty()) return
