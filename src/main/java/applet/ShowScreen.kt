@@ -116,13 +116,14 @@ import androidx.compose.ui.unit.dp
                             if (!notes?.meta.isNullOrEmpty()) Text(notes.meta, style = mono())
                         }
                     }
+                    val more = { app.menu(Item(place.title, "episode", place.path, art = place.art, creator = place.byline)) }
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(if (playing) "Pause" else "Play", icon = if (playing) Icon.Pause else Icon.Play, busy = app.loading(place.path)) {
                             if (playing) app.player.send("Pause") else app.play(place.path)
                         }
-                        SaveButton(app, place.path, place.title)
+                        SaveButton(app, place.path, place.title, menu = more)
                         ShareButton("episode", place.id, place.title)
-                        IconButton(Icon.More, "More for ${place.title}") { app.menu(Item(place.title, "episode", place.path, art = place.art, creator = place.byline)) }
+                        IconButton(Icon.More, "More for ${place.title}") { more() }
                     }
                 }
             }

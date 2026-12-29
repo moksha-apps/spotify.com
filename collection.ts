@@ -193,8 +193,10 @@ export function visibleCollection(doc: Document, publicHome = false) {
 export function emptyPlaylist(doc: Document) {
   const id = /^\/(?:intl-[a-z-]+\/)?playlist\/([A-Za-z0-9]{22})\/?$/.exec(doc.location.pathname)?.[1];
   const page = id && doc.querySelector('[data-testid="playlist-page"][data-test-uri="spotify:playlist:' + id + '"]');
-  if (!page || !visible(page) || page.querySelector('[data-testid="playlist-tracklist"],[data-testid="track-row"],[data-testid="tracklist-row"]') ||
-      !page.querySelector('[data-testid="playlist-inline-curation-results"]')) return;
+  if (!page || !visible(page) || Array.from(page.querySelectorAll('[data-testid="playlist-tracklist"],[data-testid="track-row"],[data-testid="tracklist-row"]'))
+        // Suggestions sit below the list once Spotify has some. They are not in it.
+        .some(row => !row.closest('[data-testid^="playlist-inline-curation"],[data-testid="recommended-track"]')) ||
+      !page.querySelector('[data-testid="playlist-inline-curation-results"],[data-testid="recommended-track"]')) return;
   const header = page.querySelector('[data-testid="entity-header"]');
   const heading = clean(header?.querySelector('h1')?.textContent);
   if (!heading) return;

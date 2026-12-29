@@ -22,10 +22,14 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
-internal data class Option(val path: String, val title: String, val label: String, val inverse: String, val token: String) {
+internal data class Option(val path: String, val title: String, val label: String, val inverse: String, val token: String, val list: String = "") {
     val rename get() = label in listOf("Change playlist name", "Draft playlist name", "Change display name", "Draft display name")
     val draft get() = rename && label.startsWith("Draft ")
 }
+
+/** In one of the person's lists, though Spotify does not say which until its menu is open. */
+internal const val KEPT = "In your lists"
+internal const val ADD_TO_LIST = "Add to playlist"
 
 /** Changes that can run over several chosen rows, one at a time. */
 internal val batchLabels = listOf(
@@ -33,7 +37,7 @@ internal val batchLabels = listOf(
     "Save to Your Episodes", "Remove from Your Episodes", "Mark as played", "Mark as unplayed",
 )
 private val saves = setOf("Add to Liked Songs", "Save to Your Library", "Save to Your Episodes", "Follow")
-private val unsaves = setOf("Remove from Liked Songs", "Remove from Your Library", "Remove from Your Episodes", "Unfollow")
+private val unsaves = setOf("Remove from Liked Songs", "Remove from Your Library", "Remove from Your Episodes", "Unfollow", KEPT)
 
 private val said = mapOf(
     "Add to Liked Songs" to "Added to Liked Songs", "Remove from Liked Songs" to "Removed from Liked Songs",
@@ -45,6 +49,8 @@ private val said = mapOf(
     "Remove from queue" to "Removed from queue", "Clear queue" to "Queue cleared", "Hide song" to "Hidden here",
     "Start private session" to "Nobody sees what you play now", "End private session" to "Private session ended",
     "Mark as played" to "Marked as played", "Mark as unplayed" to "Marked as unplayed",
+    "Exclude from your taste profile" to "Left out of your taste profile", "Include in your taste profile" to "Counted in your taste profile",
+    "Don't play this artist" to "Spotify won’t play this artist", "Allow to play this artist" to "Spotify may play this artist",
 )
 
 /** Changes other people notice, or that cannot be taken back, ask first. */
@@ -99,7 +105,7 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
         }
     }
 
-    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false, name: String? = null): Boolean {
+    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false, name: String? = null, again: Boolean = false): Boolean {
         if (working) return false
         var confirmed = false
         working = true
@@ -136,6 +142,7 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
                     requireOwner(scope, generation)
                     val args = JSONObject().put("token", option.token)
                     if (name != null) args.put("name", name)
+                    if (again) args.put("again", true)
                     val handle = session.perform(key, args, ControlJson)
                     status = try {
                         withContext(NonCancellable) { handle.await().status }
@@ -153,7 +160,7 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
                     null -> message = "No change recorded. Check Spotify before trying again."
                     "dispatched" -> { message = "Waiting for Spotify. Check again shortly."; return false }
                     "uncertain" -> if (!mayReview) {
-                        message = "Spotify may have made the change. Check the player before acknowledging. Nothing will be repeated."
+                        message = "Spotify may have made this change. Look for it on Spotify’s page first. The applet won’t send it again."
                         review = true
                         return false
                     } else message = "Reviewed. No further input sent."
@@ -161,6 +168,7 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
                         message = when {
                             stored != null -> "Spotify confirmed the previous step. Check the page for any unsaved edits."
                             option?.draft == true -> "Name filled in. Review all details and choose Save or Cancel in Spotify."
+                            option != null && option.list.isNotEmpty() -> "Added to ${option.list}"
                             else -> option?.let { said[it.label] } ?: "Changed on Spotify"
                         }
                         if (stored == null && option?.inverse?.isNotBlank() == true) undo = option
@@ -180,7 +188,7 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) {
-            message = "Could not verify the last change. Check the player and refresh."
+            message = "Spotify hasn’t confirmed the last change. Look for it on Spotify’s page."
         } finally {
             working = false
         }
@@ -203,6 +211,10 @@ internal class Actions(
     private var round by mutableIntStateOf(0)
     private var stopping = false
     private var holds = 0
+    /** The menu that may be open on Spotify's page. Only its own sheet may close it. */
+    private var ticket = 0
+    /** The last claim made here rather than by a sheet. */
+    private var own = 0
     /** Opens the queue, for the message after something joins it. */
     var queue: () -> Unit = {}
 
@@ -218,6 +230,9 @@ internal class Actions(
             else -> null
         }
     }
+
+    /** Kept in a list of the person's, so there is no single thing to undo from here. */
+    fun kept(path: String) = path !in guesses && of(path).any { it.label == KEPT }
 
     suspend fun watch() = session.onSignal { signal ->
         if (signal is SessionSignal.Account && signal.context == "browse" && (!signal.verified || changes.epoch != signal.epoch)) {
@@ -252,7 +267,7 @@ internal class Actions(
                     options = if (state is FeedState.Rows && !state.cached && changes.owner == owner) state.items.map {
                         val row = it.value
                         Option(row.getString("path"), row.getString("title"), row.getString("label"),
-                            row.getString("inverse"), row.getString("token"))
+                            row.getString("inverse"), row.getString("token"), row.optString("list"))
                     } else emptyList()
                 }
             }
@@ -262,26 +277,46 @@ internal class Actions(
 
     fun refresh() { round++ }
 
-    /** Moves Spotify to [path] so its own controls for that item can be read. */
-    fun visit(path: String) { subject = path }
+    private suspend fun ask(path: String?, lists: Boolean = false) = try {
+        session.control("browse", "itemMenu", JSONObject().apply { if (path != null) put("path", path).put("lists", lists) }, ControlJson, ControlJson)
+    } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
 
-    /** Lets Spotify move on once no change needs the page it is on. */
-    fun leave() {
-        val left = subject ?: return
+    /** Claims Spotify's page for one item's menu. The claim before it can no longer close anything. */
+    fun claim() = ++ticket
+
+    /**
+     * Opens Spotify's own menu for [path], on the page it is showing when the item is there and on the
+     * item's own page otherwise. True once the menu stands open.
+     */
+    suspend fun reveal(path: String, claim: Int, lists: Boolean = false): Boolean = withTimeoutOrNull(12_000) {
+        while (claim == ticket) {
+            if (changes.epoch != null) when (ask(path, lists)?.optString("state")) {
+                "open" -> return@withTimeoutOrNull claim == ticket
+                "none" -> if (subject != path) subject = path
+            }
+            delay(400)
+        }
+        false
+    } == true
+
+    /** Closes the menu and lets Spotify move on, once no change needs the page it is on. */
+    fun leave(claim: Int = own) {
         scope.launch {
             while (holds > 0 || changes.working) delay(100)
-            if (subject == left) subject = null
+            if (claim != ticket) return@launch
+            ask(null)
+            if (claim == ticket) subject = null
         }
     }
 
     private inline fun <T> hold(work: () -> T): T { holds++; try { return work() } finally { holds-- } }
 
-    private suspend fun find(path: String, labels: Set<String>): Option? {
-        of(path).firstOrNull { it.label in labels }?.let { return it }
-        subject = path
-        return withTimeoutOrNull(9000) {
-            snapshotFlow { options.firstOrNull { it.path == path && it.label in labels } }.first { it != null }
-        }
+    private suspend fun find(path: String, labels: Set<String>, list: String = ""): Option? {
+        fun look() = options.firstOrNull { it.path == path && it.label in labels && it.list == list }
+        look()?.let { return it }
+        val claim = claim().also { own = it }
+        reveal(path, claim, list.isNotEmpty())
+        return withTimeoutOrNull(3000) { snapshotFlow { look() }.first { it != null } }
     }
 
     /** Shows the new state at once and puts the old one back if Spotify does not confirm it. */
@@ -291,7 +326,7 @@ internal class Actions(
         scope.launch {
             try {
                 hold {
-                    val option = find(path, if (was) unsaves else saves)
+                    val option = find(path, if (was) unsaves - KEPT else saves)
                     if (option == null) over.say("Spotify didn’t offer this here") else apply(option)
                 }
             } finally {
@@ -311,20 +346,30 @@ internal class Actions(
 
     fun choose(option: Option) {
         val ask = question(option)
-        if (ask == null) scope.launch { apply(option) }
+        if (ask == null) {
+            // Taken now, so the sheet that is closing leaves Spotify's menu open for this.
+            holds++
+            scope.launch { try { apply(option) } finally { holds--; leave() } }
+        }
         else over.ask(ask.first, ask.second, ask.third, danger = option.label in setOf("Clear queue", "Remove as collaborator")) {
-            scope.launch { apply(option) }
+            scope.launch { apply(option); leave() }
         }
     }
 
-    private suspend fun apply(option: Option, name: String? = null): Boolean {
+    private suspend fun apply(option: Option, name: String? = null, again: Boolean = false): Boolean {
         if (changes.working || changes.blocked) {
             if (changes.blocked && !changes.working) review() else over.say("Still checking the last change")
             return false
         }
-        val now = options.firstOrNull { it.path == option.path && it.label == option.label }
+        val now = hold { find(option.path, setOf(option.label), option.list) }
         if (now == null) { over.say("Spotify changed this page. Try again."); return false }
-        val done = hold { changes.reconcile(now, name = name) }
+        val done = hold { changes.reconcile(now, name = name, again = again) }
+        if (done && now.list.isNotEmpty() && !again && ask(null)?.optString("answer") == "already") {
+            over.ask("Already in ${now.list}", "“${now.title}” is in this playlist. Adding it again makes a second copy.", "Add anyway", "Don’t add") {
+                scope.launch { apply(now, again = true); leave() }
+            }
+            return false
+        }
         val last = changes.undo?.takeIf { done && it.path == option.path }
         if (done && option.label == "Add to queue") over.say(changes.message, "View", queue)
         else if (last == null) over.say(changes.message, if (done || !changes.review) "" else "Check") { review() }

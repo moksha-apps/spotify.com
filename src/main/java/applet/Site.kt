@@ -125,7 +125,11 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             }
             veil.cancel()
             if (shut) { veiled = true; left(false); catalog.renew(); return@launch }
-            if (name == null || name != held) return@launch leave()
+            if (name == null || name != held) {
+                // A page that cannot name its account any more is not asked again. The next one starts fresh.
+                if (name == null) catalog.renew()
+                return@launch leave()
+            }
             veiled = false
             round++
             // A page that was closed opens at Home again. Take it back to the list on the screen, so what
@@ -172,7 +176,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     fun reload() {
         broken = false
-        unsure = false
+        if (unsure) { unsure = false; wanted = null; catalog.renew() }
         clash = false
         if (shut) { shut = false; catalog.renew() }
         pages.values.forEach { it.stuck = false }

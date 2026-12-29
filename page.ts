@@ -427,13 +427,14 @@ function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track' | 'side'
             ? [{ key: 'landing', value: { landing: notice } }]
             : editing || !valid ? rows : place(doc, items);
           emit(snapshot);
+          if (editing && valid && actions.settling() && timer === undefined) timer = window.setTimeout(publish, 750);
         }
         const observer = new MutationObserver(() => {
           if (timer === undefined) timer = window.setTimeout(publish, 450);
         });
         observer.observe(doc, { subtree: true, childList: true, attributes: true,
           attributeFilter: ['href', 'hidden', 'aria-hidden', 'aria-disabled', 'aria-label', 'aria-rowcount',
-            'aria-rowindex', 'aria-checked', 'aria-expanded', 'aria-current', 'data-playing', 'disabled', 'src', 'data-testid',
+            'aria-rowindex', 'aria-checked', 'aria-expanded', 'data-context-menu-open', 'aria-current', 'data-playing', 'disabled', 'src', 'data-testid',
             ...(watchChapters ? ['aria-valuenow', 'aria-valuemax', 'aria-valuemin', 'data-uri'] : [])] });
         window.addEventListener('online', publish);
         window.addEventListener('offline', publish);
@@ -470,7 +471,7 @@ startAgent(definePageModule({
     doc.addEventListener('visibilitychange', silenceHidden);
     doc.addEventListener('play', silenceHidden, true);
   },
-  controls: { playback, account: async (_: unknown, doc: Document) => ({ state: await checkAccount(doc) }) },
+  controls: { playback, account: async (_: unknown, doc: Document) => ({ state: await checkAccount(doc) }), itemMenu: actions.itemMenu },
   commands: { changeItem: actions.plan, startPlaying: startPlan },
   readers: {
     changeResult: value(actions.evidence),

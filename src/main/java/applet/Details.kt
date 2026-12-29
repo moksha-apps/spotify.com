@@ -27,9 +27,11 @@ import androidx.compose.ui.unit.sp
     }
 }
 
-@Composable internal fun SaveButton(app: App, path: String, title: String, tint: Color = colors.ink) {
+@Composable internal fun SaveButton(app: App, path: String, title: String, tint: Color = colors.ink, menu: () -> Unit = {}) {
     val saved = app.actions.saved(path)
-    if (saved != null) SaveMark(saved, if (saved) "Remove $title from your library" else "Save $title", tint, colors.accent, 24.dp, true) { app.actions.toggle(path, saved) }
+    val kept = app.actions.kept(path)
+    if (saved != null) SaveMark(saved, if (kept) "$title is in your lists" else if (saved) "Remove $title from your library" else "Save $title",
+        tint, colors.accent, 24.dp, true) { if (kept) menu() else app.actions.toggle(path, saved) }
 }
 
 @Composable internal fun FollowButton(app: App, path: String) {

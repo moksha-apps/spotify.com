@@ -167,10 +167,10 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
     suspend fun load(path: String, desktop: Boolean) {
         if (steady() && slide(path)) return
         movedAt = SystemClock.uptimeMillis()
-        if (!session.loadPath("browse", path)) {
+        if (!session.loadPath("browse", written(path))) {
             stale = true
             mount(desktop)
-            check(session.loadPath("browse", path))
+            check(session.loadPath("browse", written(path)))
         }
         at = path
     }
@@ -180,7 +180,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         repeat(2) {
             if (withTimeoutOrNull(3000) { while (session.accountScope("browse") == null) delay(150); true } == null) return false
             movedAt = SystemClock.uptimeMillis()
-            val there = session.openPath("browse", path)
+            val there = session.openPath("browse", written(path))
             movedAt = SystemClock.uptimeMillis()
             if (there) { at = path; return true }
         }
@@ -190,6 +190,12 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
     /** Some of the person's pages have another address in the desktop layout. */
     private fun address(path: String) = when (path) { "/recently-played" -> "/recents"; "/settings" -> "/preferences"; else -> path }
 
+    /**
+     * Spotify adds this to the address of every song page itself. A move that leaves it out ends at
+     * another address than the one asked for, and counts as failed although the song is there.
+     */
+    private fun written(path: String) = if (path.startsWith("/track/") && '?' !in path) "$path?autoplay_ok=1" else path
+
     /** Takes the page to one of the person's own lists. Whatever was loading there gives way. */
     suspend fun travel(path: String, again: Boolean): Boolean {
         release()
@@ -198,7 +204,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
             mount()
             if (again && at == path) {
                 movedAt = SystemClock.uptimeMillis()
-                check(session.loadPath("browse", address(path)))
+                check(session.loadPath("browse", written(address(path))))
             } else { load(address(path), true); at = path }
             true
         }
