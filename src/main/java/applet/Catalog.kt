@@ -124,7 +124,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         }
     }
 
-    /** The page has said whose it is. Nobody has to wait for its rows to know that it works. */
+    /** The page has said whose it is, or that it has nothing but a notice. Nobody has to wait for its rows to know that it answers. */
     fun answered() { arrival?.known?.complete(Unit) }
 
     /** The page still stands where it opened, which is Home, and has not been asked to go anywhere. */
@@ -200,9 +200,14 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         gone
     }
 
-    private suspend fun ready(own: Arrival): Boolean {
+    /** The page has answered, or shows something. An answer counts whenever it comes, so a page that gave one is kept. */
+    private suspend fun ready(own: Arrival): Boolean = merge(
+        flow { own.known.await(); emit(true) },
         // Reading rows only to see that the page works would slow down the page that is about to name its account.
-        if (own.wide && withTimeoutOrNull(4_000) { own.known.await(); true } == true) return true
+        flow { if (own.wide) delay(4_000); emit(drawn()) },
+    ).first()
+
+    private suspend fun drawn(): Boolean {
         try {
             observe().use { sub ->
                 sub.states.first { state ->

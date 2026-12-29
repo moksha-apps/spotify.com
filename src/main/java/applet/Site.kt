@@ -151,6 +151,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     var needed: () -> Set<String> = { emptySet() }
     private var wanted by mutableStateOf<String?>(null)
     private var round by mutableIntStateOf(0)
+    /** How often a page that held nothing but a notice was opened again without anybody asking. It starts over with Try again. */
+    private var reloads = 0
     /** Counts the rounds a person asked for. Each of them gets every try again. */
     private var asked = 0
     private var move: Job? = null
@@ -262,22 +264,23 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         if (doubt?.isActive == true) return
         doubt = scope.launch {
             val rested = catalog.resting
-            var gone = false
+            var state = ""
             catalog.awake()
             val name = withTimeoutOrNull(if (rested) 45_000 else 20_000) {
                 var name = named()
                 var turn = 0
                 while (name == null) {
                     delay(150)
-                    if (++turn % 10 == 0 && failed()) { gone = true; break }
+                    if (++turn % 10 == 0) { state = answer(); if (state == "broken" || blank(state)) break }
                     name = named()
                 }
                 name
             }
             // The page that plays may stand in for the lists only while nothing has spoken against the person.
-            if (gone && !opposed) { shut = true; left(false); catalog.renew(); return@launch }
+            if (state == "broken" && !opposed) { shut = true; left(false); catalog.renew(); return@launch }
             // A page that cannot name its account any more is not asked again. The next one starts fresh.
-            if (name == null) return@launch recheck()
+            // One that shows only a notice is looked at first, since that decides how often it opens again.
+            if (name == null) return@launch recheck(anew = !blank(state))
             if (name != held) return@launch leave()
             unveil()
             round++
@@ -336,8 +339,11 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private suspend fun named(page: String = "browse") = try { client.accountScope(page) }
         catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
 
-    /** Whether Spotify's error page stands where the lists were. */
-    private suspend fun failed() = withTimeoutOrNull(1500) { client.ask("browse") } == "broken"
+    /** What the page with the lists says when it is asked. "broken" is Spotify's error page. */
+    private suspend fun answer() = withTimeoutOrNull(1500) { client.ask("browse") }.orEmpty()
+
+    /** The page holds nothing but a notice, and "used" means that a person has touched it. That names nobody and denies nobody. */
+    private fun blank(state: String?) = state == "notice" || state == "used"
 
     private fun leave(next: Account = Account.Checking) {
         doubt?.cancel()
@@ -485,6 +491,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     fun reload() {
         broken = false
+        reloads = 0
         if (held != null && (checking || disputed)) {
             // The screen goes back to asking at once, and the page with the lists opens anew in any case.
             tries++
@@ -544,13 +551,13 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     }
 
     /** A new page has to name the account. Everything personal waits out of sight, and only its answer ends that. */
-    private fun recheck() {
+    private fun recheck(anew: Boolean = true) {
         seal++
         check = Check.Lists
         shut = false
         park()
         left(false)
-        catalog.renew()
+        if (anew) catalog.renew()
         round++
     }
 
@@ -732,7 +739,20 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         while (true) {
             catalog.awake()
             // The page answers this by itself the moment it knows.
-            val state = withTimeoutOrNull(6000) { client.news("browse") }
+            var state = withTimeoutOrNull(6000) { client.news("browse") }
+            if (blank(state)) {
+                // Loading the page again brings it back, as a rule. It does so by itself twice, and then the person decides.
+                if (state == "notice" && reloads < 2) {
+                    delay(if (reloads++ == 0) 300 else 1_500)
+                    catalog.renew()
+                    round++
+                    return null
+                }
+                unsure = true
+                // Whoever waits for this page to show something would open yet another one.
+                catalog.answered()
+                if (answer() == "broken") state = "broken"
+            }
             if (state == "member") present()
             if (state == "member") named()?.let { return it }
             // Nobody asked for the page that plays here, so it opens like for a guest, once the person rests.
@@ -773,7 +793,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 return null
             }
             if (SystemClock.elapsedRealtime() - start > 25_000) unsure = true
-            delay(if (state == "waiting") 0 else if (nobody > 0) 700 else 250)
+            delay(if (state == "waiting") 0 else if (blank(state)) 2_000 else if (nobody > 0) 700 else 250)
         }
     }
 

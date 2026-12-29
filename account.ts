@@ -243,6 +243,8 @@ async function phone(doc: Document) {
   if (shown(doc, '[data-testid="error-page"]')) return 'broken';
   if (provenOwner(doc)) return 'member';
   const view = doc.defaultView;
+  const notice = noticeOnly(doc);
+  if (notice) return notice;
   if (doc.location.origin !== origin || !view || widget(doc) || denial(doc) === 'expired') return 'unknown';
   if (shown(doc, '[data-testid="login-button"]')) return 'guest';
   const from = look(doc);
@@ -312,12 +314,41 @@ async function phone(doc: Document) {
   }
 }
 
+// Whatever a page that works would have, or one that waits for a person.
+const parts = 'main,[role="main"],nav,[role="navigation"],form,input,textarea,select,audio,video,iframe,[role="dialog"],[role="alertdialog"],' +
+  '[data-testid="login-button"],[data-testid="now-playing-bar"],' + account;
+const large = (node: Element) => { const box = node.getBoundingClientRect(); return box.width > 1 && box.height > 1; };
+const notes = new WeakMap<Document, { text: string; since: number }>();
+
+/**
+ * Spotify sometimes puts one short notice in place of its whole page, and loading the page again brings it back. That
+ * is told from what the page has: it has loaded, a few lines of text are all there is, and they stay for a second.
+ * "used" once a person has touched the page. It says nothing about who is signed in.
+ */
+function noticeOnly(doc: Document): 'notice' | 'used' | '' {
+  const only = () => {
+    if (doc.location.origin !== origin || doc.readyState !== 'complete' || !doc.body) return '';
+    if (Array.from(doc.querySelectorAll(parts)).some(node => drawn(node) && large(node))) return '';
+    if (Array.from(doc.querySelectorAll('a[href],button,[role="button"]')).filter(drawn).length > 3) return '';
+    const text = (doc.body.innerText ?? '').trim();
+    return text.length >= 20 && text.length <= 600 && text.split(/\n+/).length <= 8 ? text : '';
+  };
+  const text = only();
+  const last = notes.get(doc);
+  if (!text) { notes.delete(doc); return ''; }
+  if (last?.text !== text) { notes.set(doc, { text, since: Date.now() }); return ''; }
+  return Date.now() - last.since < 1000 ? '' : input(doc).count ? 'used' : 'notice';
+}
+
 const listeners = new Set<() => void>();
 const tell = () => { for (const listen of [...listeners]) listen(); };
 let offered = 0;
 
 /** What the page says about its account without being touched, or nothing while it has yet to say. */
 function said(doc: Document) {
+  const notice = noticeOnly(doc);
+  // It may be one, and is about to tell.
+  if (notice || notes.has(doc)) return notice;
   if (shown(doc, '[data-testid="error-page"]')) return 'broken';
   if (provenOwner(doc)) return 'member';
   // Spotify can draw its signed-out header for a moment while it loads, so an offer to log in has to stay.
