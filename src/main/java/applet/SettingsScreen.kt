@@ -30,9 +30,9 @@ internal fun accountSheet(app: App) = app.over.open("Your account") {
         Account.Checking -> "Checking with Spotify…"
         Account.Guest -> "Not signed in"
     }, trailing = { CheckMark(true) })
-    for (index in 0 until app.host.profiles) if (index != app.host.profile)
-        MenuRow("Profile ${index + 1}", icon = Icon.Person, note = "Switch to this one") { over.close(); switch(app, index, false) }
-    MenuRow("Add another profile", icon = Icon.Plus) { over.close(); switch(app, app.host.profiles, true) }
+    for (index in app.host.profiles) if (index != app.host.profile)
+        MenuRow("Profile ${index + 1}", icon = Icon.Person, note = "Switch to this one") { over.close(); switch(app, index) }
+    MenuRow("Add another profile", icon = Icon.Plus) { over.close(); switch(app, null) }
     if (site.account == Account.Guest || site.account == Account.Expired)
         MenuRow("Log in", icon = Icon.Out) { over.close(); app.host.login() }
     if (site.profile.isNotEmpty()) MenuRow("See your profile", icon = Icon.Person, chevron = true) { go(site.profile, "Your profile") }
@@ -43,8 +43,10 @@ internal fun accountSheet(app: App) = app.over.open("Your account") {
     MenuRow("Settings", icon = Icon.Settings, chevron = true, line = false) { go(SETTINGS, "Settings") }
 }
 
-private fun switch(app: App, index: Int, add: Boolean) = app.over.ask(if (add) "Add a profile?" else "Switch to profile ${index + 1}?",
-    "What’s playing stops. Each profile keeps its own sign-in on this phone.", if (add) "Add" else "Switch") { app.host.switchTo(index, add) }
+private fun switch(app: App, index: Int?) = app.over.ask(if (index == null) "Add a profile?" else "Switch to profile ${index + 1}?",
+    "What’s playing stops. Each profile keeps its own sign-in on this phone.", if (index == null) "Add" else "Switch") {
+    if (index == null) app.host.addProfile() else app.host.switchTo(index)
+}
 
 @Composable private fun Page(app: App, title: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxSize()) {
     PageHeader(title, { app.back() })

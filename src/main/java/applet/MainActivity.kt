@@ -30,7 +30,8 @@ import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
-import java.security.SecureRandom
+
+private const val NOBODY = -1
 
 /** Owns the browser session, its sound and the profile it belongs to. Screens reach it as [Host]. */
 class MainActivity : ComponentActivity() {
@@ -45,7 +46,10 @@ class MainActivity : ComponentActivity() {
     private var session: Session? = null
     private var app by mutableStateOf<App?>(null)
     private var active by mutableIntStateOf(0)
-    private var count by mutableIntStateOf(1)
+    private var profiles by mutableStateOf(Profiles(emptyList(), 0, 1, false))
+    /** Which sign-in to open is not known, so the person says. Nothing opens until then. */
+    private var choosing by mutableStateOf(false)
+    private var unsaved by mutableStateOf(false)
     private var busy by mutableStateOf(true)
     private var failed by mutableStateOf(false)
     private var welcome by mutableStateOf(false)
@@ -62,7 +66,7 @@ class MainActivity : ComponentActivity() {
             END -> if (app?.player?.now?.episode == true) "after this episode" else "after this song"
             else -> "in $minutesLeft min"
         }
-        override val profiles get() = count
+        override val profiles get() = this@MainActivity.profiles.ready
         override val profile get() = active
         override var appearance: Theme
             get() = theme
@@ -83,7 +87,8 @@ class MainActivity : ComponentActivity() {
         override fun restart() = startOver()
         override fun mute() { prefs.edit().putBoolean("mute-$active", true).apply(); pauseOutput() }
         override fun unmute() { session?.let(::restoreSound) }
-        override fun switchTo(profile: Int, add: Boolean) = this@MainActivity.switchTo(profile)
+        override fun switchTo(profile: Int) = this@MainActivity.switchTo(profile)
+        override fun addProfile() = this@MainActivity.switchTo(null)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,8 +97,9 @@ class MainActivity : ComponentActivity() {
         val noisy = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
         else registerReceiver(unplugged, noisy)
+        profiles = Profiles.read(prefs.all)
         val pending = if (prefs.contains("welcome")) prefs.getBoolean("welcome", false) else null
-        welcome = FirstVisit.pending(pending, prefs.contains("slot-0"))
+        welcome = FirstVisit.pending(pending, !profiles.fresh)
         if (welcome && pending == null) prefs.edit().putBoolean("welcome", true).apply()
         theme = Theme.entries.firstOrNull { it.name == prefs.getString("appearance", null) } ?: Theme.Moksha
         scale = prefs.getFloat("textScale", 1f)
@@ -106,8 +112,14 @@ class MainActivity : ComponentActivity() {
         val surface = foreground()
         surface.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         root.addView(surface)
-        active = prefs.getInt("active", 0)
-        count = prefs.getInt("count", 1)
+        val chosen = profiles.open
+        if (chosen == null) {
+            active = NOBODY
+            choosing = true
+            busy = false
+            return
+        }
+        active = chosen
         scope.launch {
             try {
                 open(root, surface, savedInstanceState?.getBundle("place")?.takeIf { it.getInt("profile") == active })
@@ -120,7 +132,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun open(root: FrameLayout, surface: ComposeView, place: Bundle? = null) {
-        val profile = withContext(Dispatchers.IO) { profileFor(active) }
+        val profile = withContext(Dispatchers.IO) { handleOf(active) }
         val client = Session.open(this, Bindings.CONFIG, Bindings.MODULE, profile = profile)
         session = client
         root.removeAllViews()
@@ -233,10 +245,11 @@ class MainActivity : ComponentActivity() {
         val ready = app
         val step = FirstVisit.step(welcome, ready != null, busy)
         when {
-            step != FirstVisit.Continue -> Welcome(step == FirstVisit.Choose && resumed && !busy, { enter(true) }, { enter(false) }) {
+            step != FirstVisit.Continue && !choosing -> Welcome(step == FirstVisit.Choose && resumed && !busy, { enter(true) }, { enter(false) }) {
                 MokshaSettings.show(this)
             }
             ready != null -> Shell(ready)
+            choosing -> ProfileChooser(profiles, busy, unsaved, ::switchTo) { switchTo(null) }
             else -> Column(Modifier.fillMaxSize().background(colors.page).safeDrawingPadding()) {
                 RootHeader("Spotify")
                 if (failed) Empty("Spotify didn’t open", "Try again. If it keeps happening, choose another browser in Moksha Settings.", art = "sleep",
@@ -253,10 +266,13 @@ class MainActivity : ComponentActivity() {
         if (login) logIn()
     }
 
-    private fun profileFor(index: Int): String {
-        val key = "slot-$index"
-        prefs.getString(key, null)?.let { return it }
-        val handle = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    /** Only the very first profile is made here. A missing or unreadable one is never replaced. */
+    private fun handleOf(index: Int): String {
+        val key = Profiles.key(index)
+        val notes = prefs.all
+        notes[key]?.let { check(Profiles.valid(it)); return it as String }
+        check(index == 0 && Profiles.read(notes).fresh)
+        val handle = Profiles.create()
         if (!prefs.edit().putString(key, handle).commit()) {
             // commit updates the in-memory map even when the disk write fails.
             prefs.edit().remove(key).commit()
@@ -265,9 +281,11 @@ class MainActivity : ComponentActivity() {
         return handle
     }
 
-    private fun switchTo(index: Int) {
-        if (busy || index == active) return
+    /** Opens another profile, or a new one when [index] is null. */
+    private fun switchTo(index: Int?) {
+        if (busy || index == active || (index != null && index !in profiles.ready)) return
         busy = true
+        unsaved = false
         scope.launch {
             val previous = session
             if (previous != null && webView) {
@@ -275,13 +293,28 @@ class MainActivity : ComponentActivity() {
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { /* A disconnected profile must not prevent switching to a different one. */ }
             }
-            val (oldIndex, oldCount) = active to count
+            val target = index ?: profiles.next
             val saved = withContext(Dispatchers.IO) {
-                val ok = prefs.edit().putInt("active", index).putInt("count", maxOf(oldCount, index + 1)).commit()
-                if (!ok) prefs.edit().putInt("active", oldIndex).putInt("count", oldCount).commit()
+                val before = prefs.all
+                // The new sign-in and the choice of it are noted together, so neither exists without the other.
+                val edit = prefs.edit().putInt("active", target).putInt("count", maxOf(profiles.next, target + 1))
+                if (index == null) edit.putString(Profiles.key(target), Profiles.create())
+                val ok = edit.commit()
+                if (!ok) {
+                    // commit updates the in-memory map even when the disk write fails.
+                    val undo = prefs.edit()
+                    for (key in listOf("active", "count")) when (val old = before[key]) {
+                        is Int -> undo.putInt(key, old)
+                        is String -> undo.putString(key, old)
+                        else -> undo.remove(key)
+                    }
+                    if (index == null) undo.remove(Profiles.key(target))
+                    undo.commit()
+                }
                 ok
             }
             if (!saved) {
+                unsaved = true
                 app?.over?.say("Couldn’t save the profile choice")
                 busy = false
                 return@launch

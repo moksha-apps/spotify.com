@@ -17,7 +17,8 @@ internal interface Host {
     val quiet: Boolean
     /** When the sleep timer stops playback, such as "in 12 min", or nothing while it is off. */
     val stops: String
-    val profiles: Int
+    /** The profiles that can be opened. */
+    val profiles: List<Int>
     val profile: Int
     var appearance: Theme
     var textScale: Float
@@ -35,7 +36,8 @@ internal interface Host {
     fun restart()
     fun mute()
     fun unmute()
-    fun switchTo(profile: Int, add: Boolean = false)
+    fun switchTo(profile: Int)
+    fun addProfile()
 }
 
 /** Something [owner] asked to hear. It waits for that account only, never for whoever comes next. */

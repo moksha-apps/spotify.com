@@ -78,3 +78,24 @@ private fun Waves(modifier: Modifier) {
         }
     }
 }
+
+/** Shown instead of guessing when the phone's notes don't say which profile was open. */
+@Composable
+internal fun ProfileChooser(profiles: Profiles, busy: Boolean, unsaved: Boolean, open: (Int) -> Unit, add: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(colors.page).safeDrawingPadding()) {
+        RootHeader("Spotify")
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
+            Column(Modifier.padding(horizontal = Gutter, vertical = 24.dp)) {
+                Title("Choose a profile")
+                Note("The applet can’t tell which profile you used last. Each one keeps its own Spotify sign-in, and nothing opens until you choose.",
+                    Modifier.padding(top = 8.dp))
+            }
+            for (index in profiles.ready)
+                MenuRow("Profile ${index + 1}", icon = Icon.Person, enabled = !busy, chevron = true) { open(index) }
+            MenuRow("Add another profile", icon = Icon.Plus, note = "Starts signed out", enabled = !busy, line = false, action = add)
+            if (unsaved) Note("Your choice couldn’t be saved. Try again.", Modifier.padding(horizontal = Gutter, vertical = 12.dp))
+            if (profiles.unread) Note("Saved sign-ins that can’t be read stay on this phone. They aren’t opened or removed.",
+                Modifier.padding(horizontal = Gutter, vertical = 16.dp))
+        }
+    }
+}
