@@ -38,6 +38,7 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
         LaunchedEffect(Unit) { actions.reveal(item.path, claim); delay(700); waited = true }
         DisposableEffect(Unit) { onDispose { actions.leave(claim) } }
     }
+    if (member && (site.owner == null || site.lapsed)) return@open RowBones(4, 24.dp)
     val options = actions.of(item.path).filter { it.label != KEPT && it.list.isEmpty() }
     Row(Modifier.fillMaxWidth().hairline(colors.hairline).padding(horizontal = Gutter, vertical = 10.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {

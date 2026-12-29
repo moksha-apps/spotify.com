@@ -43,6 +43,9 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     /** Whether the person is looking at Spotify's page, which then belongs to them. */
     var visible by mutableStateOf(false)
     private var round by mutableIntStateOf(0)
+    /** Counts the person's visits to the page. A proof from before the last one no longer counts. */
+    private var visits = 0
+    private var named = 0
     /** Music has played since this page loaded, so protected audio works in it. */
     var heard = false; private set
     private var at = ""
@@ -93,6 +96,9 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
 
     /** The person had the page to themselves, so it can be anywhere now. */
     fun returned(login: Boolean) {
+        visits++
+        owner = null
+        track = null
         if (login) return fresh("")
         at = ""
         round++
@@ -120,6 +126,13 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     /** The account this page itself can prove, or null while it cannot say. */
     suspend fun who(): String? {
         if (!settled || visible) return null
+        val visit = visits
+        if (named != visit) return alone {
+            withContext(NonCancellable) {
+                if (withTimeoutOrNull(16_000) { client.ask("main", visit) } != "member" || visit != visits) null
+                else client.accountScope("main")?.also { named = visit }
+            }
+        }
         return client.accountScope("main") ?: alone {
             withContext(NonCancellable) { if (withTimeoutOrNull(16_000) { client.ask("main") } == "member") client.accountScope("main") else null }
         }
@@ -260,9 +273,9 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
 }
 
 /** A slow answer outlives one request, so asking again waits for the same one. */
-internal suspend fun Session.ask(context: String): String {
+internal suspend fun Session.ask(context: String, visit: Int = 0): String {
     while (true) {
-        val reply = try { control(context, "account", JSONObject(), ControlJson, ControlJson) }
+        val reply = try { control(context, "account", JSONObject().put("visit", visit), ControlJson, ControlJson) }
             catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
         reply?.optString("state")?.let { return it }
         delay(300)

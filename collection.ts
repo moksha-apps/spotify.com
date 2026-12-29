@@ -35,10 +35,15 @@ export function currentOwner(doc: Document) {
     forgetOwner(doc);
     return false;
   }
-  const proven = provenOwner(doc);
-  if (proven && !doc.querySelector('[data-testid="login-button"]')) return proven;
   const widget = doc.querySelectorAll<HTMLAnchorElement>(
     'a[data-testid="user-widget-link"], [data-testid="user-widget"] a[href*="/user/"]');
+  const proven = provenOwner(doc);
+  // What the page names now wins over what it named before. Two answers are no answer.
+  if (proven && Array.from(widget).some(link => (userId(link) ?? proven) !== proven)) {
+    forgetOwner(doc);
+    return null;
+  }
+  if (proven && !doc.querySelector('[data-testid="login-button"]')) return proven;
   if (doc.querySelector('[data-testid="login-button"]') || widget.length > 1) return null;
   let profile = widget[0];
   if (!profile) {

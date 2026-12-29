@@ -253,7 +253,7 @@ internal class Actions(
         if (signal is SessionSignal.Account && signal.context == "browse" && (!signal.verified || changes.epoch != signal.epoch)) {
             changes.invalidate()
             options = emptyList()
-            // Going to an item's page costs the proof for a moment. What was asked for there still counts.
+            // Going to an item's page costs the proof for a moment. The menu that asked for it stays, without names.
             if (!site.moving) forget()
             changes.epoch = if (signal.verified) signal.epoch else null
         }

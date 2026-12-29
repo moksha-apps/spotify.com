@@ -39,6 +39,9 @@ internal class ListView {
     var layout by mutableStateOf("List")
     var searching by mutableStateOf(false)
     val scroll = LazyListState()
+
+    /** What was typed or chosen here can say as much as the rows themselves. */
+    fun forget() { term = ""; place = ""; date = ""; kind = ""; mine = ""; searching = false }
 }
 
 /**
@@ -54,11 +57,20 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
      * With the lists' own page closed for good, the page that plays can still prove the same account.
      * What was read before stays readable then, and nothing on it can be changed.
      */
-    private val covered get() = veiled && !(shut && held != null && stage.owner == held)
+    private val covered get() = check != Check.None || veiled && !(shut && held != null && stage.owner == held)
+    /**
+     * The person was on Spotify's own page, where the account can change. Everything personal stays covered
+     * until a new page has named the account, and the page that plays agrees wherever it can say so.
+     */
+    private enum class Check { None, Lists, Player }
+    private var check by mutableStateOf(Check.None)
+    val checking get() = check != Check.None
+    /** The proof has just ended. Names and choices go at once, the rows as soon as the page is not coming straight back. */
+    var lapsed by mutableStateOf(false); private set
     /** The account whose proof holds right now. */
     val owner get() = held.takeUnless { covered }
     /** Whose lists these are, also while their page is closed and they are out of sight. */
-    val holder get() = held
+    val holder get() = held.takeUnless { check == Check.Lists }
     /**
      * Spotify replaced the page that holds the lists with its error page. It does that once protected
      * audio is refused there, which happens after Android's question has been answered for the player.
@@ -106,8 +118,11 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
      * sight for that moment only. In every other case they go at once, and come back only for the same account.
      */
     private fun lost() {
-        if (shut) return
-        if (!catalog.moving) { veiled = true; left(false) }
+        if (shut || check == Check.Lists) return
+        lapsed = true
+        views.values.forEach { it.forget() }
+        if (!catalog.moving) veiled = true
+        left(false)
         if (doubt?.isActive == true) return
         doubt = scope.launch {
             val veil = launch { delay(600); veiled = true }
@@ -131,6 +146,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 return@launch leave()
             }
             veiled = false
+            lapsed = false
             round++
             // A page that was closed opens at Home again. Take it back to the list on the screen, so what
             // is shown and what can be changed stay the same thing.
@@ -153,6 +169,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         shut = false
         held = null
         veiled = false
+        lapsed = false
+        if (next == Account.Expired) check = Check.None
         wanted = null
         account = next
         round++
@@ -185,13 +203,22 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     /** The person closed Spotify's page, where they may have logged in or out. */
     fun moved() {
-        if (clash || account != Account.Member) { clash = false; account = Account.Checking; wanted = null; catalog.renew() }
+        doubt?.cancel()
+        move?.cancel()
+        clash = false
+        if (account == Account.Member) {
+            check = Check.Lists
+            shut = false
+            views.values.forEach { it.forget() }
+            left(false)
+        } else { account = Account.Checking; wanted = null }
+        catalog.renew()
         round++
     }
 
     /** Reads [path] next. Nothing loads for a page Spotify is already showing. */
     fun want(path: String, force: Boolean = false) {
-        if (shut || account == Account.Checking || (path == wanted && !force && !page(path).stuck)) return
+        if (shut || check != Check.None || account == Account.Checking || (path == wanted && !force && !page(path).stuck)) return
         wanted = path
         move?.cancel()
         move = scope.launch { go(path, force) }
@@ -250,14 +277,16 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             }.use {
                 val member = withTimeoutOrNull(5000) { client.accountScope("browse") }
                 ensureActive()
-                if (member == null && held != null) { lost(); awaitCancellation() }
+                if (member == null && held != null && check != Check.Lists) { lost(); awaitCancellation() }
                 if (member == null) { identify(); awaitCancellation() }
                 if (held != null && member != held) leave()
                 held = member
                 veiled = false
+                lapsed = false
                 known = true
                 account = Account.Member
                 unsure = false
+                if (check != Check.None) launch { compare(member) }
                 launch { library(member) }
                 val query = Query("browse", "collection", mapOf("feedKey" to "current"), "account", emptyList(), "private")
                 client.observeObjects(query, Bounds(0, 100)).use { feed ->
@@ -273,6 +302,19 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             }
         } catch (stop: CancellationException) { throw stop }
         catch (_: Exception) { }
+    }
+
+    /**
+     * The page that plays names its account too, unless that would first make Android ask about protected
+     * audio. Nothing plays to find out. If it cannot say, all it reports keeps counting as nobody's.
+     */
+    private suspend fun compare(member: String) {
+        check = Check.Player
+        withTimeoutOrNull(30_000) { snapshotFlow { stage.owner == member || !stage.settled }.first { it } }
+        if (held != member) return
+        // The new page stands at Home, so the list on the screen is asked for again.
+        wanted = null
+        check = Check.None
     }
 
     /** Your Library stays beside every page in the desktop layout, so reading it moves nothing. */
@@ -301,6 +343,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             val state = withTimeoutOrNull(6000) { client.ask("browse") }
             if (state == "broken") stage.who()?.let { name ->
                 // The page that plays can still say whose it is.
+                if (held != null && held != name) leave()
+                check = Check.None
                 held = name
                 veiled = true
                 shut = true
@@ -312,6 +356,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             nobody = if (state == "guest") nobody + 1 else 0
             if (nobody >= 2) {
                 unsure = false
+                check = Check.None
+                if (held != null) leave(Account.Expired)
                 account = if (known) Account.Expired else Account.Guest
                 return
             }

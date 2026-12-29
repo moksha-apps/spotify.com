@@ -80,13 +80,19 @@ const settings = '#settings-menu';
 const consent = '#onetrust-banner-sdk,#onetrust-consent-sdk';
 const shown = (doc: Document, selector: string) => Array.from(doc.querySelectorAll<HTMLElement>(selector)).find(drawn);
 let checking: Promise<string> | undefined;
+let visits = 0;
 
 /**
  * Proves the account on Spotify's phone layout, which names it only at the address its own Profile
  * item leads to. That moves the page, so the applet asks for this while Spotify is covered. The
- * document stays, so music carries on, and the page ends where it began.
+ * document stays, so music carries on, and the page ends where it began. A higher [visit] says the
+ * person has used the page since, so the account is read again instead of remembered.
  */
-export function checkAccount(doc: Document) {
+export async function checkAccount(doc: Document, visit = 0): Promise<string> {
+  if (visit > visits) {
+    await checking;
+    if (visit > visits) { visits = visit; forgetOwner(doc); }
+  }
   checking ??= phone(doc).catch(() => 'unknown').finally(() => { checking = undefined; });
   return checking;
 }

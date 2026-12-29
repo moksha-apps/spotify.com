@@ -28,6 +28,7 @@ private val openToGuests = setOf("genre", "concerts")
     val titled by remember { derivedStateOf { view.scroll.firstVisibleItemIndex > 0 } }
     val picked = remember(path) { Picked() }
     val locked = !app.member && site.account != Account.Checking && place.kind !in openToGuests
+    LaunchedEffect(site.lapsed) { if (site.lapsed) picked.clear() }
     if (picked.on) BackHandler(true, picked::clear)
     Column(Modifier.fillMaxSize()) {
         val plain = !playable && !person

@@ -15,6 +15,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -39,7 +41,7 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
         Box(Modifier.fillMaxSize().background(colors.page)) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
                 Notices(app)
-                Scenes(app, Modifier.weight(1f))
+                if (app.site.checking) Asking(app, Modifier.weight(1f)) else Scenes(app, Modifier.weight(1f))
                 if (!door.full) MessageHost(app.over)
                 if (!typing) Below(app, door)
             }
@@ -81,8 +83,9 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
     val account = app.site.account
     // The page that lists things also loads public details. Those bring themselves.
     val details = app.actions.subject == null && app.trail.top?.public == true && account == Account.Member
-    LaunchedEffect(path, account, details) {
-        if (!details && path != null && path.startsWith("/") && (account == Account.Member || path in setOf("/", "/search", "/concerts") || path.startsWith("/genre/")))
+    val checking = app.site.checking
+    LaunchedEffect(path, account, details, checking) {
+        if (!checking && !details && path != null && path.startsWith("/") && (account == Account.Member || path in setOf("/", "/search", "/concerts") || path.startsWith("/genre/")))
             app.site.want(path)
     }
     val privacy = app.actions.of(SETTINGS).firstOrNull { it.label.endsWith("private session") }?.label
@@ -99,6 +102,19 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
             if (place.title.isEmpty()) place.title = album.title
             place.failed = false
         }
+    }
+}
+
+/** Stands in place of every screen after a visit to Spotify, until it says whose lists these are. */
+@Composable private fun Asking(app: App, modifier: Modifier) = Column(modifier.fillMaxWidth()) {
+    if (app.site.unsure) Empty("Spotify hasn’t said who’s signed in", "Your lists stay hidden until it does. Its page may be waiting for an answer from you.",
+        action = "Try again", second = "Open Spotify", other = { app.host.website() }) { app.site.reload() }
+    else {
+        Column(Modifier.padding(horizontal = Gutter, vertical = 20.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+            Text("Checking who’s signed in", style = body(weight = FontWeight.Bold))
+            Text("Your lists come back as soon as Spotify names your account.", Modifier.padding(top = 4.dp), small())
+        }
+        RowBones()
     }
 }
 

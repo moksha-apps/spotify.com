@@ -70,7 +70,8 @@ internal class App(
         actions.elsewhere = ::elsewhere
         player.said = over::say
         site.left = { gone ->
-            actions.forget()
+            // A menu that sent the page to its own item keeps its place, and shows nothing until the proof is back.
+            if (gone || site.checking || !site.moving || actions.subject == null) actions.forget()
             over.answer()
             over.hush()
             cover = null

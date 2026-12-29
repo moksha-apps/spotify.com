@@ -482,7 +482,7 @@ startAgent(definePageModule({
     doc.addEventListener('visibilitychange', silenceHidden);
     doc.addEventListener('play', silenceHidden, true);
   },
-  controls: { playback, account: async (_: unknown, doc: Document) => ({ state: await checkAccount(doc) }), itemMenu: actions.itemMenu, moreEpisodes },
+  controls: { playback, account: async (input: { visit?: unknown }, doc: Document) => ({ state: await checkAccount(doc, Number(input?.visit) || 0) }), itemMenu: actions.itemMenu, moreEpisodes },
   commands: { changeItem: actions.plan, startPlaying: startPlan },
   readers: {
     changeResult: value(actions.evidence),
