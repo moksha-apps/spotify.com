@@ -1,5 +1,6 @@
 // The menu Spotify opens from an item's own "More options" button. Only one is ever open, and it
-// counts as that item's menu only while the button that opened it still says so.
+// counts as that item's menu only while the button that opened it still says so. It is only ever read:
+// a menu entry doesn't name its item, so nothing here may press one.
 const covered = '[hidden],[inert],[aria-hidden="true"]';
 const drawn = (node: Element) => node.isConnected && node.getClientRects().length > 0 && !node.closest(covered);
 const entries = '[role^="menuitem"]';
@@ -16,24 +17,9 @@ export async function until<T>(read: () => T | null | undefined | false, ms: num
 
 // Spotify sets aria-expanded on a button's first menu only, and this mark on every one.
 const claims = (opener: Element) => opener.getAttribute('data-context-menu-open') === 'true' || opener.getAttribute('aria-expanded') === 'true';
-const anyMenu = (doc: Document) => Array.from(doc.querySelectorAll('#context-menu')).find(drawn);
+const anyMenu = (doc: Document) => Array.from(doc.querySelectorAll('#context-menu')).filter(drawn);
 export const alive = (popup: Popup) => claims(popup.opener) && drawn(popup.opener) &&
   drawn(popup.root);
-
-/**
- * Whether the page itself says this button controls this menu. Being the first menu to appear after a
- * press is enough to read it, and never enough to change something with it.
- */
-export function tied({ opener, root }: Popup) {
-  const doc = opener.ownerDocument;
-  const id = opener.getAttribute('aria-controls') ?? '';
-  if (!/^[\w:.-]{1,120}$/.test(id) || root.id !== id || root.ownerDocument !== doc) return false;
-  const roots = doc.querySelectorAll(`[id="${id}"]`);
-  const openers = Array.from(doc.querySelectorAll(`[aria-controls="${id}"]`))
-    .filter(e => e === opener || e.getAttribute('aria-expanded') === 'true');
-  return opener.getAttribute('aria-expanded') === 'true' && drawn(opener) && drawn(root) &&
-    roots.length === 1 && roots[0] === root && openers.length === 1 && openers[0] === opener;
-}
 
 /** The label without the shortcut letter Spotify draws after it. */
 export const entryLabel = (entry: Element) => words(entry.querySelector('span')) || words(entry);
@@ -46,12 +32,12 @@ export async function openPopup(opener: HTMLElement, same: () => boolean): Promi
   const doc = opener.ownerDocument;
   for (let turn = 0; turn < 2; turn++) {
     // A menu that is still closing would lend its rows to this one.
-    if (await until(() => !anyMenu(doc), 2000) !== true || !drawn(opener) || !same()) return;
+    if (await until(() => !anyMenu(doc).length, 2000) !== true || !drawn(opener) || !same()) return;
     opener.click();
-    const root = await until(() => claims(opener) && anyMenu(doc), 1000);
+    const root = await until(() => claims(opener) && anyMenu(doc).length === 1 && anyMenu(doc)[0], 1000);
     if (root) return { opener, root };
     // Pressed too soon after another menu closed, the button opens one without saying it is its own.
-    if (anyMenu(doc)) { if (!drawn(opener) || !same()) return; opener.click(); }
+    if (anyMenu(doc).length) { if (!drawn(opener) || !same()) return; opener.click(); }
     await pause(300);
   }
 }
@@ -59,5 +45,5 @@ export async function openPopup(opener: HTMLElement, same: () => boolean): Promi
 export async function closePopup(popup: Popup, same: () => boolean) {
   const doc = popup.opener.ownerDocument;
   if (drawn(popup.root) && popup.opener.isConnected && claims(popup.opener) && same()) popup.opener.click();
-  await until(() => !drawn(popup.root) && !anyMenu(doc), 1500);
+  await until(() => !drawn(popup.root) && !anyMenu(doc).length, 1500);
 }

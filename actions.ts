@@ -1,4 +1,4 @@
-import { alive, closePopup, menuEntries, openPopup, tied, until, type Popup } from './popup.ts';
+import { alive, closePopup, menuEntries, openPopup, until, type Popup } from './popup.ts';
 
 // Only the current document can resolve these opaque handles. A name, row number
 // or recording ID alone cannot distinguish a second copy of the same song.
@@ -15,13 +15,11 @@ type Button = { element: Element; label: string };
 type ListState = { root: Element; paths: string[] };
 type Choice = Button & {
   key: string; token: string; path: string; title: string; scope: Element;
-  inverse: string; before?: ListState; after?: string[]; queue?: boolean;
-  /** Reached through the item's own menu, which has to be open to press it. */
+  inverse: string;
+  /** Read in the item's own menu. The menu doesn't name its item, so its entries are never pressed. */
   menu?: boolean;
-  /** The control's own row, page or menu names this item and no other, by its address rather than by its title. */
+  /** The control, or the element that directly owns it, names this item by its address, and nothing here names another. */
   exact?: boolean;
-  /** Shown as a state only. Its own entry is in the menu. */
-  shut?: boolean;
 };
 
 const site = 'https://open.spotify.com';
@@ -135,15 +133,6 @@ function live(doc: Document, page: string, header: Element, title: string) {
   return current(page, header, title) ? bar : undefined;
 }
 
-/** Whether the page itself names the item its own controls change, rather than only the address doing so. */
-function named(page: string, header: Element, bar?: Element) {
-  const uri = 'spotify:' + page.slice(1).replace('/', ':');
-  const more = bar?.closest('[data-testid="track-page"]')?.querySelector<HTMLAnchorElement>('a[href$="/more-like-this"]');
-  const names = [bar?.closest('[data-test-uri]')?.getAttribute('data-test-uri'), header.getAttribute('data-uri'),
-    more && 'spotify:' + normalize(more.pathname).slice(1).replace('/more-like-this', '').replace('/', ':')].filter(Boolean);
-  return names.length > 0 && names.every(name => name === uri);
-}
-
 /** Whether a row also carries the address of another item of the same kind, as one does while it is being reused. */
 function conflicts(row: Element, path: string) {
   const kind = path.split('/')[1];
@@ -154,13 +143,13 @@ function conflicts(row: Element, path: string) {
   });
 }
 
-/** Whether the control sits inside something that names this item by its address. A link to it elsewhere in the row is not enough. */
+/** Whether the control itself, or the nearest element around it that names anything, names this item. */
 function belongs(control: Element, scope: Element, path: string) {
   const uri = 'spotify:' + path.slice(1).replace('/', ':');
-  for (let e: Element | null = control; e && scope.contains(e); e = e.parentElement) {
-    if (e.getAttribute('data-uri') === uri || e.getAttribute('data-test-uri') === uri) return !conflicts(scope, path);
-  }
-  return false;
+  let e: Element | null | undefined = control;
+  while (e && !e.getAttribute('data-uri') && !e.getAttribute('data-test-uri')) e = e.parentElement;
+  const names = [e?.getAttribute('data-uri'), e?.getAttribute('data-test-uri')].filter(Boolean);
+  return names.length > 0 && names.every(name => name === uri) && !conflicts(scope, path);
 }
 
 function entity(doc: Document, owner: string) {
@@ -241,7 +230,6 @@ function scan(doc: Document, owner: string, popup?: Open) {
   if (doc.defaultView?.navigator.onLine === false) return [];
   const { page, header, bound, owned, title, bar } = entity(doc, owner);
   const top = bar ?? header;
-  const sure = !!header && named(page, header, bar);
   // Whatever Spotify asks in a dialog is for the person to answer there.
   if (dialogs(doc).length) return [];
   const privacy = privateSession(doc, owner);
@@ -266,12 +254,12 @@ function scan(doc: Document, owner: string, popup?: Open) {
     const inline = !!scope.closest('[data-testid="playlist-inline-curation-loaded-results"]');
     const inQueue = !!queue?.root.contains(scope);
     const inPlaylist = !!playlist?.root.contains(scope);
-    function add(button: Button, key: string, inverse = '', before?: ListState, after?: string[], queue = false) {
+    function add(button: Button, key: string, inverse = '') {
       // An artist is followed from their own page only. A row can be reused for somebody else.
-      const exact = scope === top ? sure : belongs(button.element, scope, path) && !(key === 'Follow' && path.startsWith('/artist/'));
-      const stamp = JSON.stringify([owner, doc.location.href, path, title, key, button.label, inverse, exact,
-        nodeId(scope), nodeId(before?.root), before?.paths]);
-      choices.push({ ...button, key, scope, token: handle(button.element, stamp), path, title, inverse, before, after, queue, exact });
+      const exact = !!inverse && belongs(button.element, scope, path) &&
+        !(scope !== top && key === 'Follow' && path.startsWith('/artist/'));
+      const stamp = JSON.stringify([owner, doc.location.href, path, title, key, button.label, inverse, exact, nodeId(scope)]);
+      choices.push({ ...button, key, scope, token: handle(button.element, stamp), path, title, inverse, exact });
     }
     for (const [yes, no] of pairs) {
       const button = unique(controls.filter(b => b.label === yes || b.label === no));
@@ -286,53 +274,39 @@ function scan(doc: Document, owner: string, popup?: Open) {
       add(button, yes, button.label === yes ? no : yes);
     }
     const mark = unique(controls.filter(b => b.label === kept));
-    if (mark && !inline && !inQueue) {
-      add(mark, path.startsWith('/track/') ? adds[0] : adds[1]);
-      choices[choices.length - 1].shut = true;
-    }
+    if (mark && !inline && !inQueue) add(mark, path.startsWith('/track/') ? adds[0] : adds[1]);
     if (!/^\/(?:track|episode)\//.test(path)) continue;
+    // What a list's own buttons offer is read here. A list's order or length can't prove which item changed,
+    // so none of these has a result to wait for, and the person makes the change on Spotify's page.
     const only = (label: string) => unique(controls.filter(b => b.label === label));
-    const moves = (list: ListState, isQueue: boolean) => {
-      const index = list.paths.indexOf(path);
-      if (index < 0 || index !== list.paths.lastIndexOf(path)) return;
-      for (const [label, step] of [['Move up', -1], ['Move down', 1]] as const) {
-        const move = only(label);
-        if (!move || !list.paths[index + step]) continue;
-        const order = list.paths.slice();
-        [order[index], order[index + step]] = [order[index + step], path];
-        add(move, (isQueue ? 'Queue ' : 'Playlist ') + label, '', list, order, isQueue);
-      }
+    const show = (label: string, key: string) => { const button = only(label); if (button) add(button, key); };
+    const moves = (paths: string[], list: string) => {
+      const index = paths.indexOf(path);
+      if (index < 0 || index !== paths.lastIndexOf(path)) return;
+      if (index) show('Move up', list + ' Move up');
+      if (index < paths.length - 1) show('Move down', list + ' Move down');
     };
     if (playlist && (inline || inPlaylist)) {
-      if (inPlaylist && !inline) moves(playlist, false);
-      const button = only(inline ? 'Add' : 'Remove from this playlist');
-      const count = playlist.paths.filter(x => x === path).length;
-      if (button && count === (inline ? 0 : 1)) {
-        add(button, 'Playlist', '', playlist, inline ? [...playlist.paths, path] : playlist.paths.filter(x => x !== path));
-      }
+      if (!inline) moves(playlist.paths, 'Playlist');
+      if (playlist.paths.filter(x => x === path).length === (inline ? 0 : 1)) show(inline ? 'Add' : 'Remove from this playlist', 'Playlist');
     }
     if (queue && !inline) {
-      const button = only(inQueue ? 'Remove from queue' : 'Add to queue');
-      if (button && queue.paths.filter(x => x === path).length === (inQueue ? 1 : 0)) {
-        add(button, 'Queue', '', queue, inQueue ? queue.paths.filter(x => x !== path) : [...queue.paths, path], true);
-      }
-      if (inQueue) moves(queue, true);
+      if (queue.paths.filter(x => x === path).length === (inQueue ? 1 : 0)) show(inQueue ? 'Remove from queue' : 'Add to queue', 'Queue');
+      if (inQueue) moves(queue.paths, 'Queue');
     }
   }
   if (queue?.paths.length) {
     const clear = unique(buttons(queue.root).filter(b => b.label === 'Clear queue'));
     if (clear) choices.push({ ...clear, key: 'Queue', scope: queue.root, path: '/queue', title: 'Added to queue',
-      token: handle(clear.element, JSON.stringify([owner, doc.location.href, nodeId(queue.root), queue.paths])), inverse: '',
-      before: queue, after: [], queue: true });
+      token: handle(clear.element, JSON.stringify([owner, doc.location.href, nodeId(queue.root), queue.paths])), inverse: '' });
   }
   if (holds(popup, doc, owner) && candidates.some(c => c.scope === popup.scope && c.path === popup.path)) {
     const { path, scope } = popup;
     const list = scope !== top && owned ? scope.closest('[data-testid="playlist-tracklist"]') : null;
-    const own = tied(popup) && (scope === top ? sure : belongs(popup.opener, scope, path));
-    const put = (button: Button, key: string, inverse: string, exact = own, before?: ListState, after?: string[]) => choices.push({
-      ...button, key, inverse, path, title: popup.title, scope, menu: true, exact, before, after,
-      token: handle(button.element, JSON.stringify([owner, popup.href, path, popup.title, key, button.label, inverse, exact,
-        nodeId(scope), nodeId(popup.root), nodeId(before?.root), before?.paths])) });
+    const put = (button: Button, key: string, inverse: string) => choices.push({
+      ...button, key, inverse, path, title: popup.title, scope, menu: true,
+      token: handle(button.element, JSON.stringify([owner, popup.href, path, popup.title, key, button.label, inverse,
+        nodeId(scope), nodeId(popup.root)])) });
     const found = menuEntries(popup).map(b => ({ ...b, label: synonyms[b.label] ?? b.label }));
     for (const [yes, no] of pairs) {
       const button = unique(found.filter(b => b.label === yes || b.label === no));
@@ -340,17 +314,12 @@ function scan(doc: Document, owner: string, popup?: Open) {
       if (yes === 'Follow' && path === '/user/' + owner) continue;
       // The entry in the menu says more than the mark beside the title.
       const mark = choices.findIndex(c => c.key === yes && c.path === path);
-      if (mark >= 0 && !choices[mark].shut) continue;
+      if (mark >= 0 && choices[mark].label !== kept) continue;
       if (mark >= 0) choices.splice(mark, 1);
-      put(button, yes, button.label === yes ? no : yes,
-        own && !(yes === 'Follow' && path.startsWith('/artist/') && scope !== top));
+      put(button, yes, button.label === yes ? no : yes);
     }
     const out = list && unique(found.filter(b => b.label === 'Remove from this playlist'));
-    if (out && !choices.some(c => c.key === 'Playlist' && c.path === path)) {
-      // Two copies of one song look alike here, and a list read in part cannot show what was lost.
-      const whole = playlist?.root.contains(scope) && playlist.paths.filter(x => x === path).length === 1 ? playlist : undefined;
-      put(out, 'Playlist', '', own && !!whole, whole, whole?.paths.filter(x => x !== path));
-    }
+    if (out && !choices.some(c => c.key === 'Playlist' && c.path === path)) put(out, 'Playlist', '');
   }
   return choices.filter(c => choices.filter(x => x.key === c.key && x.path === c.path).length === 1);
 }
@@ -363,17 +332,10 @@ export function locator(element: Element) {
   return 'html > ' + parts.join(' > ');
 }
 
-/** Whether the list now holds exactly what the change should have left in it. */
-function reordered(doc: Document, owner: string, choice: Choice) {
-  if (!choice.queue && !entity(doc, owner).owned) return false;
-  const next = grid(doc, !!choice.queue);
-  return next?.root === choice.before?.root && JSON.stringify(next?.paths) === JSON.stringify(choice.after);
-}
-
 /** `effects` are the changes the page may make. Without any it makes none. */
 export function actionReader(ownerOf: Owner, effects: readonly Effect[] = []) {
   // A change whose result the page could not show afterwards is never made.
-  const permitted = (choice: Choice) => choice.exact === true && (!!choice.inverse || !!choice.before) && effects.some(e => e.label === choice.label && e.kind === choice.path.split('/')[1]);
+  const permitted = (choice: Choice) => choice.exact === true && !!choice.inverse && effects.some(e => e.label === choice.label && e.kind === choice.path.split('/')[1]);
 
   let revision = 1;
   let pending: { request: Request; matches: () => boolean } | undefined;
@@ -395,62 +357,22 @@ export function actionReader(ownerOf: Owner, effects: readonly Effect[] = []) {
     const owner = ownerOf(doc);
     const href = doc.location.href;
     const choice = owner && unique(scan(doc, owner, popup).filter(c => c.token === args.token));
-    if (!choice || choice.shut || !permitted(choice) || !owner || !args.submissionId || !args.attemptId || !args.target) throw Error('Action unavailable');
+    if (!choice || !permitted(choice) || !owner || !args.submissionId || !args.attemptId || !args.target) throw Error('Action unavailable');
     if (args.name !== undefined) throw Error('Unexpected name');
-    if (choice.menu && popup) return pressEntry(doc, owner, choice, popup, args);
     const same = () => doc.location.href === href && ownerOf(doc) === owner && drawn(choice.scope);
-    const matches = () => {
-      if (doc.location.href !== href || ownerOf(doc) !== owner) return false;
-      if (choice.before) return reordered(doc, owner, choice);
-      return same() && scan(doc, owner).some(c => c.scope === choice.scope && c.path === choice.path &&
-        c.title === choice.title && c.key === choice.key && !c.shut && !!choice.inverse && c.label === choice.inverse && c.exact === true);
-    };
+    const matches = () => same() && scan(doc, owner).some(c => c.scope === choice.scope && c.path === choice.path &&
+      c.title === choice.title && c.key === choice.key && c.label === choice.inverse && c.exact === true);
     return {
       steps: [{ op: 'click', input: 'trusted', target: { css: locator(choice.element) } }],
       guard(element: Element | null) {
         if (!same() || element !== choice.element || !scan(doc, owner).some(c =>
-          c.scope === choice.scope && c.token === args.token && c.before?.root === choice.before?.root && permitted(c))) return false;
+          c.scope === choice.scope && c.token === args.token && permitted(c))) return false;
         pending = { request: args, matches };
         return true;
       },
       until: matches, deadlineMs: 4500,
     };
   }
-  /** Presses one entry of the open menu, then waits for Spotify's page to show the item in its new state. */
-  function pressEntry(doc: Document, owner: string, choice: Choice, from: Open, args: Request) {
-    const { scope, path, key, inverse } = choice;
-    const here = () => doc.location.href === from.href && ownerOf(doc) === owner;
-    let done = false;
-    /** The row itself may name the new state. If not, its own menu is opened again to read it. */
-    async function look() {
-      if (!inverse) return;
-      await until(() => !alive(from), 2000);
-      for (let turn = 0; turn < 3 && here() && !done; turn++) {
-        if (await until(() => !here() || scan(doc, owner).some(c => c.scope === scope && c.path === path &&
-            c.key === key && c.exact && !c.shut && c.label === inverse), 700)) { done = here(); return; }
-        const opener = drawn(scope) ? openerOf(scope) : undefined;
-        const menu = opener && await openPopup(opener, () => here() && stands(doc, owner, path, scope, opener));
-        if (!menu) continue;
-        const labels = menuEntries(menu).map(e => synonyms[e.label] ?? e.label);
-        done = here() && tied(menu) && subject(doc, owner, path)?.scope === scope && (normalize(doc.location.pathname) === path || belongs(opener, scope, path)) && !conflicts(scope, path) &&
-          labels.filter(l => l === inverse).length === 1 && !labels.includes(choice.label);
-        await closePopup(menu, () => here() && stands(doc, owner, path, scope, opener));
-      }
-    }
-    const matches = () => here() && (choice.before ? reordered(doc, owner, choice) : done);
-    return {
-      steps: [{ op: 'click', target: { css: locator(choice.element) } }],
-      guard(element: Element | null) {
-        if (!here() || element !== choice.element || popup !== from || !tied(from) || openerOf(scope) !== from.opener ||
-            !scan(doc, owner, from).some(c => c.scope === scope && c.token === args.token && permitted(c))) return false;
-        pending = { request: args, matches };
-        void look();
-        return true;
-      },
-      until: matches, deadlineMs: 9000,
-    };
-  }
-
   /** Opens the menu of one item. Ends whatever menu was open before. */
   async function menu(input: { path?: string }, doc: Document) {
     const owner = ownerOf(doc);
