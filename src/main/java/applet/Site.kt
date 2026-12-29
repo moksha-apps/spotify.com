@@ -227,6 +227,9 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         waking = false
     }
 
+    /** The last cover has gone without a new proof, so where the lists stood under it is no longer worth keeping. */
+    private fun freed() { if (!checking && !veiled) views.values.forEach { it.unpark() } }
+
     /** Back in sight a moment ago. The proof usually returns before a placeholder would be worth drawing. */
     var waking by mutableStateOf(false); private set
     private var asleep by mutableStateOf(false)
@@ -387,6 +390,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                     recheck()
                 }
             }
+            freed()
         }
     }
 
@@ -632,6 +636,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         // The new page stands at Home, so the list on the screen is asked for again.
         wanted = null
         check = Check.None
+        freed()
     }
 
     /** Your Library stays beside every page in the desktop layout, so reading it moves nothing. */
