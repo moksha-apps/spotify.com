@@ -263,6 +263,8 @@ class MainActivity : ComponentActivity() {
         Motion.read(contentResolver)
         setBackgroundColor(theme.page.toArgb())
         setContent {
+            val page = theme.page.toArgb()
+            SideEffect { setBackgroundColor(page) }
             // Searches and names stay out of the keyboard's learning.
             InterceptPlatformTextInput(interceptor = { request, next ->
                 next.startInputMethod { editor ->

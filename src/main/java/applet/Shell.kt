@@ -44,7 +44,7 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     CompositionLocalProvider(LocalApp provides app, LocalOverlay provides app.over, LocalPlayer provides app.player) {
         Work(app)
-        Box(Modifier.fillMaxSize().background(colors.page)) {
+        Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
                 Notices(app)
                 if (app.site.checking) Asking(app, Modifier.weight(1f)) else Scenes(app, Modifier.weight(1f))
@@ -168,7 +168,11 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
             }
         }) { scene ->
             CompositionLocalProvider(LocalMorph provides Morph(this@SharedTransitionLayout, this)) {
-                Box(Modifier.fillMaxSize().inert { scene != trail.scene() }.background(colors.page)) { Screen(app, scene) }
+                // The view behind is already the page's colour. A screen paints its own only while it moves over another.
+                val page = colors.page
+                Box(Modifier.fillMaxSize().inert { scene != trail.scene() }.drawBehind {
+                    if (transition.currentState != transition.targetState || transition.isRunning) drawRect(page)
+                }) { Screen(app, scene) }
             }
         }
     }
