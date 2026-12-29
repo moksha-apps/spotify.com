@@ -355,6 +355,8 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     limit: Int = 100, keyboard: ImeAction = ImeAction.Search, submit: () -> Unit = {}, focused: (Boolean) -> Unit = {},
     /** Takes the field away while the account isn't proven. What was typed stays with the caller, out of the keyboard's reach. */
     covered: Boolean = false,
+    /** Draws only its picture for now, so a screen can show itself before it builds this. */
+    later: Boolean = false,
     update: (String) -> Unit,
 ) {
     if (covered) {
@@ -362,6 +364,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
         if (auto) SideEffect(settled)
         return Closed(hint, modifier, icon)
     }
+    if (later && !auto && value.isEmpty()) return Closed(hint, modifier, icon)
     var active by remember { mutableStateOf(false) }
     var met by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
@@ -390,7 +393,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     }
 }
 
-/** Stands in for a field while the account isn't proven. It takes no cursor, holds no text and offers nothing to press. */
+/** Stands in for a field while the account isn't proven, and for the first frame of a screen. It takes no cursor, holds no text and offers nothing to press. */
 @Composable private fun Closed(hint: String, modifier: Modifier, icon: Icon?) =
     Row(modifier.fillMaxWidth().heightIn(min = 46.dp).background(colors.bar, colors.shape).border(1.dp, colors.line, colors.shape)
         .clearAndSetSemantics { contentDescription = hint; disabled() }

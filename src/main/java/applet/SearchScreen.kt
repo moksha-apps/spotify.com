@@ -27,12 +27,15 @@ private val topicPairs = topics.chunked(2)
     // With keys alone the system puts focus straight back in the field, so an empty one must not hold on to Back.
     val keyed = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     BackHandler(if (keyed) search.query.isNotEmpty() else open) { leave() }
+    // The field is the largest piece here, so it gets the second frame to itself and the rest of the topics follow it.
+    var step by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (step < 2) { withFrameNanos { }; step++ } }
     Column(Modifier.fillMaxSize()) {
         if (!open) RootHeader("Search") { AccountButton(app) }
         Row(Modifier.fillMaxWidth().padding(start = if (open) 4.dp else Gutter, end = Gutter, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (open) IconButton(Icon.Back, "Leave search", action = ::leave)
             Field(search.query, search.kind.hint, Modifier.weight(1f), auto = search.eager, settled = { search.eager = false }, limit = 90,
-                submit = { keys.clearFocus(true); search.submit() }, focused = { if (it) search.focused = true }, covered = app.covered, update = search::type)
+                submit = { keys.clearFocus(true); search.submit() }, focused = { if (it) search.focused = true }, covered = app.covered, later = step == 0, update = search::type)
         }
         when {
             // What was found says as much as what was looked for. Both come back with the proof.
@@ -41,7 +44,7 @@ private val topicPairs = topics.chunked(2)
             open -> Typing(app) { keys.clearFocus(true) }
             else -> {
               val at = rememberLazyListState()
-              val built by paced(at, true, 2)
+              val built by paced(at, step > 1, 2)
               LazyColumn(Modifier.weight(1f), at, contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = 24.dp)) {
                 item { Title("Browse all", Modifier.padding(top = 10.dp, bottom = 2.dp), 18) }
                 itemsIndexed(topicPairs.take(built - 1), contentType = { _, _ -> "pair" }) { line, pair ->
