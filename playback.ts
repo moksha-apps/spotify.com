@@ -11,7 +11,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     { visible, belongsTo, outputState }: OutputReader) {
   // The opaque handle is valid only while the same player and local clock
   // remain observable. A transfer away and back retires the old controls.
-  let previous: { root: Element; item: string; media?: HTMLMediaElement; generation: string } | undefined;
+  let previous: { root: Element; item: string; owner: string; media?: HTMLMediaElement; generation: string } | undefined;
 
   // Losing a remote label does not make a retained clock local again.
   const transferred = new WeakSet<Element>();
@@ -39,8 +39,13 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const before = previous;
     previous = undefined;
     if (document.location.origin !== origin) return {};
-    if (request.action === 'stopLocal') return pauseLocal(document, request.attempt);
-    if (request.action === 'idle') return { idle: idle(document) };
+    if (request.action === 'stopLocal') {
+      const sounding = !idle(document);
+      return { ...pauseLocal(document, request.attempt), sounding };
+    }
+    if (request.action === 'sounding') return { sounding: !idle(document) };
+    // A page that has not drawn its player yet looks quiet too, so only a signed-in one can say so.
+    if (request.action === 'idle') return { idle: !document.hidden && !!currentOwner(document) && idle(document) };
     if (document.hidden || document.defaultView?.navigator.onLine === false) return {};
     const owner = currentOwner(document);
     if (!owner) return {};
@@ -64,9 +69,9 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const source = local ?? root;
     if (route.output === 'here') transferred.delete(source);
     if (transferred.has(source)) return request.action ? {} : { output: 'unknown' };
-    const generation = before && before.root === root && before.item === item.pathname && before.media === local
+    const generation = before && before.root === root && before.owner === owner && before.item === item.pathname && before.media === local
       ? before.generation : crypto.randomUUID();
-    previous = { root, item: item.pathname, media: local, generation };
+    previous = { root, item: item.pathname, owner, media: local, generation };
     const controls = localTransport(request, clock, generation, visible, !local || resumable(local, route.output));
     if (local && request.action === 'Pause' && 'dispatched' in controls) stoppedAt.set(local, local.currentTime);
     if (!local && request.action === 'Pause' && 'dispatched' in controls) toggledAt = Date.now();

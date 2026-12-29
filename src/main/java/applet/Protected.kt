@@ -38,13 +38,13 @@ import androidx.compose.ui.unit.dp
                     Title("Let Spotify play audio here", Modifier.padding(top = 28.dp), 24)
                     Text("Spotify’s audio is copy-protected. Android has to allow protected playback for this applet before a song can start.",
                         Modifier.padding(top = 12.dp), body())
-                    Text("Spotify’s page opens and Android asks there, each time this applet starts. Your answer is up to you.",
+                    Text("Spotify’s page opens and Android asks there. Your answer is up to you. Close the page yourself when you’re done, then press play.",
                         Modifier.padding(top = 10.dp), small())
                 }
             }
             Column(Modifier.fillMaxWidth().hairline(colors.line, top = true).background(colors.footer).navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Button("Allow protected audio", Modifier.fillMaxWidth()) { app.allow() }
+                Button("Open Spotify’s page", Modifier.fillMaxWidth()) { app.allow() }
                 Button("Not now", Modifier.fillMaxWidth(), Look.Quiet) { app.refuse() }
             }
         }

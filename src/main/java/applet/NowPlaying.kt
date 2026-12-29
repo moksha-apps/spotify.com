@@ -82,7 +82,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
 @Composable internal fun MiniPlayer(player: Player, door: PlayerDoor, visited: Boolean, actions: PlayerActions) {
     val now = player.now
     val elsewhere = now == null && player.devices.output != Output.Unspecified
-    if (now == null && !elsewhere && !visited && !player.unknown) return
+    if (now == null && !elsewhere && !visited && !player.unknown && !player.starting && !player.unnamed) return
     Column(Modifier.fillMaxWidth().background(Night.page)) {
         val moved = animateFloatAsState(if (now == null) 0f else now.at / now.length.toFloat(),
             if (reducedMotion()) snap() else tween(if (now?.playing == true) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
@@ -91,7 +91,9 @@ internal class PlayerDoor(scope: CoroutineScope) {
         }
         val note = when {
             player.uncertain || player.unknown -> "Check the last change in Spotify"
-            actions.quiet -> "Sound is off for this applet"
+            player.starting -> "Press pause to stop it"
+            actions.quiet -> "This applet is muted"
+            player.unnamed -> "Spotify hasn’t said whose player this is"
             now == null -> player.devices.output.detail
             actions.stops.isNotEmpty() -> "Stops ${actions.stops}"
             now.byline.isNotEmpty() -> now.byline
@@ -105,7 +107,8 @@ internal class PlayerDoor(scope: CoroutineScope) {
                 .graphicsLayer { alpha = if (door.shut) 1f else 0f }) { Cover(now.cover, 44.dp, name = now.title) }
             else Glyph(if (elsewhere) Icon.Speaker else Icon.Note, Night.accent, Modifier.padding(horizontal = 10.dp))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                AnimatedContent(now?.title?.ifBlank { "Now playing" } ?: player.devices.output.title,
+                AnimatedContent(if (player.starting && now == null) "Starting" else now?.title?.ifBlank { "Now playing" }
+                    ?: if (player.unnamed) "Something is playing" else player.devices.output.title,
                     transitionSpec = { Motion.swap() }, label = "title") {
                     Text(it, style = TextStyle(Night.text, 14.sp, FontWeight.Bold, lineHeight = 18.sp), maxLines = 1)
                 }
@@ -113,7 +116,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
             }
             when {
                 player.unknown -> IconButton(Icon.Close, "Dismiss", tint = Night.muted) { player.dismiss() }
-                now != null && now.playing -> IconButton(Icon.Pause, "Pause", tint = Night.text, enabled = player.can("Pause")) { player.send("Pause") }
+                player.starting || player.unnamed || now?.playing == true -> IconButton(Icon.Pause, "Pause", tint = Night.text, enabled = player.can("Pause")) { player.send("Pause") }
                 now != null && (now.resume || player.pending) -> IconButton(Icon.Play, "Play", tint = Night.text,
                     enabled = player.can("Play")) { player.send("Play") }
                 else -> IconButton(Icon.Out, "Open the Spotify player", tint = Night.text, action = actions.site)
@@ -264,8 +267,9 @@ internal class PlayerDoor(scope: CoroutineScope) {
         IconButton(if (now.rewind > 0) Icon.Rewind15 else Icon.Previous, if (now.rewind > 0) "Back ${now.rewind} seconds" else "Previous",
             tint = Night.text, size = 30.dp, target = 56.dp, enabled = player.can("Previous"),
             seconds = now.rewind.takeIf { it > 0 }?.toString()) { player.send("Previous") }
-        PlayButton(now.playing, if (now.playing) "Pause" else "Play", 72.dp, Night.accent, Night.onAccent) {
-            player.send(if (now.playing) "Pause" else "Play")
+        val on = now.playing || player.starting
+        PlayButton(on, if (on) "Pause" else "Play", 72.dp, Night.accent, Night.onAccent) {
+            player.send(if (on) "Pause" else "Play")
         }
         IconButton(if (now.forward > 0) Icon.Forward15 else Icon.Next, if (now.forward > 0) "Forward ${now.forward} seconds" else "Next",
             tint = Night.text, size = 30.dp, target = 56.dp, enabled = player.can("Next"),
@@ -280,9 +284,9 @@ internal class PlayerDoor(scope: CoroutineScope) {
 @Composable private fun Trouble(player: Player, actions: PlayerActions) {
     val now = player.now
     val (text, action) = when {
-        actions.quiet -> "Sound is off for this applet." to "Turn on"
+        actions.quiet -> "This applet is muted. Unmute it, then press play." to "Unmute"
         player.uncertain -> "Spotify hasn’t confirmed the last change. Check it on the original page." to "See original"
-        now != null && !now.playing && !now.resume && !player.pending -> "Paused. Start it again on the original page." to "See original"
+        now != null && !now.playing && !now.resume && !player.pending && !player.starting -> "Paused. Start it again on the original page." to "See original"
         else -> return
     }
     Row(Modifier.fillMaxWidth().padding(top = 16.dp).border(1.dp, Night.line, colors.shape).padding(start = 14.dp),

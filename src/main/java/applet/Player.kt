@@ -11,7 +11,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import org.json.JSONObject
-import java.util.UUID
 
 internal object ControlJson : Codec<JSONObject> {
     override fun encode(value: JSONObject) = value.toString()
@@ -23,15 +22,21 @@ private suspend fun Session.transport(input: JSONObject): JSONObject =
 
 internal enum class LocalPause { Paused, Unobserved, Failed }
 
-/** One [attempt] presses Spotify's pause button at most once, however often it is asked. */
-internal suspend fun Session.pauseLocalMedia(attempt: String = UUID.randomUUID().toString()): LocalPause {
+/**
+ * One [attempt] presses Spotify's pause button at most once, however often it is asked. The second value
+ * says whether something was playing just before.
+ */
+internal suspend fun Session.pauseLocalMedia(attempt: String): Pair<LocalPause, Boolean> {
     val reply = transport(JSONObject().put("action", "stopLocal").put("attempt", attempt))
     return when {
         reply.optInt("observed") == 0 -> LocalPause.Unobserved
         reply.optBoolean("paused") -> LocalPause.Paused
         else -> LocalPause.Failed
-    }
+    } to reply.optBoolean("sounding")
 }
+
+/** Whether anything on the page says that it plays, whoever is signed in there. */
+internal suspend fun Session.sounding(): Boolean = transport(JSONObject().put("action", "sounding")).optBoolean("sounding")
 
 /** True once the page confirms that nothing on it is playing. */
 internal suspend fun Session.idle(): Boolean = transport(JSONObject().put("action", "idle")).optBoolean("idle")
@@ -94,7 +99,7 @@ internal fun clock(total: Int): String {
 }
 
 /** The site's own player, read once a second. Every control names the exact player it was drawn for. */
-internal class Player(private val client: Session) {
+internal class Player(private val client: Session, private val sound: Sound) {
     var devices by mutableStateOf(DeviceControls()); private set
     /** The last state the site confirmed. */
     private var confirmed by mutableStateOf<TransportState?>(null)
@@ -103,18 +108,16 @@ internal class Player(private val client: Session) {
     var uncertain by mutableStateOf(false); private set
     /** The player disappeared before the last change could be checked. */
     var unknown by mutableStateOf(false); private set
-    var muted by mutableStateOf(false)
     /** Tells the person what a shuffle or repeat press did, once the site agrees. */
     var said: (String) -> Unit = {}
     /** Runs a step on Spotify's page while it is covered and nothing else is moving it. */
     var unseen: suspend (suspend () -> Unit) -> Unit = {}
     /** Whether Spotify's page has proven the account the applet shows. */
     var ours: () -> Boolean = { true }
-    /** Runs with every request to pause, before it is sent. It ends a start that is still on its
-     * way, and answers true when it also takes care of the pause, since a second press would undo it. */
-    var pausing: () -> Boolean = { false }
-    /** The person wants to hear something again. */
-    var resuming: () -> Unit = {}
+    /** Asks Spotify's page once more whose it is, right before anything is sent to it. */
+    var proven: suspend () -> Boolean = { true }
+    /** Play, which goes the same way as every other start. */
+    var resuming: (TransportState) -> Unit = {}
     /** Something was playing when the applet last left the front. */
     var interrupted = false
     private var opened = 0L
@@ -124,6 +127,10 @@ internal class Player(private val client: Session) {
     var folded = false; private set
 
     val pending get() = asked != null
+    /** A press of Play is on its way, and Pause can still take it back. */
+    val starting get() = sound.pending
+    /** Something plays that the applet cannot name, because its page has not said whose it is. */
+    val unnamed get() = now == null && confirmed?.playing == true
     /** The clock ticks every second. These two change only with the song and with play and pause. */
     val song by derivedStateOf { now?.item }
     val sounding by derivedStateOf { now?.playing == true }
@@ -140,12 +147,13 @@ internal class Player(private val client: Session) {
     private var requests: Channel<Pair<String, TransportState>>? = null
 
     fun can(action: String): Boolean {
-        val state = confirmed?.takeIf { ours() } ?: return false
         // Pausing never waits for an answer to anything else.
-        if (action == "Pause") return state.playing
-        if (pending || uncertain || muted) return false
+        if (action == "Pause") return starting || confirmed?.playing == true
+        val state = confirmed?.takeIf { ours() } ?: return false
+        if (pending || uncertain || starting) return false
+        if (action == "Play") return !state.playing && state.resume
+        if (!sound.allowed) return false
         return when (action) {
-            "Play" -> !state.playing && state.resume
             "Next" -> state.playing && state.next
             "Previous" -> state.playing && state.back
             "Shuffle" -> state.playing && state.shuffle.isNotBlank()
@@ -155,19 +163,29 @@ internal class Player(private val client: Session) {
     }
 
     fun send(action: String) {
-        if (action == "Pause" && pausing()) return
-        if (action == "Play" && can(action)) resuming()
+        if (action == "Pause") {
+            asked = confirmed?.takeIf { it.playing }?.let { action to it }
+            return sound.stop()
+        }
+        if (!can(action)) return
         val request = action to (confirmed ?: return)
-        if (can(action) && requests?.trySend(request)?.isSuccess == true) asked = request
+        if (action == "Play") resuming(request.second)
+        else if (requests?.trySend(request)?.isSuccess == true) asked = request
+    }
+
+    /** Presses Play once on the exact player [state] was read from. False when it certainly did not happen. */
+    suspend fun press(state: TransportState) = client.transport(command("Play", state)).optBoolean("dispatched")
+
+    /** Reads the player at once. Null when it cannot say. */
+    suspend fun look(): TransportState? {
+        show(try { read() } catch (e: CancellationException) { throw e } catch (_: Exception) { null })
+        return confirmed
     }
 
     fun dismiss() { unknown = false }
 
     /** Whether something is playing right now, asked at once and not at the next regular look. */
-    suspend fun sounding(): Boolean {
-        show(try { read() } catch (e: CancellationException) { throw e } catch (_: Exception) { null })
-        return confirmed?.let { it.playing && it.at > 0 } == true
-    }
+    suspend fun sounding(): Boolean = look()?.let { it.playing && it.at > 0 } == true
 
     suspend fun run(lifecycle: Lifecycle) = lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
         val inbox = Channel<Pair<String, TransportState>>(Channel.CONFLATED)
@@ -177,6 +195,8 @@ internal class Player(private val client: Session) {
             interrupted = confirmed?.playing == true
             show(null)
             asked = null
+            // Nobody saw what became of the last change, and it is never sent again.
+            if (uncertain) { uncertain = false; unknown = true }
             inbox.close()
         }
     }
@@ -184,6 +204,8 @@ internal class Player(private val client: Session) {
     private fun show(read: Pair<DeviceControls, TransportState?>?) {
         devices = read?.first ?: DeviceControls()
         confirmed = read?.second
+        if (asked?.first == "Pause" && confirmed?.playing != true) asked = null
+        sound.saw(confirmed?.playing)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -204,7 +226,7 @@ internal class Player(private val client: Session) {
             try {
                 if (request != null) {
                     val (action, expected) = request
-                    if (muted && action != "Pause") { if (asked === request) asked = null; continue }
+                    if (!sound.allowed || !proven() || !sound.allowed) { if (asked === request) asked = null; continue }
                     rejected = false
                     unknown = false
                     awaiting = request
@@ -227,7 +249,8 @@ internal class Player(private val client: Session) {
                     }
                 }
                 emptyReads = if (result == null) emptyReads + 1 else 0
-                if (request != null && asked === request) asked = null
+                // A pause that did not take shows what still plays, so it can be asked again.
+                if (asked === request || (asked?.first == "Pause" && !sound.stopping)) asked = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

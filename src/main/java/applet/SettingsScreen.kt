@@ -100,8 +100,9 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
         MenuRow("Sleep timer", icon = Icon.Moon, value = host.stops.replaceFirstChar { it.uppercase() }.ifEmpty { "Off" }, chevron = true) {
             sleepSheet(over, app.playerActions())
         }
-        if (host.quiet) MenuRow("Turn sound back on", icon = Icon.Volume, note = "This applet is muted") { host.unmute() }
-        else if (host.activity.usesWebView()) MenuRow("Mute this applet", icon = Icon.Volume, note = "Pauses this phone and turns its sound off") { host.mute() }
+        if (app.sound.able) SwitchRow("Mute this applet", app.sound.chosen,
+            if (!app.sound.chosen) "Pauses this phone and keeps its sound off" else if (app.sound.silent) "Muted until you turn this off" else "Turning the sound off",
+            Icon.Volume) { app.sound.choose(it) }
     }
     if (hidden) {
         Group("On Spotify")

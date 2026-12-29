@@ -81,7 +81,6 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
         launch { app.player.run(lifecycle) }
     }
     LaunchedEffect(app.risen) { if (app.risen > 0) app.trail.tab.path?.let { app.site.view(it).scroll.reach(0) } }
-    SideEffect { app.player.muted = app.host.quiet }
     val path = app.actions.subject ?: app.trail.path
     val account = app.site.account
     // The page that lists things also loads public details. Those bring themselves.

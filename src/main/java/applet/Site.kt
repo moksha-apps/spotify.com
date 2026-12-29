@@ -192,14 +192,12 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     /** The page that plays has signed out. The lists follow it. */
     fun signedOut() {
         if (account != Account.Member) return
-        stage.quiet()
         leave(Account.Expired)
         catalog.renew()
     }
 
     /** Two accounts are open at once. Nothing shows or plays until the person settles it. */
     fun conflict() {
-        stage.quiet()
         clash = true
         leave(Account.Expired)
         catalog.renew()

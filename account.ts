@@ -27,6 +27,8 @@ function widget(doc: Document) {
 export function provenOwner(doc: Document) {
   const proof = proofs.get(doc);
   if (!proof || doc.location.origin !== origin) return null;
+  // The phone layout has no account button to compare, so its way to log in ends the proof.
+  if (!proof.label && shown(doc, '[data-testid="login-button"]')) return null;
   return (widget(doc)?.label ?? '') === proof.label ? proof.id : null;
 }
 
