@@ -5,19 +5,32 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
-/** What plays next, in Spotify's own order. A row moves only after Spotify has moved it. */
+/**
+ * What plays next, in Spotify's own order. A row moves only after Spotify has moved it. The list comes from
+ * another page than the sound, so it shows only while both name the same song.
+ */
 @Composable internal fun QueueScreen(app: App) {
-    val rows = app.site.queue
+    val listed = app.site.queue
+    val playing = app.player.now?.item
+    val same = playing != null && listed.any { it.queueGroup.equals("Now playing", true) && it.id == playing }
+    val rows = if (same) listed else emptyList()
+    // Right after a song change one page is ahead of the other for a moment.
+    val apart by produceState(false, same, playing) { value = false; if (!same) { delay(4000); value = true } }
     val options = app.actions.options
     val clear = options.firstOrNull { it.path == "/queue" && it.label == "Clear queue" }
     Column(Modifier.fillMaxSize()) {
         PageHeader("Queue", { app.back() }, cross = true) {
-            if (clear != null) Link("Clear", Modifier.padding(horizontal = 12.dp)) { app.actions.choose(clear) }
+            if (clear != null && same) Link("Clear", Modifier.padding(horizontal = 12.dp)) { app.actions.choose(clear) }
         }
         LazyColumn(Modifier.weight(1f), state = app.site.view("/queue").scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
             if (rows.isEmpty()) item("wait") {
-                if (app.member) Waiting(app, "/queue") { RowBones(6) }
+                if (app.member && listed.isEmpty()) Waiting(app, "/queue") { RowBones(6) }
+                else if (app.member && playing == null) Empty("Nothing is playing here", "Your queue shows once something plays in this applet.")
+                else if (app.member && !apart) RowBones(6)
+                else if (app.member) Empty("This queue can’t be shown", "Spotify’s list doesn’t match what’s playing here. It may belong to another device.",
+                    action = "Open Spotify") { app.host.website() }
                 else Empty("Nothing is queued", "Log in to see what Spotify plays next.", action = "Log in") { app.host.login() }
             }
             for ((group, items) in rows.groupBy { it.queueGroup }) {
