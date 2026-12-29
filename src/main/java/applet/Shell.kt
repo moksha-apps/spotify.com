@@ -5,6 +5,8 @@ import androidx.compose.animation.core.*
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.paneTitle
@@ -68,7 +70,10 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
             InLayer(Layer.Pages, { top }) { Column(Modifier.fillMaxSize().inert { top != Layer.Pages }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
                 Notices(app)
                 // A new account, or none, starts over. A screen that was still leaving goes with the lists it showed.
-                if (app.site.checking || app.site.disputed) Asking(app, Modifier.weight(1f)) else key(app.site.tenure) { Scenes(app, Modifier.weight(1f)) { top == Layer.Pages && door.shut } }
+                // Settings hold nothing of the account that the cover is for, so they stay open. They stand alone then.
+                if (app.site.checking || app.site.disputed) app.trail.top?.path.let {
+                    if (ofSettings(it)) key(it) { Box(Modifier.weight(1f).fillMaxWidth()) { Screen(app, app.trail.scene()) } } else Asking(app, Modifier.weight(1f))
+                } else key(app.site.tenure) { Scenes(app, Modifier.weight(1f)) { top == Layer.Pages && door.shut } }
                 if (!door.full) key(app.over.drops) { MessageHost(app.over) }
                 if (!typing) Covered(door.whole && !door.held) { Below(app, door) }
             } }
@@ -100,10 +105,13 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     else Column(Modifier.fillMaxWidth().onSizeChanged { tall = it.height }, content = content)
 }
 
+/** The settings and everything opened from them. */
+private fun ofSettings(path: String?) = path in setOf(SETTINGS, STORAGE, ABOUT) || path?.startsWith(PREFS) == true
+
 /** The mini player and the tabs. Settings hide both, and the queue keeps only the player. On their way out they do nothing. */
 @Composable private fun ColumnScope.Below(app: App, door: PlayerDoor) {
     val path = app.trail.top?.path
-    val player = path !in setOf(SETTINGS, STORAGE, ABOUT, EDIT, ADD) && path?.startsWith(PREFS) != true
+    val player = path !in setOf(EDIT, ADD) && !ofSettings(path)
     val tabs = player && path != "/queue"
     val size = Motion.move<IntSize>()
     AnimatedVisibility(player, enter = expandVertically(size, Alignment.Top), exit = shrinkVertically(size, Alignment.Top)) {
@@ -154,8 +162,11 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     }
 }
 
-/** Stands in place of every screen after a visit to Spotify, until it says whose lists these are. */
-@Composable private fun Asking(app: App, modifier: Modifier) = Column(modifier.fillMaxWidth()) {
+/**
+ * Stands in place of every screen after a visit to Spotify, until it says whose lists these are. Settings can be
+ * opened from it at any time, and asking again or opening Spotify as soon as it has taken long.
+ */
+@Composable private fun Asking(app: App, modifier: Modifier) = Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
     if (app.site.disputed && app.site.mute) Empty("Spotify’s pages don’t agree", "The page that plays says you’re signed out, and it can’t name your account until you open it. If Android asks something there, answer it, then close the page.",
         action = "Open Spotify", second = "Try again", other = { app.site.reload() }) { app.host.website() }
     else if (app.site.disputed && app.site.torn) Empty("Spotify’s pages don’t agree", "One of them says you’re signed out. Your lists stay hidden until that is cleared up.",
@@ -167,8 +178,9 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
             Text("Checking who’s signed in", style = body(weight = FontWeight.Bold))
             Text("Your lists come back as soon as Spotify names your account.", Modifier.padding(top = 4.dp), small())
         }
-        RowBones()
+        RowBones(3)
     }
+    Link("Settings", Modifier.padding(horizontal = 28.dp)) { app.open(SETTINGS, "Settings") }
 }
 
 /** At most one line, the most urgent first. Each says what is wrong and what can be done. */
