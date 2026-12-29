@@ -336,57 +336,60 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         }
     }
 
-    private suspend fun read() = coroutineScope {
+    /** Reads until something ends it. What fails in any part of it ends up here, and [run] decides about trying again. */
+    private suspend fun read() {
+        // A part that fails is thrown again when the whole scope ends, so it can only be caught out here.
+        try { reading() } catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
+    }
+
+    private suspend fun reading(): Unit = coroutineScope {
         var epoch: String? = null
         var waiting = false
-        try {
-            asleep = false
-            if (waking) launch { delay(300); waking = false }
-            if (clash || shut) awaitCancellation()
-            // Its rows are read as soon as it says whose they are. If it never opens, this reading ends with it.
-            launch { catalog.mount() }
-            catalog.mount(drawn = false)
-            client.onSignal { event ->
-                if (event is SessionSignal.Account && event.context == "browse") {
-                    // A new proof follows each lost one. One that comes unannounced is checked like a loss.
-                    val news = !event.verified || (!waiting && epoch != null && epoch != event.epoch)
-                    waiting = !event.verified
-                    epoch = event.epoch
-                    if (held != null && news) lost()
-                }
-            }.use {
-                val known = withTimeoutOrNull(5000) { named() }
-                ensureActive()
-                if (known == null && held != null && check != Check.Lists) { lost(); awaitCancellation() }
-                val member = known ?: identify() ?: awaitCancellation()
-                catalog.answered()
-                if (held != null && member != held) leave()
-                held = member
-                unveil()
-                // What was queued before may have been played, so only a fresh reading counts.
-                pages["/queue"]?.rows = null
-                this@Site.known = true
-                account = Account.Member
-                unsure = false
-                if (check != Check.None) launch { compare(member) }
-                // The applet left the front while this was loading.
-                else if (halfway) wanted?.let { wanted = null; want(it) }
-                halfway = false
-                launch { library(member) }
-                val query = Query("browse", "collection", mapOf("feedKey" to "current"), "account", emptyList(), "private")
-                client.observeObjects(query, Bounds(0, 100)).use { feed ->
-                    feed.states.collect { state ->
-                        if (state is FeedState.Closed || state is FeedState.Failed) {
-                            // The list ends with the old proof. The new one starts it again.
-                            if (catalog.moving || doubt?.isActive == true) { delay(4000); if (held != member) return@collect }
-                            throw IllegalStateException("The list ended")
-                        }
-                        if (state is FeedState.Rows && !state.cached && held == member) take(state.items.map { it.value }) { held == member }
+        asleep = false
+        if (waking) launch { delay(300); waking = false }
+        if (clash || shut) awaitCancellation()
+        // Its rows are read as soon as it says whose they are. If it never opens, this reading ends with it.
+        launch { catalog.mount() }
+        catalog.mount(drawn = false)
+        client.onSignal { event ->
+            if (event is SessionSignal.Account && event.context == "browse") {
+                // A new proof follows each lost one. One that comes unannounced is checked like a loss.
+                val news = !event.verified || (!waiting && epoch != null && epoch != event.epoch)
+                waiting = !event.verified
+                epoch = event.epoch
+                if (held != null && news) lost()
+            }
+        }.use {
+            val known = withTimeoutOrNull(5000) { named() }
+            ensureActive()
+            if (known == null && held != null && check != Check.Lists) { lost(); awaitCancellation() }
+            val member = known ?: identify() ?: awaitCancellation()
+            catalog.answered()
+            if (held != null && member != held) leave()
+            held = member
+            unveil()
+            // What was queued before may have been played, so only a fresh reading counts.
+            pages["/queue"]?.rows = null
+            this@Site.known = true
+            account = Account.Member
+            unsure = false
+            if (check != Check.None) launch { compare(member) }
+            // The applet left the front while this was loading.
+            else if (halfway) wanted?.let { wanted = null; want(it) }
+            halfway = false
+            launch { library(member) }
+            val query = Query("browse", "collection", mapOf("feedKey" to "current"), "account", emptyList(), "private")
+            client.observeObjects(query, Bounds(0, 100)).use { feed ->
+                feed.states.collect { state ->
+                    if (state is FeedState.Closed || state is FeedState.Failed) {
+                        // The list ends with the old proof. The new one starts it again.
+                        if (catalog.moving || doubt?.isActive == true) { delay(4000); if (held != member) return@collect }
+                        throw IllegalStateException("The list ended")
                     }
+                    if (state is FeedState.Rows && !state.cached && held == member) take(state.items.map { it.value }) { held == member }
                 }
             }
-        } catch (stop: CancellationException) { throw stop }
-        catch (_: Exception) { }
+        }
     }
 
     /**
