@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -45,11 +46,12 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     CompositionLocalProvider(LocalApp provides app, LocalOverlay provides app.over, LocalPlayer provides app.player) {
         Work(app)
         Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
+            // Under the open player this keeps its place and takes no touch, key or spoken action.
+            Column(Modifier.fillMaxSize().inert { door.whole }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
                 Notices(app)
                 if (app.site.checking) Asking(app, Modifier.weight(1f)) else Scenes(app, Modifier.weight(1f))
                 if (!door.full) key(app.over.drops) { MessageHost(app.over) }
-                if (!typing) Below(app, door)
+                if (!typing) Covered(door.whole) { Below(app, door) }
             }
             FullPlayer(app.player, door, app.playerActions(door::raise, door::lower))
             // The player covers the usual place for messages, so it shows them itself.
@@ -61,8 +63,15 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     }
 }
 
+/** Leaves [content] out while something covers it, and keeps the room it had. */
+@Composable private fun ColumnScope.Covered(hidden: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    var tall by remember { mutableIntStateOf(0) }
+    if (hidden) Spacer(Modifier.height(with(LocalDensity.current) { tall.toDp() }))
+    else Column(Modifier.fillMaxWidth().onSizeChanged { tall = it.height }, content = content)
+}
+
 /** The mini player and the tabs. Settings hide both, and the queue keeps only the player. */
-@Composable private fun Below(app: App, door: PlayerDoor) {
+@Composable private fun ColumnScope.Below(app: App, door: PlayerDoor) {
     val path = app.trail.top?.path
     val player = path !in setOf(SETTINGS, STORAGE, ABOUT, EDIT, ADD) && path?.startsWith(PREFS) != true
     val tabs = player && path != "/queue"
