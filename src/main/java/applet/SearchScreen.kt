@@ -27,7 +27,7 @@ private val topicPairs = topics.chunked(2)
     // With keys alone the system puts focus straight back in the field, so an empty one must not hold on to Back.
     val keyed = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     BackHandler(if (keyed) search.query.isNotEmpty() else open) { leave() }
-    // The field is the largest piece here, so it gets the second frame to itself and the rest of the topics follow it.
+    // The field is there from the first frame, so the first tap reaches it. The topics further down follow later.
     var step by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (step < 2) { withFrameNanos { }; step++ } }
     Column(Modifier.fillMaxSize()) {
@@ -35,7 +35,7 @@ private val topicPairs = topics.chunked(2)
         Row(Modifier.fillMaxWidth().padding(start = if (open) 4.dp else Gutter, end = Gutter, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (open) IconButton(Icon.Back, "Leave search", action = ::leave)
             Field(search.query, search.kind.hint, Modifier.weight(1f), auto = search.eager, settled = { search.eager = false }, limit = 90,
-                submit = { keys.clearFocus(true); search.submit() }, focused = { if (it) search.focused = true }, covered = app.covered, later = step == 0, update = search::type)
+                submit = { keys.clearFocus(true); search.submit() }, focused = { if (it) search.focused = true }, covered = app.covered, update = search::type)
         }
         when {
             // What was found says as much as what was looked for. Both come back with the proof.
