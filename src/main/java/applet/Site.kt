@@ -110,6 +110,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     var needed: () -> Set<String> = { emptySet() }
     private var wanted by mutableStateOf<String?>(null)
     private var round by mutableIntStateOf(0)
+    /** Counts the rounds a person asked for. Each of them gets every try again. */
+    private var asked = 0
     private var move: Job? = null
     private var doubt: Job? = null
     /** Counts the accounts that have come and gone. Nothing on the screen outlasts one of them. */
@@ -263,6 +265,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         clash = false
         if (shut) { shut = false; catalog.renew() }
         pages.values.forEach { it.stuck = false }
+        asked++
         round++
     }
 
@@ -278,6 +281,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             left(false)
         } else { account = Account.Checking; wanted = null }
         catalog.renew()
+        asked++
         round++
     }
 
@@ -317,8 +321,10 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     suspend fun run() {
         var failures = 0
+        var heard = asked
         while (currentCoroutineContext().isActive) {
             val turn = round
+            if (asked != heard) { heard = asked; failures = 0 }
             broken = false
             coroutineScope {
                 val work = launch { read() }
