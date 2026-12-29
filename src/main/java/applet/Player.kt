@@ -8,6 +8,7 @@ import computer.nirvana.moksha.client.Codec
 import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import org.json.JSONObject
@@ -231,6 +232,7 @@ internal class Player(private val client: Session, private val sound: Sound) {
         var emptyReads = 0
         var awaiting: Pair<String, TransportState>? = null
         var rejected = false
+        snapshotFlow { sound.here }.first { it }
         show(try { read() } catch (e: CancellationException) { throw e } catch (_: Exception) { null })
         while (isActive) {
             val request = select<Pair<String, TransportState>?> {

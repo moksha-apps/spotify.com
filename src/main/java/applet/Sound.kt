@@ -36,6 +36,10 @@ internal class Sound(
 
     /** The person keeps this applet muted. It holds until they say otherwise. */
     var chosen by mutableStateOf(muted); private set
+    /** The page that plays is open. Until then nothing can sound, so there is nothing to silence or pause. */
+    var here by mutableStateOf(false); private set
+    /** Opens that page for whoever needs it, silent. False when it could not be. */
+    var bring: suspend () -> Boolean = { false }
     /** The browser confirmed that the page is silent. */
     var silent by mutableStateOf(false); private set
     private var hold by mutableStateOf<Hold?>(null)
@@ -63,6 +67,7 @@ internal class Sound(
     private val gate = Mutex()
     private var attempt = UUID.randomUUID().toString()
     private var rests = 0
+    private var begun = false
     /** When the page last showed by its own clock what it does. */
     private var seen = 0L
 
@@ -134,8 +139,9 @@ internal class Sound(
 
     /** Silences a page that has just opened. False when that could not be confirmed. */
     suspend fun begin(): Boolean {
+        here = true
         if (!able) return true
-        repeat(3) { if (mute()) return true; delay(150) }
+        repeat(3) { if (mute()) { begun = true; return true }; delay(150) }
         return false
     }
 
@@ -152,6 +158,7 @@ internal class Sound(
         work = scope.launch {
             var good = false
             try {
+                if (!here && !bring()) return@launch
                 // The page forgets the press before this one, and then that press is followed to its end.
                 val quiet = async { mute() || mute() }
                 pause()
@@ -240,6 +247,7 @@ internal class Sound(
      * A page that only cannot be paused stays silent.
      */
     private suspend fun hush(): Boolean = coroutineScope {
+        if (!here) return@coroutineScope true
         val start = SystemClock.elapsedRealtime()
         var tries = 0
         while (true) {
@@ -273,6 +281,7 @@ internal class Sound(
 
     /** Pauses the page and disarms every press up to the newest one that is over. */
     private suspend fun pause(): LocalPause {
+        if (!here) return LocalPause.Quiet
         val floor = hold?.let { it.turn - 1 } ?: turn
         val reply = try { withTimeoutOrNull(2_500) { client.pauseLocalMedia(attempt, floor) } }
             catch (stop: CancellationException) { throw stop } catch (_: Exception) { null } ?: return LocalPause.Failed
@@ -288,7 +297,7 @@ internal class Sound(
     private suspend fun mute(): Boolean = withContext(NonCancellable) { gate.withLock {
         // A sound that was opened while this waited belongs to a newer press.
         if (allowed) return@withLock false
-        shut()
+        !here || shut()
     } }
 
     /** One more try for whoever is about to close the page. */
@@ -297,7 +306,8 @@ internal class Sound(
     /** Until this succeeds [silent] is false, and nothing new is pressed or heard. */
     private suspend fun shut(): Boolean {
         silent = put(true)
-        if (able && !silent) lost()
+        // While the page opens, [begin] tries again by itself and says how it ended.
+        if (able && !silent && begun) lost()
         return silent
     }
 

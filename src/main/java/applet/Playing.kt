@@ -162,6 +162,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         withTimeoutOrNull(10_000) { snapshotFlow { owner == member && site.agreed }.first { it } } == true
 
     suspend fun run() = coroutineScope {
+        snapshotFlow { sound.here }.first { it }
         launch { landing() }
         launch { albums() }
         var epoch: String? = null
@@ -189,7 +190,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
 
     /** The account this page itself can prove, or null while it cannot say. */
     suspend fun who(): String? {
-        if (!settled || visible) return null
+        if (!settled || visible || !sound.here && !sound.bring()) return null
         val visit = visits
         if (named != visit) return alone {
             withContext(NonCancellable) {
@@ -437,6 +438,17 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
             null, "uncertain", "dispatched" -> Sent.Maybe
             else -> { press.unsent(); Sent.No }
         }
+    }
+}
+
+/** The page's own word on its account, as soon as it has one: "member", "guest", "broken", or "waiting" after a while. */
+internal suspend fun Session.news(context: String): String {
+    while (true) {
+        val reply = try { control(context, "account", JSONObject().put("news", true), ControlJson, ControlJson) }
+            catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
+        reply?.optString("state")?.let { return it }
+        // No document answers yet.
+        delay(100)
     }
 }
 

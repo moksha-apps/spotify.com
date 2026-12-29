@@ -121,6 +121,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private var known = false
     /** Runs when private content has to go: out of sight, or for good when true. */
     var left: (Boolean) -> Unit = {}
+    /** Runs when nobody seems to be signed in. */
+    var absent: () -> Unit = {}
     val moving get() = catalog.moving
 
     init {
@@ -295,6 +297,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     private suspend fun go(path: String, force: Boolean = false) {
         val page = own(path)
+        val again = force || page.stuck
         page.stuck = false
         // Leaving the queue's page and coming back makes Spotify draw it again, without costing the page its proof.
         if (past) { if (catalog.travel("/", false)) past = false }
@@ -304,6 +307,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 account != Account.Member -> stage.alone { stage.slide(path) || stage.load(path) }
                 path == "/collection" -> if (force) catalog.travel(catalog.at, true) else true
                 !force && catalog.at == path && page.rows != null -> true
+                // The page opens at Home by itself. Sending it there would only cost it the proof it has just given.
+                !again && path == "/" && catalog.fresh -> true
                 // Home changes slowly. Coming back to it need not cost the page its proof, and the rows with it.
                 !force && path == "/" && page.rows != null && SystemClock.elapsedRealtime() - page.readAt < 600_000 -> true
                 else -> catalog.travel(path, force || past).also { past = false }
@@ -338,7 +343,9 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             asleep = false
             if (waking) launch { delay(300); waking = false }
             if (clash || shut) awaitCancellation()
-            catalog.mount()
+            // Its rows are read as soon as it says whose they are. If it never opens, this reading ends with it.
+            launch { catalog.mount() }
+            catalog.mount(drawn = false)
             client.onSignal { event ->
                 if (event is SessionSignal.Account && event.context == "browse") {
                     // A new proof follows each lost one. One that comes unannounced is checked like a loss.
@@ -348,16 +355,17 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                     if (held != null && news) lost()
                 }
             }.use {
-                val member = withTimeoutOrNull(5000) { client.accountScope("browse") }
+                val known = withTimeoutOrNull(5000) { named() }
                 ensureActive()
-                if (member == null && held != null && check != Check.Lists) { lost(); awaitCancellation() }
-                if (member == null) { identify(); awaitCancellation() }
+                if (known == null && held != null && check != Check.Lists) { lost(); awaitCancellation() }
+                val member = known ?: identify() ?: awaitCancellation()
+                catalog.answered()
                 if (held != null && member != held) leave()
                 held = member
                 unveil()
                 // What was queued before may have been played, so only a fresh reading counts.
                 pages["/queue"]?.rows = null
-                known = true
+                this@Site.known = true
                 account = Account.Member
                 unsure = false
                 if (check != Check.None) launch { compare(member) }
@@ -410,14 +418,18 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         }
     }
 
-    /** Waits for Spotify's page to name its account, or to say twice that nobody is signed in. */
-    private suspend fun identify() {
-        var tries = 0
+    /**
+     * Waits until Spotify's page names its account and gives that. Null once it says twice that nobody is
+     * signed in, or when only the page that plays can still say it.
+     */
+    private suspend fun identify(): String? {
+        val start = SystemClock.elapsedRealtime()
         var nobody = 0
         while (true) {
             catalog.awake()
-            if (named() != null) { round++; return }
-            val state = withTimeoutOrNull(6000) { client.ask("browse") }
+            // The page answers this by itself the moment it knows.
+            val state = withTimeoutOrNull(6000) { client.news("browse") }
+            if (state == "member") named()?.let { return it }
             if (state == "broken") stage.who()?.let { name ->
                 // The page that plays can still say whose it is.
                 if (held != null && held != name) leave()
@@ -428,18 +440,23 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 known = true
                 account = Account.Member
                 catalog.renew()
-                return
+                return null
             }
             nobody = if (state == "guest") nobody + 1 else 0
+            if (nobody > 0) {
+                catalog.answered()
+                // Guests get their public rows from the page that plays, so it opens while this is made sure of.
+                absent()
+            }
             if (nobody >= 2) {
                 unsure = false
                 check = Check.None
                 if (held != null) leave(Account.Expired)
                 account = if (known) Account.Expired else Account.Guest
-                return
+                return null
             }
-            if (++tries >= 20) unsure = true
-            delay(if (tries < 20) 700 else 6000)
+            if (SystemClock.elapsedRealtime() - start > 25_000) unsure = true
+            delay(if (state == "waiting") 0 else if (nobody > 0) 700 else 250)
         }
     }
 

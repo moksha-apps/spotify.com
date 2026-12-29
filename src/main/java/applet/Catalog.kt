@@ -63,7 +63,13 @@ private fun JSONObject.id() = getString("id").also { require(spotifyId.matches(i
  * is refused to it. It does one thing at a time.
  */
 internal class Catalog(private val session: Session, private val host: FrameLayout, private val scope: CoroutineScope) {
-    private class Arrival(val wide: Boolean, val job: Deferred<Unit>)
+    private class Arrival(val wide: Boolean) {
+        lateinit var job: Deferred<Unit>
+        /** The page is there and silent, whatever it shows so far. */
+        val opened = CompletableDeferred<Unit>()
+        /** The page has said whose it is, so it can be read. */
+        val known = CompletableDeferred<Unit>()
+    }
 
     /** Whether the page has to keep the desktop layout, which is the one that names the account. */
     var steady: () -> Boolean = { true }
@@ -93,21 +99,37 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         Bindings.Row_results(json).field_payload.takeIf { it.isNotEmpty() }?.let(::JSONObject)
     })
 
-    /** Opens the page once for everyone who asks. Leaving a screen does not undo it halfway. */
-    suspend fun mount(desktop: Boolean = false) {
+    /**
+     * Opens the page once for everyone who asks. Leaving a screen does not undo it halfway. Whoever only waits
+     * for the account need not wait until the page is [drawn].
+     */
+    suspend fun mount(desktop: Boolean = false, drawn: Boolean = true) {
         while (true) {
             awake()
             val wide = desktop || steady()
             val last = arrival
             if (last != null && last.wide == wide && !stale && !last.job.isCancelled) {
-                try { return last.job.await() }
+                try { return if (drawn) last.job.await() else last.opened.await() }
                 catch (stop: CancellationException) { currentCoroutineContext().ensureActive(); continue }
             }
             if (last != null && !last.job.isCompleted) { last.job.join(); continue }
             stale = false
-            arrival = Arrival(wide, scope.async { arrive(wide) })
+            movedSince = false
+            arrival = Arrival(wide).also { next ->
+                next.job = scope.async { arrive(next) }
+                next.job.invokeOnCompletion { why ->
+                    if (why is CancellationException) next.opened.cancel(why) else if (why != null) next.opened.completeExceptionally(why)
+                }
+            }
         }
     }
+
+    /** The page has said whose it is. Nobody has to wait for its rows to know that it works. */
+    fun answered() { arrival?.known?.complete(Unit) }
+
+    /** The page still stands where it opened, which is Home, and has not been asked to go anywhere. */
+    val fresh get() = at == "/" && !movedSince
+    private var movedSince = false
 
     suspend fun awake() { if (resting) snapshotFlow { resting }.first { !it } }
 
@@ -136,12 +158,13 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         }
     }
 
-    private suspend fun arrive(wide: Boolean) {
+    private suspend fun arrive(own: Arrival) {
         repeat(2) {
             check(detach())
-            open(wide)
+            open(own.wide)
+            if (silent) own.opened.complete(Unit)
             // mount starts its own navigation. Wait for that document before replacing it.
-            if (silent && withTimeoutOrNull(20_000) { ready() } == true) return
+            if (silent && withTimeoutOrNull(20_000) { ready(own) } == true) return
         }
         detach()
         error("Browse unavailable")
@@ -177,7 +200,9 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         gone
     }
 
-    private suspend fun ready(): Boolean {
+    private suspend fun ready(own: Arrival): Boolean {
+        // Reading rows only to see that the page works would slow down the page that is about to name its account.
+        if (own.wide && withTimeoutOrNull(4_000) { own.known.await(); true } == true) return true
         try {
             observe().use { sub ->
                 sub.states.first { state ->
@@ -201,6 +226,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
     }
 
     suspend fun load(path: String, desktop: Boolean) {
+        movedSince = true
         if (steady() && slide(path)) return
         movedAt = SystemClock.uptimeMillis()
         if (!session.loadPath("browse", written(path))) {
@@ -239,6 +265,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         val going = scope.async {
             mount()
             if (again && at == path) {
+                movedSince = true
                 movedAt = SystemClock.uptimeMillis()
                 check(session.loadPath("browse", written(address(path))))
             } else { load(address(path), true); at = path }

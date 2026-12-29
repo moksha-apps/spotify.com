@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.unit.Density
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import computer.nirvana.moksha.client.SessionSignal
 import computer.nirvana.moksha.runtime.*
 import computer.nirvana.moksha.sdk.Session
@@ -149,20 +151,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun open(root: FrameLayout, surface: ComposeView, place: Bundle? = null) {
+        val noted = scope.async(Dispatchers.IO) { getSharedPreferences("item-receipts", MODE_PRIVATE).also { it.all } }
         val profile = withContext(Dispatchers.IO) { handleOf(active) }
-        val receipts = withContext(Dispatchers.IO) { getSharedPreferences("item-receipts", MODE_PRIVATE).also { it.all } }
         val client = Session.open(this, Bindings.CONFIG, Bindings.MODULE, profile = profile)
         session = client
-        root.removeAllViews()
-        val catalogHost = FrameLayout(this).also(root::addView)
-        val playerHost = FrameLayout(this).also(root::addView)
-        client.mount("main", playerHost, surface, theme.page.toArgb(),
-            SiteOptions(protectedMedia = webView)) { }
+        val receipts = noted.await()
+        // Both pages of Spotify go under what is already drawn.
+        val catalogHost = FrameLayout(this).also { root.addView(it, 0) }
+        val playerHost = FrameLayout(this).also { root.addView(it, 1) }
         val own = active
         val muted = prefs.all["mute-$own"].let { it != null && it != false }
         val sound = Sound(client, scope, webView, muted) { prefs.edit().putBoolean("mute-$own", it).apply() }
-        // Nothing is shown before the page is known to be silent.
-        if (!sound.begin()) { loud = true; error("The page could not be silenced") }
+        sound.bring = { session === client && player(client, root, playerHost, surface, sound).await() }
         sound.lost = {
             // Closing the page ends its sound whatever else it still answers. It gets one more second to go
             // quiet by itself. In front it is never closed, and there nothing was heard to begin with.
@@ -184,15 +184,58 @@ class MainActivity : ComponentActivity() {
         player.ours = { site.agreed }
         player.proven = { site.agreed && client.accountScope("main").let { it != null && it == site.owner } }
         val actions = Actions(client, receipts, site, over, scope)
+        site.absent = { scope.launch { sound.bring() } }
         app = App(host, site, stage, catalog, Search(client, catalog, scope), actions, over, player, sound, scope).apply {
             place?.let(::restore)
             // Left while it was still opening. Coming back lifts this.
             if (!resumed) leave()
         }
+        // The page with the lists starts to load before the screens are built.
+        scope.launch { try { catalog.mount(drawn = false) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { } }
+        scope.launch { rested(site); if (session === client) sound.bring() }
         busy = false
         client.onSignal { signal -> if (session === client) heard(client, signal) }.use {
             client.failure.collect { if (it != null && session === client) error("Session closed") }
         }
+    }
+
+    private var playing: Deferred<Boolean>? = null
+
+    /**
+     * Opens Spotify's page that plays, once, for everyone who asks. The screens move into its layer, since
+     * that is what covers it, and it is silenced in the same step. One that can't be silenced closes everything.
+     */
+    private fun player(client: Session, root: FrameLayout, host: FrameLayout, surface: ComposeView, sound: Sound) = playing ?: scope.async {
+        val quiet = try {
+            root.removeView(surface)
+            client.mount("main", host, surface, theme.page.toArgb(), SiteOptions(protectedMedia = webView)) { }
+            sound.begin()
+        } catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
+        if (!quiet && session === client) { loud = true; giveUp(root, surface) }
+        quiet && session === client
+    }.also { playing = it }
+
+    /**
+     * Waits until Home has its rows, or won't get any soon, and the person has let go of the screen for a
+     * moment. Opening the player's page takes the thread that draws, and it takes the keyboard's field.
+     */
+    private suspend fun rested(site: Site) {
+        snapshotFlow { site.account == Account.Member && site.page("/").let { it.rows != null || it.stuck } || site.broken || site.unsure || site.shut }.first { it }
+        while (true) {
+            snapshotFlow { resumed }.first { it }
+            val left = touched + 3_000 - SystemClock.elapsedRealtime()
+            val typing = ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            if (left <= 0 && !typing) return
+            delay(left.coerceAtLeast(500))
+        }
+    }
+
+    /** When the person last touched anything here. */
+    private var touched = 0L
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        touched = SystemClock.elapsedRealtime()
     }
 
     private fun heard(client: Session, signal: SessionSignal) {
@@ -385,7 +428,7 @@ class MainActivity : ComponentActivity() {
             "Copy address", "Close") { app.copy(link.url, "Address copied") }
         busy = true
         scope.launch {
-            val open = try { client.openLink("main", link.url, WebsiteSheet(link.host)) }
+            val open = try { app.sound.bring() && client.openLink("main", link.url, WebsiteSheet(link.host)) }
                 catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
                 finally { busy = false }
             if (!open && session === client) app.over.say("${link.host} didn’t open", "Copy address") { app.copy(link.url, "Address copied") }
@@ -402,6 +445,7 @@ class MainActivity : ComponentActivity() {
         val owner = app.site.holder
         scope.launch {
             try {
+                if (!app.sound.bring()) return@launch
                 if (!app.sound.quiet()) return@launch app.over.say("The sound isn’t off yet, so Spotify stayed closed. Try again.")
                 if (page is PlayerPage.Search && app.stage.settled) check(app.search.open(page, app.stage))
                 else if (page != null) app.stage.alone {
@@ -471,6 +515,7 @@ class MainActivity : ComponentActivity() {
         busy = true
         scope.launch {
             try {
+                if (!app.sound.bring()) return@launch
                 if (!app.sound.quiet()) return@launch app.over.say("The sound isn’t off yet, so Spotify stayed closed. Try again.")
                 if (!front(client, app, { WebsiteSheet("Allow protected audio", "Answer Android here, then close this page") })) return@launch app.over.say("Spotify didn’t open. Try again.")
                 awayFrom()
