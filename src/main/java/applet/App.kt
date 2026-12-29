@@ -123,6 +123,7 @@ internal class App(
             if (gone) { draft = null; plans.clear() }
             // Whoever comes next must not hear what the one before them asked for.
             // What already plays has its own proof on its own page, so moving through the lists costs it nothing.
+            if (!gone && site.checking) search.halt()
             if (gone || site.checking) sound.stop() else if (!site.moving) sound.cancel()
             if (gone) {
                 from = null

@@ -154,6 +154,22 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         return false
     }
 
+    /**
+     * Sends the page to [path] a single time, for what must not go out twice. True once it stands there, and null
+     * when nobody can say whether it went. [over] ends when the reason to go has, and a page that hasn't left by
+     * then stays.
+     */
+    suspend fun once(path: String, over: suspend () -> Unit, allowed: suspend () -> Boolean): Boolean? {
+        if (!allowed()) return false
+        seat++
+        val there = unless(over) { client.openPath("main", path) }
+        at = ""
+        if (there != true && withTimeoutOrNull(2_500) { while (!stands(path)) delay(250); true } == null) return null
+        at = path
+        if (owner == null) round++
+        return true
+    }
+
     /** The person had the page to themselves, so it can be anywhere now. */
     fun returned(login: Boolean) {
         visits++
@@ -477,6 +493,13 @@ internal suspend fun Session.news(context: String): String {
         // No document answers yet.
         delay(100)
     }
+}
+
+/** Runs [work] and gives it up as soon as [over] ends. Null then. */
+internal suspend fun <T : Any> unless(over: suspend () -> Unit, work: suspend () -> T): T? = coroutineScope {
+    val job = async { work() }
+    val end = launch { over(); job.cancel() }
+    try { job.await() } catch (stop: CancellationException) { currentCoroutineContext().ensureActive(); null } finally { end.cancel() }
 }
 
 /** What the page says at this moment: "guest", "clear", or "unknown" while it is still loading. */

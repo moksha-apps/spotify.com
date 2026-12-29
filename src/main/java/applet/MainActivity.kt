@@ -676,12 +676,17 @@ class MainActivity : ComponentActivity() {
         val owner = app.site.holder
         val pass = app.site.pass
         // What somebody looks for goes to this page only under the proof they asked with.
-        val fit: suspend () -> Boolean = { page !is PlayerPage.Search || pass != null && app.site.honors(pass, player = true) }
+        val fit: suspend () -> Boolean = { page !is PlayerPage.Search || app.search.wants(page) && pass != null && app.site.honors(pass, player = true) && app.search.wants(page) }
         scope.launch {
             try {
                 if (!app.sound.bring()) return@launch
                 if (!app.sound.quiet()) return@launch tell(app, "The sound isn’t off yet, so Spotify stayed closed. Try again.")
-                if (page is PlayerPage.Search && app.stage.settled) check(app.search.open(page, app.stage, fit))
+                if (page is PlayerPage.Search && app.stage.settled) {
+                    // The words are not sent a second time by themselves, wherever the first time ended.
+                    val there = app.search.open(page, app.stage, pass, fit)
+                        ?: return@launch tell(app, "Spotify didn’t confirm the search", "Search again") { visit(page, title, detail) }
+                    check(there)
+                }
                 else if (page != null) app.stage.alone {
                     // A new document asks Android again, once the person has it in front.
                     // Before that it can't say whose it is, so the person types there what they look for.
@@ -692,6 +697,7 @@ class MainActivity : ComponentActivity() {
                     check(app.stage.slide(page.path, fit) || app.stage.load(page.path, allowed = fit) || app.stage.replaced)
                 } else app.stage.alone { }
                 if (session !== client || login && !signing) return@launch
+                if (page is PlayerPage.Search && !app.search.wants(page)) return@launch tell(app, "The search changed, so Spotify stayed closed")
                 // Moving the page takes a while, and the account can end meanwhile.
                 if (page != null && app.site.holder != owner) return@launch tell(app, "The account changed, so Spotify stayed closed")
                 // The page itself says where it stands and whose it is. When it can't, nothing here names an item.

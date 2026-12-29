@@ -142,9 +142,11 @@ internal class Search(private val session: Session, private val catalog: Catalog
                 while (pass()?.let { it.owner == own.owner && it.seal == own.seal } == true && !(if (suggestions) nobody() else honors(own, false))) delay(200)
             }
             val page = PlayerPage.Search(wanted, kind)
-            catalog.load(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, desktop) {
+            val sent = catalog.once(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, { over(own, false) }) {
                 honors(own, false).also { if (!it) halted = true } && (!suggestions || suggest && nobody())
             }
+            // The page may have gone and lost its proof on the way. Its results count once the same person is back.
+            if (!sent) check(withTimeoutOrNull(20_000) { snapshotFlow { pass() }.filterNotNull().first() }?.owner == own.owner) { "Not proven" }
             read(wanted)
             // Nobody asked for a suggestion, so one that may not go out any more just ends.
         }, { if (current === mine) { if (suggestions) drop() else failed = true } }, { cut(mine) }) { if (current === mine) loading = false }
@@ -156,6 +158,11 @@ internal class Search(private val session: Session, private val catalog: Catalog
      */
     private suspend fun proof(by: String?): Pass =
         checkNotNull(withTimeoutOrNull(45_000) { snapshotFlow { pass() }.filterNotNull().first() }?.takeIf { by == null || it.owner == by }) { "Not proven" }
+
+    /** Ends when [own] no longer holds, for the page that plays with [player]. */
+    private suspend fun over(own: Pass, player: Boolean) {
+        snapshotFlow { pass() }.first { it == null || it.owner != own.owner || it.seal != own.seal || player && it.player != own.player }
+    }
 
     /** Something else took the page, or a new one took its place, before the answer came. */
     private fun cut(request: Any) {
@@ -225,13 +232,17 @@ internal class Search(private val session: Session, private val catalog: Catalog
         forget()
         returning?.cancel()
         checking = false
-        if (loading) {
-            if (suggesting) return drop()
-            catalog.release()
-            loading = false
-            failed = true
-            halted = true
-        }
+        halt()
+    }
+
+    /** Ends a search that still waits for its answer and keeps the words. */
+    fun halt() {
+        if (!loading) return
+        if (suggesting) return drop()
+        catalog.release()
+        loading = false
+        failed = true
+        halted = true
     }
 
     fun requireSignIn() {
@@ -252,25 +263,19 @@ internal class Search(private val session: Session, private val catalog: Catalog
         missed = false
     }
 
+    /** Whether [page] is still what the person looks for. */
+    fun wants(page: PlayerPage.Search) = term == page.term && kind == page.kind
+
     /**
-     * Opens the search on Spotify's own page. An acknowledgement alone cannot prove which results loaded. The other
-     * layout is tried only while the proof has held all along. After that the page stays wherever it went.
+     * Opens the search on Spotify's own page and sends it a single time. Null when nobody can say whether it
+     * went. Without a proof that has held since [own] the search page opens blank.
      */
-    suspend fun open(page: PlayerPage.Search, stage: Stage, allowed: suspend () -> Boolean): Boolean {
-        if (page.keepPlayer) return true
-        val moved = withTimeoutOrNull(2200) { stage.alone { stage.slide(page.path, allowed) } } == true
-        val found = withTimeoutOrNull(1400) {
-            observeReturned().use { feed ->
-                feed.states.first { state ->
-                    if (state is FeedState.Failed || state is FeedState.Closed) error("Unavailable")
-                    val row = (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value
-                    row != null && accepts(row, page.term) && (row.has("hits") || row.optBoolean("matched"))
-                }
-            }
-            true
-        } == true
-        if (term != page.term || kind != page.kind) error("Search changed")
-        return found || stage.alone { stage.load(page.mobilePath, allowed = allowed) } || moved
+    suspend fun open(page: PlayerPage.Search, stage: Stage, own: Pass?, allowed: suspend () -> Boolean): Boolean? = stage.alone {
+        if (page.keepPlayer) return@alone true
+        // Only a page that names somebody can move without loading anew.
+        if (own?.owner == null) return@alone stage.load(page.path, instead = "/search", allowed = allowed) || stage.replaced
+        val moved = stage.once(page.path, { over(own, true) }, allowed)
+        if (moved == false) stage.slide("/search") || stage.load("/search") || stage.replaced else moved
     }
 
     fun siteOpened() {

@@ -239,6 +239,23 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         at = path
     }
 
+    /**
+     * Sends the page to a search a single time. A move that nobody confirms may have happened all the same, so
+     * the results it shows decide, and nothing goes out again. [over] ends when the reason to go has, and a page
+     * that hasn't left by then stays. False when the move wasn't confirmed.
+     */
+    suspend fun once(path: String, over: suspend () -> Unit, allowed: suspend () -> Boolean): Boolean {
+        check(allowed())
+        movedSince = true
+        movedAt = SystemClock.uptimeMillis()
+        // It may stand there from now on, so whatever is wanted next has to ask for its own address.
+        at = path
+        if (!steady()) { check(session.loadPath("browse", written(path))); return true }
+        val there = unless(over) { session.openPath("browse", written(path)) }
+        movedAt = SystemClock.uptimeMillis()
+        return there == true
+    }
+
     /** Stays in the same document, which keeps the page signed in and quick. */
     private suspend fun slide(path: String, allowed: suspend () -> Boolean): Boolean {
         repeat(2) {
