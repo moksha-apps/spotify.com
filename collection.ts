@@ -201,6 +201,11 @@ function savedEpisodes(page: Element, owner: string) {
     const row = node.closest('[role="row"]');
     const title = clean(node.textContent);
     if (!id || !row || !title || !visible(row) || entries.some(entry => entry.key === '/episode/' + id + ':0')) continue;
+    // A row that links a different episode than the one it names can stand for neither.
+    if (Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href]')).some(a => {
+      const other = a.origin === origin ? route.exec(a.pathname) : null;
+      return other?.[1] === 'episode' && !a.pathname.replace(/\/$/, '').endsWith('/' + id);
+    })) continue;
     const show = Array.from(row.querySelectorAll<HTMLAnchorElement>('[id^="listrow-subtitle-"] a[href]'))
       .find(a => a.origin === origin && route.exec(a.pathname)?.[1] === 'show');
     const length = row.querySelector('[data-testid="episode-progress-not-played"]');

@@ -55,6 +55,9 @@ function primary(row: Element) {
   const candidates = tracks.length ? tracks : links.filter(a => !a.matches('[data-testid="creator-link"]'));
   if (new Set(candidates.map(pathOf)).size !== 1) return;
   const anchor = candidates.find(a => clean(a.innerText || a.getAttribute('aria-label')));
+  // A saved episode's row links only its podcast. The row's buttons change the episode, so it must not stand for the podcast.
+  const named = /spotify:(track|episode|show|artist|album|playlist):([a-zA-Z0-9]{22})$/.exec(row.querySelector('[id^="listrow-title-"]')?.id ?? '');
+  if (anchor && named && pathOf(anchor) !== '/' + named[1] + '/' + named[2]) return;
   if (anchor) return { path: pathOf(anchor), title: clean(anchor.innerText || anchor.getAttribute('aria-label')) };
 }
 
