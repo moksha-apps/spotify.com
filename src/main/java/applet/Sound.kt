@@ -28,8 +28,8 @@ internal class Sound(
 ) {
     internal enum class Phase { Asked, Sent, Heard }
 
-    /** One stretch of sound. [bound] is false for sound on Spotify's own page, which belongs to no list here. */
-    internal class Hold(val turn: Int, val wanted: String?, val bound: Boolean, val due: () -> Boolean) {
+    /** One stretch of sound. */
+    internal class Hold(val turn: Int, val wanted: String?, val due: () -> Boolean) {
         var phase by mutableStateOf(Phase.Asked)
         val over = CompletableDeferred<Unit>()
     }
@@ -51,13 +51,11 @@ internal class Sound(
     var stopping by mutableStateOf(false); private set
     /** Runs whenever a hold ends, and takes back whatever was offered under it. */
     var ended: () -> Unit = {}
-    /** Takes back an offer to turn the sound on. */
-    var withdraw: () -> Unit = {}
     /** Whether the person has Spotify's own page in front, where they may play what they like, silently. */
     var visible: () -> Boolean = { false }
     /** Runs once a stop is confirmed. */
     var quieted: () -> Unit = {}
-    /** The page could not be silenced, so it has to go as soon as the person does not need it. */
+    /** A mute failed. This comes at once and waits for nothing here, so that the page can go instead. */
     var lost: () -> Unit = {}
 
     private var work: Job? = null
@@ -65,6 +63,8 @@ internal class Sound(
     private val gate = Mutex()
     private var attempt = UUID.randomUUID().toString()
     private var rests = 0
+    /** When the page last showed by its own clock what it does. */
+    private var seen = 0L
 
     /**
      * A start that may have reached Spotify's [page] and could still play. It goes once the page says that
@@ -115,11 +115,21 @@ internal class Sound(
                 own.phase = Phase.Heard
                 loose = null
                 rests = 0
+                seen = SystemClock.elapsedRealtime()
                 true
-            } else { silent = put(true); false }
+            } else { shut(); false }
         } }
+        if (opened) scope.launch { attend(own) }
         // The proof can have ended in the moment between the question and the sound.
         return opened && check() && live()
+    }
+
+    /** Sound that nothing on the page accounts for ends by itself, also when the page stops answering. */
+    private suspend fun attend(own: Hold) {
+        while (hold === own) {
+            if (SystemClock.elapsedRealtime() - seen > BLIND) return stop()
+            delay(500)
+        }
     }
 
     /** Silences a page that has just opened. False when that could not be confirmed. */
@@ -137,7 +147,7 @@ internal class Sound(
         val before = listOfNotNull(work, halting)
         end()
         halting?.cancel()
-        val own = Hold(++turn, wanted, true, due)
+        val own = Hold(++turn, wanted, due)
         hold = own
         work = scope.launch {
             var good = false
@@ -169,7 +179,7 @@ internal class Sound(
     fun cancel() { if (pending) stop() }
 
     /** The page that plays no longer proves whose it is. */
-    fun lapse() { if (allowed && hold?.bound == true) stop() }
+    fun lapse() { if (allowed) stop() }
 
     private fun end() {
         turn++
@@ -180,7 +190,6 @@ internal class Sound(
         rests = 0
         own?.over?.complete(Unit)
         ended()
-        withdraw()
     }
 
     fun choose(quiet: Boolean) {
@@ -189,23 +198,12 @@ internal class Sound(
         if (quiet) stop()
     }
 
-    /** The person has Spotify's page in front, hears nothing and wants to, for as long as [due] holds. */
-    fun allow(due: () -> Boolean, check: suspend () -> Boolean) {
-        if (!able || loose != null || !due()) return
-        halting?.cancel()
-        end()
-        if (chosen) { chosen = false; save(false) }
-        val own = Hold(++turn, null, false, due)
-        hold = own
-        stopping = false
-        work = scope.launch {
-            var good = false
-            try { good = open(own, check) } finally { if (hold === own && !good) stop() }
-        }
-    }
-
-    /** What the page plays, each time it is read. Null when it does not say. */
+    /**
+     * What the page itself plays, each time it is read. Null when it does not say, or when what it shows
+     * plays somewhere else. That is never a pause here, and [attend] ends it when it lasts.
+     */
     fun saw(playing: Boolean?) {
+        if (playing != null) seen = SystemClock.elapsedRealtime()
         when (playing) {
             true -> { rests = 0; if (hold == null && !stopping && !visible()) stop() }
             // Paused, by whatever means. Starting again takes a new press.
@@ -239,7 +237,7 @@ internal class Sound(
 
     /**
      * Silences and pauses the page until both are confirmed. It tries quickly at first and then less often.
-     * A page that cannot be silenced is given up, and one that only cannot be paused stays silent.
+     * A page that only cannot be paused stays silent.
      */
     private suspend fun hush(): Boolean = coroutineScope {
         val start = SystemClock.elapsedRealtime()
@@ -251,7 +249,7 @@ internal class Sound(
             val spent = SystemClock.elapsedRealtime() - start
             // An earlier press can still take a moment to show itself.
             if ((silent || !able) && end != LocalPause.Failed && (loose == null || spent > 6_000)) return@coroutineScope true
-            if (++tries >= 4 && able && !silent) lost()
+            tries++
             if (spent > 90_000) return@coroutineScope false
             delay(if (tries < 15) 200 else 2_000)
         }
@@ -290,9 +288,23 @@ internal class Sound(
     private suspend fun mute(): Boolean = withContext(NonCancellable) { gate.withLock {
         // A sound that was opened while this waited belongs to a newer press.
         if (allowed) return@withLock false
-        silent = put(true); silent
+        shut()
     } }
 
-    private suspend fun put(muted: Boolean) = able && try { client.setAudioMuted("main", muted) }
+    /** One more try for whoever is about to close the page. */
+    suspend fun cut() = mute() || allowed
+
+    /** Until this succeeds [silent] is false, and nothing new is pressed or heard. */
+    private suspend fun shut(): Boolean {
+        silent = put(true)
+        if (able && !silent) lost()
+        return silent
+    }
+
+    /** An answer that does not come counts as a failure. */
+    private suspend fun put(muted: Boolean) = able && try { withTimeoutOrNull(1_000) { client.setAudioMuted("main", muted) } == true }
         catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
 }
+
+/** How long the page may be heard without showing that it plays. */
+private const val BLIND = 8_000L

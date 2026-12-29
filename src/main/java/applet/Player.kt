@@ -41,16 +41,6 @@ internal suspend fun Session.pauseLocalMedia(attempt: String, turn: Int): Halt {
     return Halt(end, reply.optString("page"), reply.optInt("landed").takeIf { reply.has("landed") })
 }
 
-/** What Spotify's page holds at one moment: which document, whose, and what plays in it. */
-internal data class Stamp(val page: String, val item: String, val who: String, val sounding: Boolean)
-
-internal suspend fun Session.stamp(): Stamp? {
-    val reply = try { withTimeoutOrNull(2_500) { transport(JSONObject().put("action", "stamp")) } }
-        catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
-    val page = reply?.optString("page").orEmpty()
-    return if (page.isEmpty()) null else Stamp(page, reply!!.optString("item"), reply.optString("who"), reply.optBoolean("sounding"))
-}
-
 /** True once the page confirms that nothing on it is playing. */
 internal suspend fun Session.idle(): Boolean = transport(JSONObject().put("action", "idle")).optBoolean("idle")
 
@@ -150,9 +140,15 @@ internal class Player(private val client: Session, private val sound: Sound) {
     /** Pause was asked for, and Spotify's page has not confirmed it. */
     val stopping get() = sound.stopping && !sound.pending
     /** Something plays that the applet cannot name, because its page has not said whose it is. */
-    val unnamed get() = now == null && confirmed?.playing == true
-    /** Spotify shows a player, and what is in it stays out of sight until both pages agree on the account. */
-    val withheld get() = confirmed != null && !ours()
+    val unnamed get() = now == null && (sound.allowed || confirmed?.playing == true)
+    /** An earlier press may still reach Spotify. */
+    val unsettled get() = sound.unsettled
+    /** The page may be heard, whatever it shows. Pause stays in reach for all that time. */
+    val open get() = sound.allowed
+    /** What Spotify's player holds stays out of sight until both pages agree on the account, also while it shows nothing. */
+    val withheld get() = (confirmed != null || sound.allowed) && !ours()
+    /** Both pages agree on the account right now. */
+    val owned get() = ours()
     /** The clock ticks every second. These two change only with the song and with play and pause. */
     val song by derivedStateOf { now?.item }
     val sounding by derivedStateOf { now?.playing == true }
@@ -171,7 +167,7 @@ internal class Player(private val client: Session, private val sound: Sound) {
 
     fun can(action: String): Boolean {
         // Pausing never waits for an answer to anything else.
-        if (action == "Pause") return starting || sound.stopping || confirmed?.playing == true
+        if (action == "Pause") return starting || sound.stopping || sound.allowed || confirmed?.playing == true
         val state = confirmed?.takeIf { ours() } ?: return false
         if (pending || uncertain || starting || sound.stopping) return false
         if (action == "Play") return !state.playing && state.resume
@@ -261,8 +257,6 @@ internal class Player(private val client: Session, private val sound: Sound) {
                     }
                 }
                 show(read())
-                // The clock is out of sight. The page can still say that nothing plays any more.
-                if (confirmed == null && sound.allowed && client.idle()) sound.saw(false)
                 val result = confirmed
                 if (request == null && rejected && result != null) { uncertain = false; rejected = false }
                 awaiting?.let { (action, expected) ->

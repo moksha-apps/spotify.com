@@ -64,26 +64,24 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     if (wanted ? wanted === item : !!startButton(request, doc, visible, /^Pause\b/)) landed.item = item;
   }
 
-  // The last look before a press takes effect is at the press itself.
-  function shield(doc: Document, args: StartRequest) {
+  // The last look before a press takes effect is at the press itself. It watches the
+  // one button that is about to be pressed and leaves every other tap alone.
+  let unshield = () => {};
+  function shield(doc: Document, args: StartRequest, button: Element) {
+    unshield();
     const view = doc.defaultView;
     if (!view || args.turn === undefined) return;
     const turn = args.turn;
     const done = () => { view.removeEventListener('click', last, true); clearTimeout(timer); };
+    unshield = done;
     const last = (event: Event) => {
-      if (!event.isTrusted) return;
+      if (!event.isTrusted || !event.composedPath().includes(button)) return;
       done();
       if (armed === turn) landed = { turn, request: args };
       else { event.stopImmediatePropagation(); event.preventDefault(); }
     };
     const timer = setTimeout(done, 5000);
     view.addEventListener('click', last, true);
-  }
-
-  const names = new Map<string, string>();
-  function tag(owner: string) {
-    if (!names.has(owner)) names.set(owner, crypto.randomUUID());
-    return names.get(owner);
   }
 
   function playback(request: Request, document: Document) {
@@ -96,11 +94,6 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     if (request.action === 'where')
       return { page, born, there: !!request.path && route(decodeURI(document.location.pathname)) === route(decodeURI(request.path)) };
     follow(document);
-    if (request.action === 'stamp') {
-      const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
-      const item = matchingClock(document, media, visible)?.item.pathname ?? '';
-      return { page, item, sounding: !idle(document), who: tag(currentOwner(document) || '') };
-    }
     const before = previous;
     previous = undefined;
     if (request.action === 'stopLocal') {
@@ -216,10 +209,11 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
       guard(element: Element | null) {
         if (!same() || !current(args.turn) || element !== button || startButton(args, doc, visible) !== button) return false;
         pressed = { args, accepted };
-        shield(doc, args);
+        shield(doc, args, button);
         return true;
       },
-      until: accepted, deadlineMs: before ? 3000 : 6000,
+      // This is asked only once the press has been sent, so what is tapped from here on is not ours.
+      until: () => { unshield(); return accepted(); }, deadlineMs: before ? 3000 : 6000,
     };
   }
 

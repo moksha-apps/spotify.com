@@ -77,19 +77,24 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     var spare: suspend () -> Boolean = { true }
     /** The person has had this page in front since it loaded. */
     private var used = false
+    /** The last [load] put another document in place, silent, wherever Spotify then sent it. */
+    var replaced = false; private set
     /** Goes up whenever this page may have moved, so that what was checked before counts no more. */
     var seat = 0; private set
 
     /**
      * Replaces the page, which is the only way anything here does. What played or was pressed ends with the
-     * old document. True once a new one stands in its place, silent, and [at] then holds [path] only if
-     * Spotify really opened that. A [press] that needs the new page keeps its place and nothing else.
+     * old document. True only once a new one stands at [path], silent. A [press] that needs the new page
+     * keeps its place and nothing else.
      */
     suspend fun load(path: String, press: Sound.Press? = null): Boolean {
+        replaced = false
         if (used && !spare()) return false
         if (!(if (press != null) press.hush() else sound.quiet())) return false
         val old = where(path)?.optString("page").orEmpty()
         val since = System.currentTimeMillis()
+        // Asking the person and the page took a while, and the press can be over.
+        if (press?.live == false) return false
         if (!client.loadPath("main", path)) return false
         fresh("")
         // Asking to go somewhere is not being there. Only another document proves it.
@@ -104,9 +109,10 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         } ?: return false
         used = false
         if (!sound.replaced(page)) return false
+        replaced = true
         // Spotify can still settle on the address for a moment.
         withTimeoutOrNull(3_000) { while (!stands(path)) delay(250); at = path }
-        return true
+        return at == path
     }
 
     private suspend fun where(path: String) = withTimeoutOrNull(2_000) {
@@ -137,9 +143,9 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         visits++
         owner = null
         track = null
+        used = true
         if (login) return fresh("")
         seat++
-        used = true
         at = ""
         round++
     }
@@ -276,14 +282,16 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         val live = { press.live && site.holder == member }
         // This page never shows the queue. Playing the song by itself would replace that queue.
         if (path == "/queue") return Start.Refused
-        if (!clean && !(live() && alone { load(path, press) })) return Start.Loud
-        if (!settled) return Start.Ask
+        val moved = clean || live() && alone { load(path, press) }
         if (!live()) return Start.Refused
+        if (!settled) return Start.Ask
+        if (!moved) return if (replaced) Start.Refused else Start.Loud
         if (owner != member) withTimeoutOrNull(25_000) { snapshotFlow { owner }.first { it == member } } ?: return Start.Unproven
         if (at != path && !alone { live() && slide(path) }) {
-            if (!live() || !alone { load(path, press) }) return Start.Refused
+            val there = live() && alone { load(path, press) }
+            if (!live()) return Start.Refused
             if (!settled) return Start.Ask
-            if (at != path) return Start.Refused
+            if (!there) return Start.Refused
         }
         press(path, item, member, press)?.let { return it }
         // Spotify draws only part of a long list. The song's own page still plays it.
@@ -296,17 +304,17 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     suspend fun resume(state: TransportState, member: String, press: Sound.Press): Start {
         if (!agree(member)) return Start.Unproven
         val end = alone {
-            if (!ours(member, press)) return@alone Start.Unproven
-            if (!press.ready()) return@alone Start.Loud
+            if (!ours(member, press)) return@alone Heard(Start.Unproven)
+            if (!press.ready()) return@alone Heard(Start.Loud)
             // Making sure that nothing plays retired the player that was drawn, so the same song is looked up again.
-            val now = player.look()?.takeIf { it.item == state.item && !it.playing && it.resume } ?: return@alone Start.Refused
-            if (!ours(member, press) || client.accountScope("main") != member || !press.arm()) return@alone Start.Refused
+            val now = player.look()?.takeIf { it.item == state.item && !it.playing && it.resume } ?: return@alone Heard(Start.Refused)
+            if (!ours(member, press) || client.accountScope("main") != member || !press.arm()) return@alone Heard(Start.Refused)
             // Without an answer the press may still have gone through, so the clock decides.
             val done = try { player.press(now, press.turn) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { true }
-            if (!done) { press.unsent(); return@alone Start.Refused }
+            if (!done) { press.unsent(); return@alone Heard(Start.Refused) }
             listen(state.item, press) { true }
         }
-        return hear(end, member, press)
+        return hear(end, state.item, member, press)
     }
 
     /** The press stands, and both pages name [member] right now. */
@@ -316,8 +324,9 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
      * Follows the player while it is still silent, until what was asked for is seen to move. Anything else
      * that plays is never heard. [listed] says whether a list that names no song is the one playing.
      */
-    private suspend fun listen(wanted: String?, press: Sound.Press, listed: suspend () -> Boolean): Start {
+    private suspend fun listen(wanted: String?, press: Sound.Press, listed: suspend () -> Boolean): Heard {
         var other = 0
+        var moved: TransportState? = null
         var first: TransportState? = null
         val end = withTimeoutOrNull(if (heard) 12_000L else 30_000L) {
             while (press.live) {
@@ -332,7 +341,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
                     if (++other >= 3) return@withTimeoutOrNull Start.Other
                 } else if (before == null || before.generation != now.generation || now.at < before.at) first = now
                 else if (now.at > before.at) {
-                    if (wanted != null || listed()) return@withTimeoutOrNull Start.Playing
+                    if (wanted != null || listed()) { moved = now; return@withTimeoutOrNull Start.Playing }
                     if (++other >= 8) return@withTimeoutOrNull Start.Other
                 }
                 delay(300)
@@ -340,16 +349,24 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
             Start.Refused
         } ?: Start.Silent
         if (end == Start.Playing || end == Start.Other) heard = true
-        return end
+        return Heard(end, moved)
     }
 
-    /** Opens the sound for what [listen] found, with one more look at whose page it is and at what plays. */
-    private suspend fun hear(end: Start, member: String, press: Sound.Press): Start {
-        if (end != Start.Playing) return end
+    /** How listening ended, and for Playing the very player that was seen to move while it was silent. */
+    private class Heard(val end: Start, val moved: TransportState? = null)
+
+    /**
+     * Opens the sound for what [listen] found, with one more look at whose page it is and at what plays.
+     * It has to be the same item in the same player under the same press, before the sound opens and after.
+     */
+    private suspend fun hear(found: Heard, wanted: String?, member: String, press: Sound.Press): Start {
+        if (found.end != Start.Playing) return found.end
+        val moved = found.moved?.takeIf { it.turn == press.turn && (wanted == null || it.item == wanted) } ?: return Start.Refused
         if (!agree(member)) return Start.Unproven
-        val item = player.item ?: return Start.Silent
         val open = press.open {
-            ours(member, press) && client.accountScope("main") == member && player.look().let { it != null && it.playing && it.item == item }
+            ours(member, press) && client.accountScope("main") == member && player.look().let {
+                it != null && it.playing && it.item == moved.item && it.generation == moved.generation && it.turn == moved.turn
+            }
         }
         return if (open) Start.Playing else Start.Loud
     }
@@ -364,16 +381,16 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
             if (!press.live || site.holder != member) return Start.Refused
             // Someone else's page must never play for this account.
             if (!agree(member)) return Start.Unproven
-            val end = alone<Start?> {
+            val end = alone<Heard?> {
                 val reply = if (ours(member, press)) control(request) else null
                 if (reply?.optBoolean("covered") == true) control(JSONObject().put("action", "Close"))
                 if (reply?.optBoolean("ready") != true) return@alone null
-                if (!press.ready()) return@alone Start.Loud
+                if (!press.ready()) return@alone Heard(Start.Loud)
                 val sent = tap(path, item, member, press)
-                if (sent == Sent.No) return@alone Start.Refused
+                if (sent == Sent.No) return@alone Heard(Start.Refused)
                 listen(wanted, press) { sent == Sent.Confirmed || control(request)?.optBoolean("already") == true }
             }
-            if (end != null) return hear(end, member, press)
+            if (end != null) return hear(end, wanted, member, press)
             delay(350)
         }
         return null

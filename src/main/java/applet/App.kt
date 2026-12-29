@@ -303,7 +303,7 @@ internal class App(
             "Load it again", "Pick a device", other = devices) {
             scope.launch {
                 if (!due(wish) || away) return@launch
-                val loaded = stage.alone { stage.load("/") }
+                val loaded = stage.alone { stage.load("/") || stage.replaced }
                 if (due(wish) && !away) { if (loaded) permit = wish else over.say("Spotify isn’t ready yet. Try again.") }
             }
         }
@@ -362,8 +362,9 @@ internal fun App.playerActions(raise: () -> Unit = {}, lower: () -> Unit = {}): 
     site = { host.website() }, queue = { lower(); open("/queue", "Queue") }, again = again, missed = missed, from = ::source, sleep = host.sleep,
     notes = { now -> lower(); open("/episode/${now.item}", now.title) },
     about = { now ->
-        val id = site.track
-        if (id != null) menu(Item(now.title, "track", "/track/$id", art = now.cover, creator = now.byline))
+        // The song drawn under the finger, whatever has started since. One without an address has no menu of its own.
+        val kind = if (now.episode) "episode" else "track"
+        if (now.item.isNotEmpty() && player.owned) menu(Item(now.title, kind, "/$kind/${now.item}", art = now.cover, creator = now.byline))
         else over.open {
             MenuRow("Sleep timer", icon = Icon.Moon) { sleepSheet(over, playerActions(raise, lower)) }
             MenuRow("See it on Spotify", icon = Icon.Out, line = false) { over.close(); host.website() }

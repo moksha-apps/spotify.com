@@ -103,7 +103,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
     val now = player.now
     val withheld = player.withheld
     val elsewhere = now == null && !withheld && player.devices.output != Output.Unspecified
-    if (now == null && !elsewhere && !visited && !player.unknown && !player.starting && !player.stopping && !withheld) return
+    if (now == null && !elsewhere && !visited && !player.unknown && !player.starting && !player.stopping && !player.open && !player.unsettled && !withheld) return
     Column(Modifier.fillMaxWidth().background(Night.page)) {
         val moved = animateFloatAsState(if (now == null) 0f else now.at / now.length.toFloat(),
             if (reducedMotion()) snap() else tween(if (now?.playing == true) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
@@ -115,7 +115,9 @@ internal class PlayerDoor(scope: CoroutineScope) {
             player.stopping -> "Stopping…"
             player.uncertain || player.unknown -> "Check the last change in Spotify"
             actions.quiet -> "This applet is muted"
+            player.unsettled && !player.open -> "Spotify may still start the last song"
             withheld -> "Waiting for Spotify to confirm your account"
+            now == null && player.open -> "Press pause to stop it"
             now == null -> player.devices.output.detail
             actions.stops.isNotEmpty() -> "Stops ${actions.stops}"
             now.byline.isNotEmpty() -> now.byline
@@ -156,19 +158,21 @@ internal class PlayerDoor(scope: CoroutineScope) {
     var kept by remember { mutableStateOf(latest) }
     val starting = player.starting && latest == null
     val withheld = player.withheld || starting
-    if (latest != null) kept = latest else if (withheld) kept = null
-    val empty = latest == null && !withheld
+    val open = player.open && latest == null
+    // The last song stays while the page slides away, and for as long as it is still this account's.
+    if (latest != null) kept = latest else if (withheld || open || !player.owned) kept = null
+    val empty = latest == null && !withheld && !open
     SideEffect { door.empty = latest == null }
     LaunchedEffect(empty) { if (empty && !door.shut) door.lower() }
     val still = reducedMotion()
     Box(Modifier.fillMaxSize().onSizeChanged { door.tall = it.height.coerceAtLeast(1) }) {
         val now = kept
-        if (door.shut || (now == null && !withheld)) return@Box
+        if (door.shut) return@Box
         BackGesture(true, { if (!still) door.open.set(1f - it * .25f) }, door::raise, door::lower)
         Box(Modifier.fillMaxSize().graphicsLayer {
             if (still) alpha = door.open.value else translationY = size.height * (1f - door.open.value)
         }.inert { door.lowering }.background(Night.page).pointerInput(Unit) { detectTapGestures { } }
-            .semantics { paneTitle = "Player" }) { if (now == null) Withheld(player, door, starting) else NightPage(player, now, door, actions) }
+            .semantics { paneTitle = "Player" }) { if (now == null) Withheld(player, door, if (starting) "Starting" else if (withheld) "Waiting for Spotify to confirm your account" else if (open) "Something is playing" else "") else NightPage(player, now, door, actions) }
         if (now == null) return@Box
         // While the page moves, one floating copy of the cover stands in for both.
         if (door.between && !still && door.small != Rect.Zero && door.large != Rect.Zero) {
@@ -184,15 +188,15 @@ internal class PlayerDoor(scope: CoroutineScope) {
 }
 
 /** The open player while a press is on its way or the two pages do not agree on the account. Pausing always works. */
-@Composable private fun Withheld(player: Player, door: PlayerDoor, starting: Boolean) = Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 4.dp),
+@Composable private fun Withheld(player: Player, door: PlayerDoor, title: String) = Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally) {
     Row(Modifier.fillMaxWidth().pull(door).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(Icon.Down, "Close the player", tint = Night.text, action = door::lower)
     }
     Spacer(Modifier.weight(1f))
-    Text(if (starting) "Starting" else "Waiting for Spotify to confirm your account", Modifier.padding(horizontal = 24.dp).semantics { heading(); liveRegion = LiveRegionMode.Polite },
+    Text(title, Modifier.padding(horizontal = 24.dp).semantics { heading(); liveRegion = LiveRegionMode.Polite },
         TextStyle(Night.text, 18.sp, FontWeight.Bold, lineHeight = 24.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
-    Text(if (starting) "Press pause to stop it." else "What plays shows again once it has.", Modifier.padding(top = 6.dp, bottom = 24.dp), small(Night.muted))
+    if (player.can("Pause")) Text("Press pause to stop it.", Modifier.padding(top = 6.dp, bottom = 24.dp), small(Night.muted))
     if (player.can("Pause")) PlayButton(true, "Pause", 72.dp, Night.accent, Night.onAccent) { player.pause() }
     Spacer(Modifier.weight(1f))
 }
@@ -336,7 +340,8 @@ internal class PlayerDoor(scope: CoroutineScope) {
     val now = player.now
     val again = actions.again
     if (again != null && !actions.quiet) return Column(Modifier.fillMaxWidth().padding(top = 16.dp).border(1.dp, Night.line, colors.shape).padding(start = 14.dp, top = 12.dp)) {
-        Text(if (actions.missed.isEmpty()) "What you chose didn’t start." else "This ${actions.missed} didn’t start.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, small(Night.text))
+        Text((if (actions.missed.isEmpty()) "What you chose didn’t start." else "This ${actions.missed} didn’t start.") +
+            if (player.unsettled) " Spotify may still start it, without sound." else "", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, small(Night.text))
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             for ((name, act) in listOf("Try again" to again, "See original page" to actions.site))
                 Box(Modifier.press(null, action = act).heightIn(min = 48.dp), Alignment.Center) { Text(name, style = small(Night.accent, FontWeight.Bold)) }
@@ -346,6 +351,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
         actions.quiet -> "This applet is muted. Unmute it, then press play." to "Unmute"
         player.stopping -> return Text("Stopping. Spotify hasn’t confirmed it yet.", Modifier.fillMaxWidth().padding(top = 16.dp)
             .semantics { liveRegion = LiveRegionMode.Polite }, small(Night.muted))
+        player.unsettled && !player.open && !player.starting -> "Spotify may still start the last song, without sound. Its own page shows whether it did." to "See original"
         player.uncertain -> "Spotify hasn’t confirmed the last change. Check it on the original page." to "See original"
         now != null && !now.playing && !now.resume && !player.pending && !player.starting -> "Paused. Start it again on the original page." to "See original"
         else -> return
