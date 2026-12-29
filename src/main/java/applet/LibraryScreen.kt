@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
         if (view.searching) Field(view.term, "Find in your library", Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { view.term = it }
         val all = rows.orEmpty()
         // The controls keep their place while the list loads, so no row moves under a finger.
-        if (rows == null) ToolBones() else LibraryChips(all, view)
+        if (rows != null) LibraryChips(all, view) else if (!app.site.page(path).stuck) ToolBones()
         if (all.isNotEmpty()) SortBar(app, all, view, layout = app.host.layout) { app.host.layout = it }
         val shown = remember(all, view.term, view.kind, view.mine, view.order) { arrange(all, view) }
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {

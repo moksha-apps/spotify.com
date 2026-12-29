@@ -153,7 +153,6 @@ private val unfilled = mapOf(
     "/recently-played" to Triple("Nothing played to show yet", "What you play turns up here.", "Find something to play"),
     "/content-feed" to Triple("Nothing new to show", "New music and episodes from people you follow turn up here.", "Find someone to follow"),
     "/queue" to Triple("Your queue looks empty", "Add songs from their menu, or start a playlist.", "Find something to play"),
-    "/collection" to Triple("Your library looks empty", "Playlists, albums and podcasts you save are kept here.", "Find something to save"),
 )
 
 /** Addresses where Spotify's phone layout shows only an offer for its app. */
@@ -169,6 +168,11 @@ private val upsold = setOf("/collection", "/queue", "/recently-played", "/settin
         app.site.shut -> Empty("Your lists are closed for now", "Spotify closed its page with your lists once Android’s audio question was answered. " +
             "What’s playing keeps going. Restarting the applet opens your lists again and stops the music.",
             action = "Restart", second = "Open Spotify", other = { if (path in upsold) app.host.website() else app.visit(path) }) { app.host.restart() }
+        page.stuck && path == "/collection" -> Column {
+            Empty("Start your library", "Spotify showed no rows here. Save music, follow a podcast, or make your first playlist.", art = "chill",
+                action = "Make a playlist", second = "Find a podcast", other = { app.podcasts() }) { app.newPlaylist() }
+            Link("Try again", Modifier.padding(horizontal = 28.dp)) { app.site.want(path, true) }
+        }
         page.stuck && path in unfilled -> unfilled.getValue(path).let { (title, note, action) ->
             Empty(title, "Spotify showed no rows here. $note", art = "chill", action = action, second = "Try again", other = { app.site.want(path, true) }) { if (path == "/collection/episodes") app.podcasts() else app.choose(Tab.Search) }
         }

@@ -56,10 +56,13 @@ private val openToGuests = setOf("genre", "concerts")
         val shown = remember(all, view.term, view.kind, view.order, view.place, view.date) { arrange(all, view) }
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
             if (!plain && !seeking) item("head") { ListHead(app, place, title, if (veiled) "" else place.art, page.byline, first, all, picked, person, rows != null && all.isEmpty()) }
+            if (place.kind == "folder" && !veiled && !picked.on && !seeking) item("folder") { FolderHead(app, place, title) }
+            if (path == "/content-feed") item("intro") {
+                Note("The latest from artists, podcasts and shows you follow.", Modifier.padding(horizontal = Gutter, vertical = 8.dp))
+            }
             if (first != null && !seeking) item("tools") {
                 Column {
                     if (first.kind == "concert") ConcertTools(app, all, view)
-                    if (path == "/content-feed") Note("The latest from artists, podcasts and shows you follow.", Modifier.padding(horizontal = Gutter, vertical = 8.dp))
                     val kinds = remember(all) { if (path == "/content-feed") listOf(MUSIC, SPOKEN) else kinds(all) }
                     if (kinds.isNotEmpty()) Choices(listOf("All") + kinds, view.kind.ifEmpty { "All" }, Gutter) {
                         view.kind = if (it == "All" || it == view.kind) "" else it
@@ -91,6 +94,16 @@ private val openToGuests = setOf("genre", "concerts")
             } else item("foot") { ListFoot(app, path, shown.size, if (shown.size < all.size) "of ${all.size} loaded" else "loaded") }
         }
         if (picked.on) BatchBar(app, picked)
+    }
+}
+
+/** How much a folder holds, in Spotify's own words from the library, and what can be done with it. */
+@Composable private fun FolderHead(app: App, place: Place, title: String) {
+    val row = app.site.page("/collection").rows.orEmpty().firstOrNull { it.path == place.path }
+    Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(listOf("Folder", row?.creator.orEmpty()).filter { it.isNotBlank() }.distinct().joinToString(" · "), Modifier.weight(1f), small())
+        IconButton(Icon.Plus, "Make a playlist") { app.newPlaylist() }
+        IconButton(Icon.More, "More for $title") { app.menu(row ?: Item(title, "folder", place.path)) }
     }
 }
 
