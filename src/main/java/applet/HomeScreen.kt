@@ -3,6 +3,8 @@ package applet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -10,7 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
-private val filters = listOf("All", "Music", "Podcasts", "Audiobooks")
+private val filters = listOf("Music", "Podcasts", "Audiobooks")
 
 private fun matches(item: Item, choice: String) = when (choice) {
     "Music" -> item.kind in setOf("track", "album", "artist", "playlist", "collection") && !item.book
@@ -39,9 +41,9 @@ private fun matches(item: Item, choice: String) = when (choice) {
             AccountButton(app)
         }
         val home = rows.orEmpty()
-        val choices = remember(home) { filters.filter { choice -> choice == "All" || home.any { matches(it, choice) } } }
-        if (choices.size > 2) Choices(choices, view.kind.ifEmpty { "All" }, Gutter) {
-            view.kind = if (it == view.kind || it == "All") "" else it
+        val choices = remember(home) { filters.filter { choice -> home.any { matches(it, choice) } } }
+        if (app.member && choices.size > 1) Choices(choices, view.kind, Gutter) {
+            view.kind = if (it == view.kind) "" else it
             view.scroll.requestScrollToItem(0)
         }
         val shown = remember(home, view.kind) { home.filter { matches(it, view.kind) } }
@@ -51,15 +53,17 @@ private fun matches(item: Item, choice: String) = when (choice) {
             if (home.isEmpty()) {
                 if (!app.member && site.account != Account.Checking) item("explore") { Explore(app) }
                 item("wait") {
-                    if (app.member || site.account == Account.Checking) Waiting(app, "/") { Column { ShelfBones(); ShelfBones() } }
+                    if (app.member || site.account == Account.Checking) Waiting(app, "/", Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState())) { Column { ShelfBones(); ShelfBones() } }
                     else Text("More from Spotify appears here as its page loads.", Modifier.padding(Gutter), small())
                 }
             }
             if (quick.isNotEmpty()) item("quick") {
                 Column(Modifier.padding(horizontal = Gutter, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
                     val across = if (LocalDensity.current.fontScale > 1.4f) 1 else 2
-                    // Two lines of title set the height, so neighbours match without being measured twice.
-                    val tall = maxOf(56.dp, with(LocalDensity.current) { small().lineHeight.toDp() } * 2 + 12.dp)
+                    // Two lines of title set the height, so neighbours match without being measured twice. Android
+                    // enlarges big text less than small, and Text keeps line height in step with the letters.
+                    val line = small().run { with(LocalDensity.current) { fontSize.toDp() } * (lineHeight.value / fontSize.value) }
+                    val tall = maxOf(56.dp, line * 2 + 13.dp)
                     for (pair in quick.chunked(across)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (item in pair) QuickPick(app, item, Modifier.weight(1f).heightIn(min = tall))
                         if (pair.size < across) Spacer(Modifier.weight(1f))
@@ -119,7 +123,7 @@ private fun greeting(): String = when (java.util.Calendar.getInstance().get(java
         // A shelf can be named after the person, so its name goes out of sight with their account.
         PageHeader(place.title.takeUnless { it.isEmpty() || unproven } ?: "On Spotify", { app.back() })
         LazyColumn(Modifier.weight(1f), state = place.scroll) {
-            items(app, rows, "List", null)
+            items(app, rows, "Grid", null)
             if (rows.isEmpty()) item {
                 if (unproven) Empty("Checking your account", "This shelf comes back once Spotify confirms who is signed in.")
                 else Empty("This shelf has changed", "Spotify replaced it. Go back to see what’s there now.")

@@ -169,11 +169,11 @@ private val unfilled = mapOf(
 private val upsold = setOf("/collection", "/queue", "/recently-played", "/settings")
 
 /** What stands where a list should be: still loading, blocked by playback, or not readable. */
-@Composable internal fun Waiting(app: App, path: String, bones: @Composable () -> Unit = { RowBones() }) {
+@Composable internal fun Waiting(app: App, path: String, whole: Modifier = Modifier, bones: @Composable () -> Unit = { RowBones() }) {
     val page = app.site.page(path)
     when {
         app.site.waking -> Unit
-        app.site.offline -> Empty("You’re offline", "This loads when you’re connected again.", art = "sleep", action = "Try again") { app.site.want(path, true) }
+        app.site.offline -> Empty("You’re offline", "This loads when you’re connected again.", whole, "sleep", action = "Try again") { app.site.want(path, true) }
         app.site.account == Account.Checking && app.site.unsure -> Empty("Spotify hasn’t said who’s signed in", "Your lists stay hidden until it does. Its page may be waiting for an answer from you.",
             action = "Try again", second = "Open Spotify", other = { app.host.website() }) { app.site.reload() }
         app.site.shut -> Empty("Your lists are closed for now", "Spotify closed its page with your lists once Android’s audio question was answered. " +
@@ -189,7 +189,7 @@ private val upsold = setOf("/collection", "/queue", "/recently-played", "/settin
         }
         page.stuck && path.startsWith("/playlist/") -> Empty("This playlist didn’t load", "It may be private or gone, or Spotify’s page may have changed. What’s playing keeps going.",
             action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.want(path, true) }
-        page.stuck || app.site.broken -> Empty(if (path == "/") "Home didn’t load" else "This didn’t load", "Spotify opened the page, but the applet found no list it can read. What’s playing keeps going.",
+        page.stuck || app.site.broken -> Empty(if (path == "/") "Home didn’t load" else "This didn’t load", "Spotify opened the page, but the applet found no list it can read. What’s playing keeps going.", whole, "peaks",
             action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.reload(); app.site.want(path, false) }
         app.catalog.resting -> Column {
             Text("Your lists open again when the first song has started.", Modifier.padding(horizontal = Gutter, vertical = 12.dp), small())

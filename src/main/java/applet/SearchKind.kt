@@ -1,7 +1,7 @@
 package applet
 
 internal enum class SearchKind(val path: String, val label: String, val hint: String, val desktop: String) {
-    All("all", "All", "What do you want to hear?", ""),
+    All("all", "All", "Songs, artists, podcasts", ""),
     Songs("track", "Songs", "Song or artist", "tracks"),
     Artists("artist", "Artists", "Artist name", "artists"),
     Playlists("playlist", "Playlists", "Playlist name", "playlists"),

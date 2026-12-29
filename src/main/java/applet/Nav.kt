@@ -56,8 +56,8 @@ internal class Place(val path: String, title: String = "", art: String = "", byl
     /** Another layout of the same page may list what this one hides. */
     var alternate by mutableStateOf(false)
     var desktop = false
-    /** The artist page lists every loaded release instead of a shelf of them. */
-    var every by mutableStateOf(false)
+    /** How the page of all releases is sorted and drawn. */
+    val look = ListView()
     /** The shelf of the artist page that has the screen to itself. Empty for none. */
     var part by mutableStateOf("")
     /** The one kind of release the artist page lists. Empty means all. */
