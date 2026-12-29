@@ -1,11 +1,12 @@
 import { locator } from './actions.ts';
 
 const origin = 'https://open.spotify.com';
-type Request = { action?: string; generation?: string; expected?: string; previousRate?: string; path?: string; item?: string; attempt?: string };
+type Request = { action?: string; generation?: string; expected?: string; previousRate?: string; path?: string; item?: string; attempt?: string; turn?: number };
 
 type StartRequest = Request & { submissionId?: string; attemptId?: string; target?: string };
 
 type OutputReader = typeof import('./output');
+const route = (path: string) => path.replace(/^\/intl-[a-z-]+(?=\/|$)/, '').replace(/\/$/, '') || '/';
 
 export function playerReader(currentOwner: (doc: Document) => string | false | null,
     { visible, belongsTo, outputState }: OutputReader) {
@@ -35,14 +36,84 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     return route;
   }
 
+  // Every press the applet sends carries a number that only grows. One number at
+  // a time is armed here, and a stop disarms it for good. So a press, a tap or a
+  // control that arrives after its stop does nothing, however late it is.
+  const page = crypto.randomUUID();
+  const born = Date.now();
+  let floor = 0;
+  let armed: number | undefined;
+  const current = (turn?: number) => turn === undefined || turn === armed;
+
+  // A start that did reach the page. It is over once what it asked for was seen
+  // to play and that same item then stands paused. Other items say nothing.
+  let landed: { turn: number; request: Request; item?: string } | undefined;
+
+  function follow(doc: Document) {
+    if (!landed) return;
+    const media = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'));
+    const clock = matchingClock(doc, media, visible);
+    if (!clock) return;
+    const item = route(clock.item.pathname);
+    if (clock.label === 'Play') {
+      if (landed.item === item) landed = undefined;
+      return;
+    }
+    const { request } = landed;
+    const wanted = /^\/(?:track|episode)\/[A-Za-z0-9]{22}$/.exec(request.item ?? request.path ?? '')?.[0];
+    if (wanted ? wanted === item : !!startButton(request, doc, visible, /^Pause\b/)) landed.item = item;
+  }
+
+  // The last look before a press takes effect is at the press itself.
+  function shield(doc: Document, args: StartRequest) {
+    const view = doc.defaultView;
+    if (!view || args.turn === undefined) return;
+    const turn = args.turn;
+    const done = () => { view.removeEventListener('click', last, true); clearTimeout(timer); };
+    const last = (event: Event) => {
+      if (!event.isTrusted) return;
+      done();
+      if (armed === turn) landed = { turn, request: args };
+      else { event.stopImmediatePropagation(); event.preventDefault(); }
+    };
+    const timer = setTimeout(done, 5000);
+    view.addEventListener('click', last, true);
+  }
+
+  const names = new Map<string, string>();
+  function tag(owner: string) {
+    if (!names.has(owner)) names.set(owner, crypto.randomUUID());
+    return names.get(owner);
+  }
+
   function playback(request: Request, document: Document) {
+    if (document.location.origin !== origin) { previous = undefined; return {}; }
+    if (request.action === 'arm') {
+      if (request.turn === undefined || request.turn <= floor) return {};
+      armed = floor = request.turn;
+      return { armed, page };
+    }
+    if (request.action === 'where')
+      return { page, born, there: !!request.path && route(decodeURI(document.location.pathname)) === route(decodeURI(request.path)) };
+    follow(document);
+    if (request.action === 'stamp') {
+      const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
+      const item = matchingClock(document, media, visible)?.item.pathname ?? '';
+      return { page, item, sounding: !idle(document), who: tag(currentOwner(document) || '') };
+    }
     const before = previous;
     previous = undefined;
-    if (document.location.origin !== origin) return {};
     if (request.action === 'stopLocal') {
+      if (request.turn !== undefined && request.turn > floor) floor = request.turn;
+      if (armed === undefined || request.turn === undefined || armed <= request.turn) armed = undefined;
       const sounding = !idle(document);
-      return { ...pauseLocal(document, request.attempt), sounding };
+      const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
+      const { output } = readOutput(document, media, '');
+      const end = pauseLocal(document, request.attempt);
+      follow(document);
+      return { ...end, sounding, page, remote: ['remote', 'connect', 'cast'].includes(output), ...(landed && { landed: landed.turn }) };
     }
+    if (!current(request.turn)) return {};
     if (request.action === 'sounding') return { sounding: !idle(document) };
     // A page that has not drawn its player yet looks quiet too, so only a signed-in one can say so.
     if (request.action === 'idle') return { idle: !document.hidden && !!currentOwner(document) && idle(document) };
@@ -58,24 +129,26 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     if (request.action === 'Open') return openPlayer(document, visible);
     if (request.action === 'Close') return closePlayer(document, visible);
     const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
-    const route = readOutput(document, media, owner);
-    const clock = !route.output || route.output === 'here' ? matchingClock(document, media, visible) : undefined;
+    const output = readOutput(document, media, owner);
+    const clock = !output.output || output.output === 'here' ? matchingClock(document, media, visible) : undefined;
     if (currentOwner(document) !== owner) return {};
     if (!clock || !belongsTo(clock.item, owner) || !belongsTo(clock.local ?? clock.root, owner)) {
       const folded = !request.action && miniBar(document, visible) ? { folded: true } : {};
-      return !request.action && (route.output || route.picker || route.volume) ? { ...route, ...folded } : folded;
+      return !request.action && (output.output || output.picker || output.volume) ? { ...output, ...folded } : folded;
     }
     const { root, item, local } = clock;
     const source = local ?? root;
-    if (route.output === 'here') transferred.delete(source);
+    if (output.output === 'here') transferred.delete(source);
     if (transferred.has(source)) return request.action ? {} : { output: 'unknown' };
     const generation = before && before.root === root && before.owner === owner && before.item === item.pathname && before.media === local
       ? before.generation : crypto.randomUUID();
     previous = { root, item: item.pathname, owner, media: local, generation };
-    const controls = localTransport(request, clock, generation, visible, !local || resumable(local, route.output));
+    const controls = localTransport(request, clock, generation, visible, !local || resumable(local, output.output));
+    if (request.action === 'Play' && request.turn !== undefined && 'dispatched' in controls)
+      landed = { turn: request.turn, request: { path: route(item.pathname) } };
     if (local && request.action === 'Pause' && 'dispatched' in controls) stoppedAt.set(local, local.currentTime);
     if (!local && request.action === 'Pause' && 'dispatched' in controls) toggledAt = Date.now();
-    return request.action ? controls : { ...route, ...controls };
+    return request.action ? controls : { ...output, ...controls };
   }
 
   // Safety pause on backgrounding or timer expiry acts on the local media
@@ -125,7 +198,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const owner = currentOwner(doc);
     const href = doc.location.href;
     const button = startButton(args, doc, visible);
-    if (!owner || !button || !args.submissionId || !args.attemptId || !args.target) throw Error('Nothing to play here');
+    if (!owner || !button || !current(args.turn) || !args.submissionId || !args.attemptId || !args.target) throw Error('Nothing to play here');
     const same = () => doc.location.href === href && currentOwner(doc) === owner;
     const wanted = /^\/(?:track|episode)\/[A-Za-z0-9]{22}$/.exec(args.item ?? args.path ?? '')?.[0];
     const named = () => Array.from(doc.querySelectorAll<HTMLAnchorElement>('[data-testid="npv-metadata-container"] a[href]'))
@@ -141,8 +214,9 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     return {
       steps: [{ op: 'click', input: 'trusted', target: { css: locator(button) } }],
       guard(element: Element | null) {
-        if (!same() || element !== button || startButton(args, doc, visible) !== button) return false;
+        if (!same() || !current(args.turn) || element !== button || startButton(args, doc, visible) !== button) return false;
         pressed = { args, accepted };
+        shield(doc, args);
         return true;
       },
       until: accepted, deadlineMs: before ? 3000 : 6000,
