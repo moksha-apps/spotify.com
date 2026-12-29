@@ -6,21 +6,29 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.*
+import androidx.compose.animation.Animatable as ColorAnimatable
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.toRect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.withSaveLayer
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -120,23 +128,56 @@ internal class Slide(start: Float, private val scope: CoroutineScope) {
 /**
  * The one way a control answers a finger: it dims and sinks slightly while pressed. Scrolling
  * away cancels the press. Rows pass [sink] = false so a full-width line does not shrink.
+ * A control that nobody touches carries no animation, so rows are cheap to bring in while scrolling.
  */
 internal fun Modifier.press(
     label: String? = null, enabled: Boolean = true, role: Role? = Role.Button, sink: Boolean = true,
     long: (() -> Unit)? = null, action: () -> Unit,
-): Modifier = composed {
-    val touches = remember { MutableInteractionSource() }
-    val down by touches.collectIsPressedAsState()
-    val amount = animateFloatAsState(if (down) 1f else 0f, tween(Motion.PRESS), label = "press")
-    val still = reducedMotion()
-    val haptic = LocalHapticFeedback.current
-    val look = graphicsLayer {
-        alpha = 1f - .28f * amount.value
-        if (sink && !still) { scaleX = 1f - .03f * amount.value; scaleY = scaleX }
+): Modifier =
+    if (long == null) clickable(null, Pressed(sink), enabled, label, role, action)
+    else combinedClickable(null, Pressed(sink), enabled, label, role, onLongClickLabel = "Open menu", onLongClick = long, onClick = action)
+
+private data class Pressed(val sink: Boolean) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = PressedNode(interactionSource, sink)
+}
+
+private class PressedNode(private val touches: InteractionSource, private val sink: Boolean) : Modifier.Node(), DrawModifierNode {
+    private var amount = Animatable(0f)
+
+    override fun onAttach() {
+        amount = Animatable(0f)
+        coroutineScope.launch {
+            var fingers = 0
+            touches.interactions.collect {
+                when (it) {
+                    is PressInteraction.Press -> fingers++
+                    is PressInteraction.Release, is PressInteraction.Cancel -> fingers = maxOf(0, fingers - 1)
+                    else -> return@collect
+                }
+                val end = if (fingers > 0) 1f else 0f
+                launch { amount.animateTo(end, tween(Motion.PRESS)) }
+            }
+        }
     }
-    if (long == null) look.clickable(touches, null, enabled, label, role, action)
-    else look.combinedClickable(touches, null, enabled, label, role, onLongClickLabel = "Open menu",
-        onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); long() }, onClick = action)
+
+    override fun ContentDrawScope.draw() {
+        val now = amount.value
+        if (now == 0f) return drawContent()
+        withTransform({ if (sink && !Motion.still) (1f - .03f * now).let { scale(it, it) } }) {
+            drawContext.canvas.withSaveLayer(size.toRect(), Paint().apply { alpha = 1f - .28f * now }) { this@draw.drawContent() }
+        }
+    }
+}
+
+/** A colour that fades to [goal] when it changes. Until the first change it is only the colour. */
+@Composable internal fun toned(goal: Color): Color {
+    val first = remember { goal }
+    val changed = remember { booleanArrayOf(false) }
+    if (goal != first) changed[0] = true
+    if (!changed[0]) return goal
+    val shown = remember { ColorAnimatable(first) }
+    LaunchedEffect(goal) { shown.animateTo(goal, Motion.state()) }
+    return shown.value
 }
 
 /** A slow light passing over loading shapes. It stops with the composition that shows it. */

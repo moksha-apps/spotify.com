@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -58,7 +59,7 @@ internal fun Modifier.hairline(color: Color, top: Boolean = false) = drawBehind 
     icon: Icon, label: String, modifier: Modifier = Modifier, tint: Color = colors.ink, size: Dp = 24.dp,
     target: Dp = 48.dp, enabled: Boolean = true, chosen: Boolean? = null, seconds: String? = null, action: () -> Unit,
 ) {
-    val shown by animateColorAsState(if (enabled) tint else tint.copy(alpha = .35f), Motion.state(), label = "icon")
+    val shown = toned(if (enabled) tint else tint.copy(alpha = .35f))
     Box(modifier.semantics { contentDescription = label; if (chosen != null) selected = chosen }
         .press(null, enabled, action = action).size(target), contentAlignment = Alignment.Center) {
         Glyph(icon, shown, size = size, seconds = seconds)
@@ -102,6 +103,13 @@ internal fun Modifier.hairline(color: Color, top: Boolean = false) = drawBehind 
         }
         tools()
     }
+}
+
+/** A header whose title appears once the large one has scrolled away. Only the header follows the scroll. */
+@Composable internal fun ScrollHeader(scroll: LazyListState, title: String, back: () -> Unit, always: Boolean = false, cross: Boolean = false,
+    tools: @Composable RowScope.() -> Unit = {}) {
+    val passed by remember(scroll) { derivedStateOf { scroll.firstVisibleItemIndex > 0 } }
+    PageHeader(if (passed || always) title else "", back, cross = cross, line = passed || always, tools = tools)
 }
 
 internal enum class Look { Primary, Outline, Danger, Quiet }
@@ -233,7 +241,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     progress: Float? = null, travel: Modifier = Modifier, lead: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null, menu: (() -> Unit)? = null, open: (() -> Unit)?,
 ) {
-    val fill by animateColorAsState(if (current) colors.tile else Color.Transparent, Motion.state(), label = "row")
+    val fill = toned(if (current) colors.tile else colors.tile.copy(alpha = 0f))
     val touch = if (open == null) Modifier else Modifier.press("Open", sink = false, long = menu, action = open)
     Row(modifier.fillMaxWidth().background(fill).then(if (line) Modifier.hairline(colors.hairline) else Modifier).then(touch)
         .heightIn(min = 60.dp).padding(start = Gutter, end = if (menu != null || trailing != null) 4.dp else Gutter),

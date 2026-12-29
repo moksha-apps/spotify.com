@@ -25,15 +25,14 @@ private val openToGuests = setOf("genre", "concerts")
         if (veiled && place.path !in shared) named(place.kind) else place.title.ifBlank { "On Spotify" }
     val person = place.kind == "user"
     val playable = place.kind in setOf("playlist", "collection")
-    val titled by remember { derivedStateOf { view.scroll.firstVisibleItemIndex > 0 } }
     val picked = remember(path) { Picked() }
     val locked = !app.member && site.account != Account.Checking && place.kind !in openToGuests
     LaunchedEffect(site.lapsed) { if (site.lapsed) picked.clear() }
     if (picked.on) BackHandler(true, picked::clear)
     Column(Modifier.fillMaxSize()) {
         val plain = !playable && !person
-        PageHeader(if (picked.on) "${picked.paths.size} selected" else if (titled || plain) title else "",
-            { if (picked.on) picked.clear() else app.back() }, cross = picked.on, line = titled || plain) {
+        ScrollHeader(view.scroll, if (picked.on) "${picked.paths.size} selected" else title,
+            { if (picked.on) picked.clear() else app.back() }, always = picked.on || plain, cross = picked.on) {
             if (!rows.isNullOrEmpty() && !picked.on) IconButton(Icon.Search, "Find in this list", chosen = view.searching) {
                 view.searching = !view.searching; view.term = ""
             }

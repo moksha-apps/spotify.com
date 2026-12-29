@@ -20,11 +20,10 @@ private const val UNPLAYED = "Oldest first, unplayed"
     val view = app.site.view(place.path)
     val scroll = place.scroll
     val author = place.kind == "author"
-    val titled by remember { derivedStateOf { scroll.firstVisibleItemIndex > 0 } }
     // A signed-in page also carries dates, lengths and how far each part was heard.
     val live = app.site.page(place.path).rows.orEmpty().filter { it.kind == "episode" || it.kind == "chapter" }
     Column(Modifier.fillMaxSize()) {
-        PageHeader(if (titled) place.title else "", { app.back() }, line = titled) {
+        ScrollHeader(scroll, place.title, { app.back() }) {
             if (show != null) IconButton(Icon.Search, "Find in this list", chosen = view.searching) { view.searching = !view.searching; view.term = "" }
         }
         if (view.searching) Field(view.term, if (author) "Find a book" else if (place.book) "Find a chapter" else "Find an episode",
@@ -152,10 +151,9 @@ private const val UNPLAYED = "Oldest first, unplayed"
     val notes = place.notes
     var term by remember(place) { mutableStateOf("") }
     var tab by remember(place) { mutableStateOf("Description") }
-    val titled by remember { derivedStateOf { place.scroll.firstVisibleItemIndex > 0 } }
     val playing = app.sounding(place.path) || (app.player.sounding && app.player.now?.title == place.title)
     Column(Modifier.fillMaxSize()) {
-        PageHeader(if (titled) place.title else "", { app.back() }, line = titled)
+        ScrollHeader(place.scroll, place.title, { app.back() })
         if (place.failed && notes == null) return@Column Failed(app, place, "This episode didn’t load")
         LazyColumn(Modifier.weight(1f), state = place.scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
             item("head") {

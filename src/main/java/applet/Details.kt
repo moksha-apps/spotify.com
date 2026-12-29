@@ -46,10 +46,9 @@ import androidx.compose.ui.unit.sp
     val album = place.album
     val state = place.view
     val scroll = place.scroll
-    val titled by remember { derivedStateOf { scroll.firstVisibleItemIndex > 0 } }
     var finding by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        PageHeader(if (titled) place.title else "", { app.back() }, line = titled) {
+        ScrollHeader(scroll, place.title, { app.back() }) {
             if (album != null) IconButton(Icon.Search, "Find in this album", chosen = finding) { finding = !finding; state.query = "" }
         }
         if (finding) Field(state.query, "Song or artist", Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { state.query = it }
@@ -143,14 +142,13 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
     Loads(app, place)
     val artist = place.artist
     val scroll = place.scroll
-    val titled by remember { derivedStateOf { scroll.firstVisibleItemIndex > 0 } }
     val path = place.path
     val look = remember(place) { ListView().apply { layout = "Grid" } }
     // A picture appears only once Spotify's own page has shown one for this person.
     val art = place.art.ifBlank { app.site.page(path).rows?.firstOrNull()?.cover.orEmpty() }
     val listeners = artist?.listeners.orEmpty().let { if (it.isEmpty()) "" else "$it monthly listeners" }
     Column(Modifier.fillMaxSize()) {
-        PageHeader(if (titled || art.isEmpty()) place.title else "", { app.back() }, line = titled)
+        ScrollHeader(scroll, place.title, { app.back() }, always = art.isEmpty())
         if (place.failed && artist == null) return@Column Failed(app, place, "This artist didn’t load")
         LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
             item("head") {
@@ -182,7 +180,7 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
             if (artist == null) { item("wait") { RowBones(6) }; return@LazyColumn }
             if (artist.popular.isNotEmpty()) {
                 item("popular") { SectionTitle("Popular") }
-                itemsIndexed(if (place.songs) artist.popular else artist.popular.take(5), key = { _, track -> "p-" + track.id }) { index, track ->
+                itemsIndexed(if (place.songs) artist.popular else artist.popular.take(5), key = { _, track -> "p-" + track.id }, contentType = { _, _ -> "row" }) { index, track ->
                     val item = Item(track.title, "track", "/track/" + track.id, art = track.art, creator = place.title, explicit = track.explicit)
                     ItemRow(app, item, null, number = (index + 1).toString(), cover = track.art.isNotEmpty(),
                         note = if (track.plays.isEmpty() || !app.host.plays) item.note else track.plays + " plays")
