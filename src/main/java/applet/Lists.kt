@@ -22,11 +22,13 @@ internal val layouts = mapOf("Compact" to ("Compact list" to Icon.Numbers), "Lis
 internal fun orders(rows: List<Item>) = listOfNotNull(SITE_ORDER, "Alphabetical",
     "Creator".takeIf { rows.any { it.creator.isNotBlank() } },
     "Album".takeIf { rows.any { it.album.isNotBlank() } },
-    "Recently added".takeIf { rows.any { it.date.isNotBlank() } },
+    LATEST.takeIf { rows.any { it.date.isNotBlank() } },
     "Length".takeIf { rows.any { it.duration.isNotBlank() } },
     NEWEST.takeIf { rows.any { it.year > 0 } })
 
 internal const val NEWEST = "Newest first"
+/** By the date in the row. Spotify's page doesn't say whether that is when it was added or when it came out. */
+internal const val LATEST = "Latest date"
 
 /** The year an artist's release came out, when Spotify names it. */
 private val Item.year get() = Regex("""\b(19|20)\d\d\b""").find(release)?.value?.toInt() ?: 0
@@ -74,7 +76,7 @@ internal fun arrange(rows: List<Item>, view: ListView): List<Item> {
         "Alphabetical" -> kept.sortedBy { it.title.lowercase() }
         "Creator" -> kept.sortedBy { it.creator.lowercase() }
         "Album" -> kept.sortedBy { it.album.lowercase() }
-        "Recently added" -> kept.sortedByDescending { it.date }
+        LATEST -> kept.sortedByDescending { it.date }
         "Length" -> kept.sortedBy { it.length }
         NEWEST -> kept.sortedByDescending { it.year }
         else -> kept

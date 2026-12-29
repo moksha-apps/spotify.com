@@ -70,7 +70,7 @@ private val openToGuests = setOf("genre", "concerts")
             if (now > 8 && playable && !seeking) item("now") {
                 Box(Modifier.padding(horizontal = Gutter)) { Link("Show what’s playing") { view.scroll.requestScrollToItem(now + 2) } }
             }
-            items(app, shown, if (playable) "List" else view.layout, path.takeIf { playable }, picked, dated = playable && view.order == "Recently added")
+            items(app, shown, if (playable) "List" else view.layout, path.takeIf { playable }, picked, dated = playable && view.order == LATEST)
             if (rows == null) item("wait") { Waiting(app, path) }
             else if (all.isEmpty()) item("bare") {
                 if (path in shared) return@item if (path == "/collection/tracks")
