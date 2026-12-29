@@ -218,10 +218,10 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
             Column(Modifier.weight(1f).semantics { selected = on }.press(role = Role.Tab) { app.choose(tab) }
                 .heightIn(min = 56.dp).padding(top = 8.dp, bottom = 6.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Glyph(tab.icon, tint, wash = on)
-                // Four labels share the width, so the largest text sizes stop where a label would be cut.
-                BasicText(tab.label, Modifier.padding(horizontal = 2.dp).padding(top = 2.dp),
+                // Four labels share the width. The largest text sizes give up a little only where a label would be cut.
+                BasicText(tab.label, Modifier.padding(top = 2.dp),
                     TextStyle(tint, 11.sp, if (on) FontWeight.Bold else FontWeight.Medium, fontFamily = Sans, textAlign = TextAlign.Center),
-                    maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(6.sp, 11.sp, .25.sp))
+                    maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(9.sp, 11.sp, .25.sp))
             }
         }
     }

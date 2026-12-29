@@ -1,5 +1,6 @@
 package applet
 
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,7 +70,8 @@ internal val colors: Theme @Composable get() = LocalTheme.current
     modifier: Modifier = Modifier,
     style: TextStyle = TextStyle.Default,
     maxLines: Int = Int.MAX_VALUE,
-) = BasicText(text, modifier, style.copy(fontFamily = style.fontFamily ?: Sans), maxLines = maxLines,
+    onLayout: ((TextLayoutResult) -> Unit)? = null,
+) = BasicText(text, modifier, style.copy(fontFamily = style.fontFamily ?: Sans), onTextLayout = onLayout, maxLines = maxLines,
     overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis)
 
 /** The type scale. Every size on a page comes from here. */

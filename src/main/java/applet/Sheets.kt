@@ -1,5 +1,6 @@
 package applet
 
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -160,19 +161,32 @@ internal fun Modifier.taken(tell: (Boolean) -> Unit) = pointerInput(Unit) {
             .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).background(colors.bar)
             .pointerInput(Unit) { detectTapGestures { } }.semantics { paneTitle = sheet.title.ifEmpty { "Menu" } }
             .imePadding().navigationBarsPadding()) {
-            Box(Modifier.fillMaxWidth().draggable(rememberDraggableState { drag(it) }, Orientation.Vertical,
-                onDragStopped = { release(it) }).padding(top = 8.dp), contentAlignment = Alignment.TopCenter) {
-                Box(Modifier.size(36.dp, 4.dp).background(colors.line, RoundedCornerShape(2.dp)))
-                if (sheet.title.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 8.dp).hairline(colors.hairline)
-                    .heightIn(min = 48.dp).padding(start = Gutter, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(sheet.title, Modifier.weight(1f).semantics { heading() },
-                        TextStyle(colors.ink, 17.sp, FontWeight.Bold, lineHeight = 22.sp), maxLines = 4)
-                    IconButton(Icon.Close, "Close", tint = colors.muted, size = 20.dp, action = close)
-                } else Spacer(Modifier.height(16.dp))
-            }
-            Column(Modifier.nestedScroll(nested).verticalScroll(scroll).padding(bottom = 8.dp)) { sheet.content(this) }
+            SheetBody(sheet, scroll, nested, Modifier.draggable(rememberDraggableState { drag(it) }, Orientation.Vertical, onDragStopped = { release(it) }), close)
         }
     } }
+}
+
+/** The sheet's bar, which stays with its Close button, and below it what scrolls. */
+@Composable internal fun ColumnScope.SheetBody(sheet: Overlay.Sheet, scroll: androidx.compose.foundation.ScrollState,
+    nested: NestedScrollConnection, drag: Modifier, close: () -> Unit) {
+    var cut by remember(sheet) { mutableStateOf(false) }
+    val big = LocalDensity.current.fontScale > 1.4f
+    Box(Modifier.fillMaxWidth().then(drag).padding(top = 8.dp), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.size(36.dp, 4.dp).background(colors.line, RoundedCornerShape(2.dp)))
+        if (sheet.title.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 8.dp).hairline(colors.hairline)
+            .heightIn(min = 48.dp).padding(start = Gutter, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(sheet.title, Modifier.weight(1f).semantics { heading() },
+                TextStyle(colors.ink, 17.sp, FontWeight.Bold, lineHeight = 22.sp), maxLines = if (big) 1 else 2, onLayout = { cut = it.hasVisualOverflow })
+            IconButton(Icon.Close, "Close", tint = colors.muted, size = 20.dp, action = close)
+        } else if (big) Row(Modifier.fillMaxWidth().padding(end = 4.dp), Arrangement.End) {
+            IconButton(Icon.Close, "Close", tint = colors.muted, size = 20.dp, action = close)
+        } else Spacer(Modifier.height(16.dp))
+    }
+    Column(Modifier.weight(1f, fill = false).nestedScroll(nested).verticalScroll(scroll).padding(bottom = 8.dp)) {
+        // A name too long for the bar is told in full where it can scroll.
+        if (cut) Title(sheet.title, Modifier.padding(start = Gutter, end = Gutter, top = 14.dp), 18)
+        sheet.content(this)
+    }
 }
 
 @Composable private fun QuestionHost(over: Overlay) {
