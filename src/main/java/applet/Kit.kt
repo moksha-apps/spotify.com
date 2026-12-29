@@ -138,9 +138,9 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
 /** The square play button of a collection. The player's own is [size] 72. */
 @Composable internal fun PlayButton(playing: Boolean, label: String, size: Dp = 56.dp, fill: Color = colors.accent,
     ink: Color = colors.onAccent, waiting: Boolean = false, action: () -> Unit) {
-    Box(Modifier.semantics { contentDescription = label }.press(null, action = action).size(size)
+    Box(Modifier.semantics { contentDescription = if (waiting) "Stop loading" else label }.press(null, action = action).size(size)
         .background(fill, colors.shape), contentAlignment = Alignment.Center) {
-        AnimatedContent(if (waiting) Icon.Refresh else if (playing) Icon.Pause else Icon.Play,
+        AnimatedContent(if (waiting) Icon.Close else if (playing) Icon.Pause else Icon.Play,
             transitionSpec = { Motion.swap() }, label = "play") { Glyph(it, ink, size = size * .46f) }
     }
 }

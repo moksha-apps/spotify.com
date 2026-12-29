@@ -139,10 +139,13 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
                 setBackgroundColor(android.graphics.Color.BLACK)
             }, android.graphics.Color.BLACK, if (wide) SiteOptions(desktop = DesktopPage()) else SiteOptions()) { }
             at = "/"
-            try { session.setAudioMuted("browse", true) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
+            // This page must never sound. Without a confirmed mute it does not stay open.
+            val silent = try { session.setAudioMuted("browse", true) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
+            if (!silent) return@repeat
             // mount starts its own navigation. Wait for that document before replacing it.
             if (withTimeoutOrNull(20_000) { ready() } == true) return
         }
+        if (withTimeoutOrNull(4000) { while (!session.unmount("browse")) delay(100); true } == true) mounted = false
         error("Browse unavailable")
     }
 

@@ -376,9 +376,6 @@ class MainActivity : ComponentActivity() {
                     shown.complete(open)
                     if (open) {
                         awayFrom()
-                        // The first song starts slowly. Loading the lists beside it would only make it slower.
-                        delay(400)
-                        withTimeoutOrNull(60_000) { snapshotFlow { app.starting }.first { it == null } }
                     }
                 }
             } catch (stop: CancellationException) { throw stop } catch (_: Exception) { } finally { shown.complete(false) }
@@ -430,7 +427,7 @@ class MainActivity : ComponentActivity() {
                 val open = websiteVisible
                 if (open) client.showWebsite("main", false)
                 if (open || asked > 0) app.stage.settle(asked)
-                done(if (asked > 0) Permit.Answered else if (open) Permit.Missing else Permit.Refused)
+                done(if (asked > 0) Permit.Asked else if (open) Permit.Missing else Permit.Closed)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -579,8 +576,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** With [late], a press may still reach Spotify, so the page is held for a while instead of paused once. */
-    private fun pauseOutput(late: Boolean = false) {
+    /**
+     * Ends whatever was asked to play, silences the page and pauses it. A press that may still reach
+     * Spotify needs the page held for a while instead of paused once.
+     */
+    private fun pauseOutput() {
+        val late = app?.halt() == true
         val client = session ?: return
         // The clock is no longer read once the applet has left the front, so it alone cannot say that nothing plays.
         if (!seen && !late && app?.player?.now == null && app?.stage?.heard != true) return
@@ -616,6 +617,8 @@ class MainActivity : ComponentActivity() {
             }
             if (session === client && soundEpoch == epoch && last != LocalPause.Paused && !muted)
                 app?.over?.say("Couldn’t confirm the pause. Check it on Spotify.", "Open") { visit() }
+            // With the applet in front nothing else brings the sound back.
+            if (session === client && soundEpoch == epoch) settleSound()
         }
     }
 
@@ -642,7 +645,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         app?.search?.stop()
         setTimer(0)
-        pauseOutput(late = app?.leave() == true)
+        app?.leave()
+        pauseOutput()
         super.onStop()
     }
 

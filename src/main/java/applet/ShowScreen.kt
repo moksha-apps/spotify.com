@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
                             app.menu(Item(place.title, "show", place.path, art = place.art, section = if (place.book) "Audiobook" else ""))
                         }
                     }) {
-                        if (next != null) Button("Continue", icon = Icon.Play, busy = app.loading(next.path)) { app.play(place.path, next.path) }
+                        if (next != null) Button(if (app.loading(next.path)) "Stop loading" else "Continue", icon = if (app.loading(next.path)) Icon.Close else Icon.Play) { app.play(place.path, next.path) }
                         else PlayButton(false, "Play ${place.title}", waiting = app.loading(place.path)) { app.play(place.path) }
                     }
                     if (next != null) Text("${next.title} · ${next.progress} heard", Modifier.padding(horizontal = Gutter, vertical = 4.dp), small())
@@ -163,7 +163,8 @@ import kotlinx.coroutines.launch
                     }
                     val more = { app.menu(Item(place.title, "episode", place.path, art = place.art, creator = place.byline)) }
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button(if (playing) "Pause" else "Play", icon = if (playing) Icon.Pause else Icon.Play, busy = app.loading(place.path)) {
+                        Button(if (playing) "Pause" else if (app.loading(place.path)) "Stop loading" else "Play",
+                            icon = if (playing) Icon.Pause else if (app.loading(place.path)) Icon.Close else Icon.Play) {
                             if (playing) app.player.send("Pause") else app.play(place.path)
                         }
                         SaveButton(app, place.path, place.title, menu = more)

@@ -49,7 +49,7 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
         }
     }
     if (item.unavailable) MenuRow("Not available here", icon = Icon.Info) { over.close(); app.open(item) }
-    else if (item.kind == "track" || item.kind == "episode" || item.kind == "chapter")
+    else if (from != "/queue" && (item.kind == "track" || item.kind == "episode" || item.kind == "chapter"))
         MenuRow("Play", icon = Icon.Play) { over.close(); play(from ?: item.path, item.path.takeIf { from != null }) }
     for (option in options) MenuRow(option.label, icon = icon(option.label), trailing = if (option.on) null else outside) {
         if (option.rename && option.on) actions.rename(option) else { over.close(); actions.choose(option) }

@@ -69,6 +69,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     previous = { root, item: item.pathname, media: local, generation };
     const controls = localTransport(request, clock, generation, visible, !local || resumable(local, route.output));
     if (local && request.action === 'Pause' && 'dispatched' in controls) stoppedAt.set(local, local.currentTime);
+    if (!local && request.action === 'Pause' && 'dispatched' in controls) toggledAt = Date.now();
     return request.action ? controls : { ...route, ...controls };
   }
 
@@ -79,6 +80,8 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
   // Its label can take a moment to follow. Pressing again would start the music,
   // so one attempt presses once and after that only looks.
   let stopping: string | undefined;
+  // Two callers can ask for the same pause. Until the label follows, the second one only looks.
+  let toggledAt = 0;
 
   function pauseLocal(doc: Document, attempt?: string) {
     previous = undefined;
@@ -93,8 +96,10 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     if (!doc.hidden && !owner) return unknown;
     if (owner && (!belongsTo(clock.item, owner) || !belongsTo(clock.local ?? clock.root, owner))) return unknown;
     if (!clock.local) {
-      if (clock.label === 'Pause' && (!attempt || attempt !== stopping)) {
+      if (clock.label === 'Play') toggledAt = 0;
+      else if ((!attempt || attempt !== stopping) && Date.now() - toggledAt > 1200) {
         stopping = attempt;
+        toggledAt = Date.now();
         clock.toggle.click();
       }
       return { paused: clock.toggle.getAttribute('aria-label') === 'Play', observed: 1 };
@@ -117,10 +122,17 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const button = startButton(args, doc, visible);
     if (!owner || !button || !args.submissionId || !args.attemptId || !args.target) throw Error('Nothing to play here');
     const same = () => doc.location.href === href && currentOwner(doc) === owner;
-    // Spotify took the press once a play button turns into Pause. Whether
-    // anything sounds is for the player's clock to say.
-    const accepted = () => same() && Array.from(doc.querySelectorAll('[data-testid="npv-play-button"],[data-testid="play-button"],[data-testid="control-button-playpause"]'))
+    const wanted = /^\/(?:track|episode)\/[A-Za-z0-9]{22}$/.exec(args.item ?? args.path ?? '')?.[0];
+    const named = () => Array.from(doc.querySelectorAll<HTMLAnchorElement>('[data-testid="npv-metadata-container"] a[href]'))
+      .some(link => visible(link) && link.origin === origin && link.pathname.replace(/^\/intl-[a-z-]+\//, '/') === wanted);
+    const playing = () => Array.from(doc.querySelectorAll('[data-testid="npv-play-button"],[data-testid="play-button"],[data-testid="control-button-playpause"]'))
       .some(node => /^Pause\b/.test(node.getAttribute('aria-label') ?? ''));
+    // Spotify took the press once a play button turns into Pause. When something
+    // played before, only the chosen item or this page's own button can say so.
+    // Whether anything sounds is for the player's clock to say.
+    const before = playing();
+    const accepted = () => same() && playing() &&
+      (!before || (wanted ? named() : !args.item && !!startButton(args, doc, visible, /^Pause\b/)));
     return {
       steps: [{ op: 'click', input: 'trusted', target: { css: locator(button) } }],
       guard(element: Element | null) {
@@ -128,7 +140,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
         pressed = { args, accepted };
         return true;
       },
-      until: accepted, deadlineMs: 6000,
+      until: accepted, deadlineMs: before ? 3000 : 6000,
     };
   }
 

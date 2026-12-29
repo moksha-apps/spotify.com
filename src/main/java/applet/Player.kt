@@ -110,6 +110,11 @@ internal class Player(private val client: Session) {
     var unseen: suspend (suspend () -> Unit) -> Unit = {}
     /** Whether Spotify's page has proven the account the applet shows. */
     var ours: () -> Boolean = { true }
+    /** Runs with every request to pause, before it is sent. It ends a start that is still on its
+     * way, and answers true when it also takes care of the pause, since a second press would undo it. */
+    var pausing: () -> Boolean = { false }
+    /** The person wants to hear something again. */
+    var resuming: () -> Unit = {}
     /** Something was playing when the applet last left the front. */
     var interrupted = false
     private var opened = 0L
@@ -133,10 +138,11 @@ internal class Player(private val client: Session) {
 
     fun can(action: String): Boolean {
         val state = confirmed?.takeIf { ours() } ?: return false
-        if (pending || uncertain || (muted && action != "Pause")) return false
+        // Pausing never waits for an answer to anything else.
+        if (action == "Pause") return state.playing
+        if (pending || uncertain || muted) return false
         return when (action) {
             "Play" -> !state.playing && state.resume
-            "Pause" -> state.playing
             "Next" -> state.playing && state.next
             "Previous" -> state.playing && state.back
             "Shuffle" -> state.playing && state.shuffle.isNotBlank()
@@ -146,8 +152,10 @@ internal class Player(private val client: Session) {
     }
 
     fun send(action: String) {
-        val state = confirmed ?: return
-        if (can(action) && requests?.trySend(action to state)?.isSuccess == true) asked = action to state
+        if (action == "Pause" && pausing()) return
+        if (action == "Play" && can(action)) resuming()
+        val request = action to (confirmed ?: return)
+        if (can(action) && requests?.trySend(request)?.isSuccess == true) asked = request
     }
 
     fun dismiss() { unknown = false }
@@ -159,7 +167,7 @@ internal class Player(private val client: Session) {
     }
 
     suspend fun run(lifecycle: Lifecycle) = lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-        val inbox = Channel<Pair<String, TransportState>>(1)
+        val inbox = Channel<Pair<String, TransportState>>(Channel.CONFLATED)
         requests = inbox
         try { poll(inbox) } finally {
             requests = null
@@ -193,7 +201,7 @@ internal class Player(private val client: Session) {
             try {
                 if (request != null) {
                     val (action, expected) = request
-                    if (muted && action != "Pause") { asked = null; continue }
+                    if (muted && action != "Pause") { if (asked === request) asked = null; continue }
                     rejected = false
                     unknown = false
                     awaiting = request
@@ -216,11 +224,11 @@ internal class Player(private val client: Session) {
                     }
                 }
                 emptyReads = if (result == null) emptyReads + 1 else 0
-                if (request != null) asked = null
+                if (request != null && asked === request) asked = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (request != null) { uncertain = true; asked = null }
+                if (request != null) { uncertain = true; if (asked === request) asked = null }
                 emptyReads++
                 show(null)
             }

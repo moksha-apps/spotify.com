@@ -6,8 +6,11 @@ import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
-/** Refused: the page was closed before Android asked. Missing: Android never asked. */
-internal enum class Permit { Answered, Refused, Missing }
+/**
+ * How the visit for Android's question ended. Asked: something lay over the page for a while, which says
+ * nothing about the answer. Closed: the person left before that. Missing: nothing ever came.
+ */
+internal enum class Permit { Asked, Closed, Missing }
 
 /** What the screens need from the activity. */
 internal interface Host {
@@ -69,14 +72,17 @@ internal class App(
         actions.queue = { open("/queue", "Queue") }
         actions.elsewhere = ::elsewhere
         player.said = over::say
+        player.pausing = { halt().also { if (it) stage.hold() } }
+        player.resuming = stage::release
         site.left = { gone ->
             // A menu that sent the page to its own item keeps its place, and shows nothing until the proof is back.
             if (gone || site.checking || !site.moving || actions.subject == null) actions.forget()
             over.answer()
             over.hush()
             cover = null
+            // Whoever comes next must not hear what the one before them asked for.
+            if ((gone || site.checking) && halt()) stage.hold()
             if (gone) {
-                start?.cancel()
                 permit = null
                 hidden = null
                 trail.clear()
@@ -146,41 +152,53 @@ internal class App(
 
     fun play(path: String, item: String? = null) {
         if (!member) return needAccount("Log in to listen", "Spotify plays music for signed-in listeners. You can still look around.")
-        if (sounding(item ?: path)) return player.send("Pause")
+        if (loading(item ?: path) || sounding(item ?: path)) return player.send("Pause")
         begin(Wish(site.holder ?: return, path, item))
     }
 
     private fun due(wish: Wish) = site.holder == wish.owner
 
     private var away = false
+    /** One count for everything that ends a start: pausing, leaving, the timer, headphones and another account. */
+    private var turn = 0
 
-    /** Nothing starts once the applet is out of sight. True when a press may still be on its way to Spotify. */
-    fun leave(): Boolean {
-        away = true
-        val pressing = start?.isActive == true
+    /** Ends whatever was asked to play. True when its press may already be on its way to Spotify. */
+    fun halt(): Boolean {
+        turn++
+        val pressing = start?.isActive == true && stage.pressed
         start?.cancel()
+        start = null
+        starting = null
         return pressing
     }
+
+    /** Nothing starts once the applet is out of sight. */
+    fun leave() { away = true }
 
     fun returned() { away = false }
 
     private fun begin(wish: Wish) {
         if (away || !due(wish)) return
         val (path, item) = wish.path to wish.item
-        start?.cancel()
+        halt()
+        stage.release()
+        val mine = turn
+        val live = { mine == turn && !away && due(wish) }
+        starting = item ?: path
         start = scope.launch {
-            starting = item ?: path
             try {
                 snapshotFlow { host.settling }.first { !it }
-                when (stage.start(path, item, wish.owner)) {
+                val end = if (live()) stage.start(path, item, wish.owner, live) else return@launch
+                if (live()) when (end) {
                     Start.Playing -> Unit
                     Start.Alone -> over.say("Only this one plays. Spotify hasn’t loaded its place in the list.")
                     Start.Ask -> if (due(wish)) permit = wish
+                    Start.Other -> over.say("Spotify is playing something else", "Open Spotify") { host.website() }
                     Start.Silent -> if (due(wish)) silent(wish)
                     Start.Unproven -> if (!site.clash && due(wish)) over.say("Spotify hasn’t confirmed your account for playing yet", "Try again") { begin(wish) }
                     Start.Refused -> if (due(wish)) over.say("Spotify didn’t start it", "Open Spotify") { visit(item ?: path) }
                 }
-            } finally { starting = null }
+            } finally { if (mine == turn) starting = null }
         }
     }
 
@@ -195,8 +213,9 @@ internal class App(
                 "Ask again", "Pick a device", other = devices) {
                 scope.launch {
                     if (!due(wish)) return@launch
+                    val mine = turn
                     val loaded = stage.load("/")
-                    if (due(wish)) { if (loaded) permit = wish else over.say("Spotify isn’t ready yet. Try again.") }
+                    if (due(wish) && mine == turn && !away) { if (loaded) permit = wish else over.say("Spotify isn’t ready yet. Try again.") }
                 }
             }
             else -> over.ask("Android didn’t ask", "Without its answer nothing can play here. Only restarting this applet brings the question back. You stay logged in.",
@@ -219,11 +238,17 @@ internal class App(
         val wish = permit ?: return
         permit = null
         if (!due(wish)) return
-        host.permit { answer ->
+        host.permit { answer -> scope.launch {
             // The person had Spotify's page in front, where the account can change.
+            snapshotFlow { site.checking }.first { !it }
             if (!due(wish)) over.say("The account changed. Press play again.")
-            else if (answer == Permit.Refused) off(wish) else begin(wish)
-        }
+            // Nothing here can tell what the person answered, so only another press starts anything.
+            else when (answer) {
+                Permit.Closed -> off(wish)
+                Permit.Asked -> over.say("Back from Spotify. Press play to start.", "Play") { begin(wish) }
+                Permit.Missing -> over.say("Android didn’t ask this time. Press play to try.", "Play") { begin(wish) }
+            }
+        } }
     }
 
     fun needAccount(title: String, note: String) = over.ask(title, note, "Log in", "Not now") { host.login() }

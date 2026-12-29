@@ -19,9 +19,10 @@ import java.util.UUID
 
 /**
  * How pressing play ended. Silent: Spotify took the press and nothing sounded. Ask: Android has still
- * to ask about protected audio. Alone: one song plays without the list it came from.
+ * to ask about protected audio. Alone: one song plays without the list it came from. Other: something
+ * plays, and it is not what was chosen.
  */
-internal enum class Start { Playing, Alone, Silent, Refused, Unproven, Ask }
+internal enum class Start { Playing, Alone, Other, Silent, Refused, Unproven, Ask }
 
 /**
  * Spotify's page that plays. Its document asks Android for protected audio as it loads, and moving the
@@ -200,40 +201,44 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         }
     }
 
-    /** Presses play on Spotify's page for [path], or for one [item] on it, as [member] asked. */
-    suspend fun start(path: String, item: String?, member: String): Start {
+    /** Presses play on Spotify's page for [path], or for one [item] on it, as [member] asked while [live] holds. */
+    suspend fun start(path: String, item: String?, member: String, live: () -> Boolean): Start {
+        // This page never shows the queue. Playing the song by itself would replace that queue.
+        pressed = false
+        if (path == "/queue") return Start.Refused
         if (!settled) return Start.Ask
         if (site.holder != member) return Start.Refused
         if (owner != member) withTimeoutOrNull(25_000) { snapshotFlow { owner }.first { it == member } } ?: return Start.Unproven
-        if (at != path && !alone { slide(path) }) {
-            if (!load(path)) return Start.Refused
+        if (at != path && !alone { live() && slide(path) }) {
+            if (!live() || !load(path)) return Start.Refused
             if (!settled) return Start.Ask
         }
-        press(path, item, member)?.let { return it }
+        press(path, item, member, live)?.let { return it }
         // Spotify draws only part of a long list. The song's own page still plays it.
-        if (item == null || !Regex("/(track|episode)/[A-Za-z0-9]{22}").matches(item) || !alone { slide(item) }) return Start.Refused
-        val alone = press(item, null, member) ?: return Start.Refused
+        if (item == null || !Regex("/(track|episode)/[A-Za-z0-9]{22}").matches(item) || !alone { live() && slide(item) }) return Start.Refused
+        val alone = press(item, null, member, live) ?: return Start.Refused
         return if (alone == Start.Playing) Start.Alone else alone
     }
 
     /** Null when Spotify shows no button for it. */
-    private suspend fun press(path: String, item: String?, member: String): Start? = alone {
+    private suspend fun press(path: String, item: String?, member: String, live: () -> Boolean): Start? = alone {
+        // A song's own page can only play that song. For a list Spotify chooses the first one.
+        val wanted = (item ?: path).takeIf { Regex("/(track|episode)/[A-Za-z0-9]{22}").matches(it) }?.substringAfterLast('/')
         val request = JSONObject().put("action", "Ready").put("path", path)
         if (item != null) request.put("item", item)
         repeat(12) {
             // Someone else's page must never play for this account.
-            if (owner != member || site.holder != member) return@alone Start.Refused
+            if (!live() || owner != member || site.holder != member) return@alone Start.Refused
             val reply = control(request)
             if (reply?.optBoolean("already") == true) { heard = true; return@alone Start.Playing }
             if (reply?.optBoolean("covered") == true) control(JSONObject().put("action", "Close"))
             else if (reply?.optBoolean("ready") == true) {
-                val before = player.item
                 // Without an answer the press may still have gone through, so the clock decides.
-                if (!tap(path, item, member)) return@alone Start.Refused
-                return@alone if (withTimeoutOrNull(if (heard) 12_000L else 30_000L) { while (!sounding(item, before)) delay(300); true } == true) {
+                if (!tap(path, item, member) { live() && owner == member && site.holder == member }) return@alone Start.Refused
+                return@alone if (withTimeoutOrNull(if (heard) 12_000L else 30_000L) { while (!sounding(wanted)) delay(300); true } == true) {
                     heard = true
                     Start.Playing
-                } else Start.Silent
+                } else if (player.sounding()) Start.Other else Start.Silent
             }
             delay(350)
         }
@@ -244,22 +249,24 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
 
     /** The clock lives in Spotify's full player, which stays closed while its page is pressed. */
-    private suspend fun sounding(item: String?, before: String?): Boolean {
+    private suspend fun sounding(wanted: String?): Boolean {
         if (!player.sounding()) {
             if (player.folded) control(JSONObject().put("action", "Open"))
             return false
         }
-        return item == null || player.item != before || player.item == item.substringAfterLast('/')
+        return wanted == null || player.item == wanted
     }
 
     /** Sends one real press. False when it certainly did not happen. */
-    private suspend fun tap(path: String, item: String?, member: String): Boolean {
+    private suspend fun tap(path: String, item: String?, member: String, live: () -> Boolean): Boolean {
         val target = MessageDigest.getInstance("SHA-256").digest((path + " " + item.orEmpty()).toByteArray())
             .joinToString("") { "%02x".format(it) }
         return try {
             if (client.accountScope("main") != member) return false
             val key = Submission("main", "startPlaying", target, UUID.randomUUID().toString(), UUID.randomUUID().toString(),
                 client.actionRevision("main", "startPlaying", target))
+            if (!live()) return false
+            pressed = true
             val status = try { client.perform(key, JSONObject().put("path", path).apply { if (item != null) put("item", item) }, ControlJson).await().status }
                 catch (stop: CancellationException) { throw stop } catch (_: Exception) { client.lookup(key)?.status }
             // A press is never repeated by itself, so its record is done with.
@@ -268,8 +275,34 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         } catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
     }
 
+    private var holding: Job? = null
+    private var holdUntil = 0L
+    /** The latest start has sent its press, which cannot be taken back. */
+    var pressed = false; private set
+
     /** Stops what this page plays, whoever it belongs to. */
-    fun quiet() { scope.launch { try { client.pauseLocalMedia() } catch (stop: CancellationException) { throw stop } catch (_: Exception) { } } }
+    fun quiet() = hold()
+
+    /**
+     * A press that is already on its way can still start something. Whatever starts in the next seconds is
+     * paused, until somebody asks to hear something again or has Spotify's own page in front.
+     */
+    fun hold() {
+        holdUntil = SystemClock.uptimeMillis() + 8_000
+        if (holding?.isActive == true) return
+        holding = scope.launch {
+            var attempt = UUID.randomUUID().toString()
+            while (!visible && SystemClock.uptimeMillis() < holdUntil) {
+                val end = try { withTimeoutOrNull(2_500) { client.pauseLocalMedia(attempt) } }
+                    catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
+                // Whatever plays after a confirmed pause is a new start and needs its own press.
+                if (end == LocalPause.Paused) attempt = UUID.randomUUID().toString()
+                delay(200)
+            }
+        }
+    }
+
+    fun release() { holding?.cancel(); holding = null }
 }
 
 /** A slow answer outlives one request, so asking again waits for the same one. */

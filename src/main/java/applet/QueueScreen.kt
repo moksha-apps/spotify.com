@@ -38,13 +38,14 @@ import kotlinx.coroutines.delay
                 items(keyed(items), key = { group + it.first }, contentType = { "row" }) { (_, item) ->
                     val here = options.filter { it.path == item.path }
                     val now = group.equals("Now playing", true)
+                    // Spotify's queue page cannot be pressed from here, and the song alone would replace the queue.
                     MediaRow(item.title, item.creator, Modifier.animateItem(fadeInSpec = null), item.art, explicit = item.explicit,
                         current = now, playing = app.player.now?.playing == true, enabled = !item.unavailable,
                         trailing = {
                             if (!now) here.firstOrNull { it.label == "Move up" }?.let { IconButton(Icon.Up, "Move ${item.title} up", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it) } }
                             if (!now) here.firstOrNull { it.label == "Move down" }?.let { IconButton(Icon.Down, "Move ${item.title} down", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it) } }
                         },
-                        menu = { app.menu(item, "/queue") }) { if (item.unavailable) app.open(item) else if (!now) app.play("/queue", item.path) }
+                        menu = { app.menu(item, "/queue") }) { if (item.unavailable) app.open(item) else app.menu(item, "/queue") }
                 }
             }
             if (rows.isNotEmpty()) item("foot") { ListFoot(app, "/queue", rows.size) }
