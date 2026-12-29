@@ -685,7 +685,7 @@ class MainActivity : ComponentActivity() {
                 else if (page != null) app.stage.alone {
                     // A new document asks Android again, once the person has it in front.
                     // Before that it can't say whose it is, so the person types there what they look for.
-                    if (!app.stage.settled) return@alone check(app.stage.load(if (fit()) page.path else "/search") || app.stage.replaced)
+                    if (!app.stage.settled) return@alone check(app.stage.load(page.path, instead = "/search", allowed = fit) || app.stage.replaced)
                     // An open full player would cover the page being asked for.
                     try { withTimeoutOrNull(1000) { client.control("main", "playback", JSONObject().put("action", "Close"), ControlJson, ControlJson) } }
                     catch (stop: CancellationException) { throw stop } catch (_: Exception) { }

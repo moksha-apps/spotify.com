@@ -95,17 +95,17 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
      * Replaces the page, which is the only way anything here does. What played or was pressed ends with the
      * old document. True only once a new one stands at [path], silent. A [press] that needs the new page
      * keeps its place and nothing else. [allowed] is asked right before the page is sent anywhere. [agreed] is
-     * what [consent] gave, for a person who has already been asked.
+     * what [consent] gave, for a person who has already been asked. Without leave the page goes to [instead], if anywhere.
      */
-    suspend fun load(path: String, press: Sound.Press? = null, agreed: Int = -1, allowed: suspend () -> Boolean = { true }): Boolean {
+    suspend fun load(path: String, press: Sound.Press? = null, agreed: Int = -1, instead: String? = null, allowed: suspend () -> Boolean = { true }): Boolean {
         replaced = false
         if (used && agreed != uses && !spare(false)) return false
         if (!(if (press != null) press.hush() else sound.quiet())) return false
         val old = where(path)?.optString("page").orEmpty()
         val since = System.currentTimeMillis()
         // Asking the person and the page took a while, and the press can be over.
-        if (press?.live == false || !allowed()) return false
-        if (!client.loadPath("main", path)) return false
+        val goal = if (allowed()) path else instead ?: return false
+        if (press?.live == false || !client.loadPath("main", goal)) return false
         fresh("")
         // Asking to go somewhere is not being there. Only another document proves it.
         val page = withTimeoutOrNull(20_000) {
@@ -121,8 +121,8 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         if (!sound.replaced(page)) return false
         replaced = true
         // Spotify can still settle on the address for a moment.
-        withTimeoutOrNull(3_000) { while (!stands(path)) delay(250); at = path }
-        return at == path
+        withTimeoutOrNull(3_000) { while (!stands(goal)) delay(250); at = goal }
+        return at == goal
     }
 
     /** Null when the page can't say, also when it is broken. A broken page has to be replaceable too. */

@@ -279,28 +279,32 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     }
 
     /**
-     * Whether [given] has held without a break until now, and the page that is about to be sent somewhere names the
-     * same account. That is the page that plays with [player], and also when the other one is closed for good.
+     * Whether [given] has held without a break until now, and the page that is about to be sent somewhere says the
+     * same itself. That is the page that plays with [player], and the one with the lists otherwise, also when it was
+     * closed for good and another stands in its place. No name is not a guest: that page has to say so too.
      */
     suspend fun honors(given: Pass, player: Boolean = false): Boolean {
+        val page = if (player) "main" else "browse"
         val main = player || shut
         fun same() = pass.let { it != null && it.owner == given.owner && it.seal == given.seal && (!main || it.player == given.player) }
         if (!same()) return false
-        val name = try { withTimeoutOrNull(2_000) { client.accountScope(if (main) "main" else "browse") ?: "" } }
+        val name = try { withTimeoutOrNull(2_000) { client.accountScope(page) ?: "" } }
             catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
-        return name == given.owner.orEmpty() && same()
+        return name == given.owner.orEmpty() && (given.owner != null || word(page) == "guest") && same()
     }
 
     /** Whether the page that searches says right now that nobody is signed in, and no page names anyone. */
     suspend fun nobody(): Boolean {
         val before = round
-        val word = try {
-            withTimeoutOrNull(2_000) {
-                client.standing("browse").takeIf { client.accountScope("browse") == null && client.accountScope("main") == null }
-            }
-        } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
-        return word == "guest" && anonymous && !catalog.moving && round == before
+        val named = try { withTimeoutOrNull(2_000) { client.accountScope("browse") ?: client.accountScope("main") ?: "" } }
+            catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
+        // What the page says of itself comes last, so nothing it was asked before is older than that.
+        return named == "" && word("browse") == "guest" && anonymous && !catalog.moving && round == before
     }
+
+    /** What [page] says about its account right now, or null when it doesn't answer. */
+    private suspend fun word(page: String) = try { withTimeoutOrNull(2_000) { client.standing(page) } }
+        catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
 
     private suspend fun named(page: String = "browse") = try { client.accountScope(page) }
         catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
@@ -389,8 +393,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
      */
     private suspend fun agrees(page: String): Boolean {
         val before = denials
-        val word = try { withTimeoutOrNull(2_000) { client.standing(page) } } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
-        if (word != "clear") return false
+        if (word(page) != "clear") return false
         val says = withTimeoutOrNull(2_000) { named(page) }
         val lists = if (shut) says else withTimeoutOrNull(2_000) { named() }
         currentCoroutineContext().ensureActive()

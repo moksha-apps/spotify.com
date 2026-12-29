@@ -138,7 +138,9 @@ internal class Search(private val session: Session, private val catalog: Catalog
             val own = first ?: proof(by)
             catalog.mount(desktop)
             // A new page needs a moment before it can say whose it is.
-            if (suggestions) withTimeoutOrNull(5_000) { while (!nobody()) delay(200) }
+            withTimeoutOrNull(if (suggestions) 5_000 else 8_000) {
+                while (pass()?.let { it.owner == own.owner && it.seal == own.seal } == true && !(if (suggestions) nobody() else honors(own, false))) delay(200)
+            }
             val page = PlayerPage.Search(wanted, kind)
             catalog.load(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, desktop) {
                 honors(own, false).also { if (!it) halted = true } && (!suggestions || suggest && nobody())
