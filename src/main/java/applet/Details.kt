@@ -197,7 +197,7 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
             if (artist.albums.isNotEmpty()) item("albums") {
                 Column {
                     SectionTitle("Discography", action = if (place.every) "Show fewer" else "See all") { place.every = !place.every }
-                    if (!place.every) LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (!place.every) LazyRow(state = rail(), contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(artist.albums, key = { it.id }) { hit -> Card(app, hit.item(), 144.dp, note = hit.note.isNotEmpty()) }
                     }
                 }
@@ -255,7 +255,7 @@ private fun LazyListScope.shelf(app: App, title: String, rows: List<Hit>, open: 
     item(title) {
         Column {
             SectionTitle(title, open = open.takeIf { rows.size > 2 })
-            LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyRow(state = rail(), contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(rows, key = { it.id }) { Card(app, it.item(), if (it.type == "artist") 116.dp else 144.dp, note = false) }
             }
         }

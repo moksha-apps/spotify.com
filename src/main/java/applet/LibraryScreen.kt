@@ -45,7 +45,7 @@ private val standing = listOf(
         // While searching, only the kinds that were found can narrow the list further.
         val offered = remember(all, term, view.searching) { if (term.isEmpty()) kinds(all) else kinds(arrange(all, ListView().also { it.term = term })) }
         // The controls keep their place while the list loads, so no row moves under a finger.
-        if (rows != null) LibraryChips(offered, view) else if (!app.site.page(path).stuck) ToolBones()
+        if (rows != null) LibraryChips(offered, view) else if (!app.site.page(path).stuck && !app.site.waking) ToolBones()
         if (all.isNotEmpty() && !view.searching) SortBar(app, all, view, layout = app.host.layout) { app.host.layout = it }
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
             items(app, shown, app.host.layout, null, note = ::describe)

@@ -39,14 +39,14 @@ private fun matches(item: Item, choice: String) = when (choice) {
             AccountButton(app)
         }
         val home = rows.orEmpty()
-        val choices = filters.filter { choice -> choice == "All" || home.any { matches(it, choice) } }
+        val choices = remember(home) { filters.filter { choice -> choice == "All" || home.any { matches(it, choice) } } }
         if (choices.size > 2) Choices(choices, view.kind.ifEmpty { "All" }, Gutter) {
             view.kind = if (it == view.kind || it == "All") "" else it
             view.scroll.requestScrollToItem(0)
         }
         val shown = remember(home, view.kind) { home.filter { matches(it, view.kind) } }
         val quick = remember(shown) { shown.filter { it.section.equals("Quick access", true) || it.section == "Home" }.take(6) }
-        val shelves = remember(shown) { shown.filterNot { it in quick }.groupBy { it.section } }
+        val shelves = remember(shown) { val first = quick.toSet(); shown.filterNot { it in first }.groupBy { it.section }.map { (name, cards) -> name to keyed(cards) } }
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
             if (home.isEmpty()) {
                 if (!app.member && site.account != Account.Checking) item("explore") { Explore(app) }
@@ -58,17 +58,19 @@ private fun matches(item: Item, choice: String) = when (choice) {
             if (quick.isNotEmpty()) item("quick") {
                 Column(Modifier.padding(horizontal = Gutter, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
                     val across = if (LocalDensity.current.fontScale > 1.4f) 1 else 2
-                    for (pair in quick.chunked(across)) Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
-                        for (item in pair) QuickPick(app, item, Modifier.weight(1f).fillMaxHeight())
+                    // Two lines of title set the height, so neighbours match without being measured twice.
+                    val tall = maxOf(56.dp, with(LocalDensity.current) { small().lineHeight.toDp() } * 2 + 12.dp)
+                    for (pair in quick.chunked(across)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (item in pair) QuickPick(app, item, Modifier.weight(1f).heightIn(min = tall))
                         if (pair.size < across) Spacer(Modifier.weight(1f))
                     }
                 }
             }
             for ((name, cards) in shelves) item("shelf-$name", "shelf") {
-                Column(glide()) {
+                Column {
                     SectionTitle(name.ifEmpty { "On Spotify" }) { app.open("/", name) }
-                    LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(keyed(cards), key = { it.first }) { (_, item) -> Card(app, item, if (item.person) 120.dp else 144.dp) }
+                    LazyRow(state = rail(), contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(cards, key = { it.first }, contentType = { it.second.person }) { (_, item) -> Card(app, item, if (item.person) 120.dp else 144.dp) }
                     }
                 }
             }
@@ -83,7 +85,7 @@ private fun greeting(): String = when (java.util.Calendar.getInstance().get(java
 }
 
 @Composable private fun QuickPick(app: App, item: Item, modifier: Modifier) {
-    Row(modifier.touched(app, item, "quick").press("Open", long = { app.menu(item) }) { app.open(item) }.background(colors.tile, colors.shape).heightIn(min = 56.dp),
+    Row(modifier.touched(app, item, "quick").press("Open", long = { app.menu(item) }) { app.open(item) }.background(colors.tile, colors.shape),
         verticalAlignment = Alignment.CenterVertically) {
         Cover(item.art, 56.dp, Modifier.morphFrom(app, item, "quick"), name = item.title)
         Text(item.title, Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp), small(colors.ink, FontWeight.Bold), maxLines = 2)

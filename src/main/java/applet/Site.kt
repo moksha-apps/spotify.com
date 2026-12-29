@@ -165,9 +165,12 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         views.values.forEach { it.unpark() }
         veiled = false
         lapsed = false
+        waking = false
         hidden.clear()
     }
 
+    /** Back in sight a moment ago. The proof usually returns before a placeholder would be worth drawing. */
+    var waking by mutableStateOf(false); private set
     private var asleep = false
     private var halfway = false
 
@@ -177,7 +180,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         doubt?.cancel()
         halfway = move?.isActive == true
         move?.cancel()
-        if (held != null) veil()
+        if (held != null) { veil(); waking = !shut }
     }
 
     /**
@@ -234,6 +237,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         held = null
         veiled = false
         lapsed = false
+        waking = false
         if (next == Account.Expired) check = Check.None
         wanted = null
         account = next
@@ -332,6 +336,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         var waiting = false
         try {
             asleep = false
+            if (waking) launch { delay(300); waking = false }
             if (clash || shut) awaitCancellation()
             catalog.mount()
             client.onSignal { event ->

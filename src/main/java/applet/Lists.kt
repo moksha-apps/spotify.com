@@ -1,5 +1,6 @@
 package applet
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -88,6 +89,10 @@ internal fun keyed(rows: List<Item>): List<Pair<String, Item>> {
     }
 }
 
+/** For a shelf inside a page: its first cards are built in the pauses before it scrolls into view, not in the frame that shows it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable internal fun rail(): LazyListState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(4) })
+
 /** Rows chosen for one change. */
 internal class Picked {
     var on by mutableStateOf(false)
@@ -167,6 +172,7 @@ private val upsold = setOf("/collection", "/queue", "/recently-played", "/settin
 @Composable internal fun Waiting(app: App, path: String, bones: @Composable () -> Unit = { RowBones() }) {
     val page = app.site.page(path)
     when {
+        app.site.waking -> Unit
         app.site.offline -> Empty("You’re offline", "This loads when you’re connected again.", art = "sleep", action = "Try again") { app.site.want(path, true) }
         app.site.account == Account.Checking && app.site.unsure -> Empty("Spotify hasn’t said who’s signed in", "Your lists stay hidden until it does. Its page may be waiting for an answer from you.",
             action = "Try again", second = "Open Spotify", other = { app.host.website() }) { app.site.reload() }
