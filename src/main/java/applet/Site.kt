@@ -37,7 +37,9 @@ internal class ListView {
     var mine by mutableStateOf("")
     var order by mutableStateOf("")
     var layout by mutableStateOf("List")
-    var searching by mutableStateOf(false)
+    var searching by mutableStateOf(false); private set
+    /** The search was just opened and still wants the keyboard. */
+    var eager by mutableStateOf(false)
     val scroll = LazyListState()
     private var left: Pair<Int, Int>? = null
 
@@ -45,8 +47,11 @@ internal class ListView {
     fun park() { if (left == null) left = scroll.firstVisibleItemIndex to scroll.firstVisibleItemScrollOffset }
     fun unpark() { left?.let { (row, by) -> scroll.requestScrollToItem(row, by) }; left = null }
 
+    fun seek() { searching = true; eager = true; term = "" }
+    fun unseek() { searching = false; eager = false; term = "" }
+
     /** What was typed or chosen here can say as much as the rows themselves. */
-    fun forget() { term = ""; place = ""; date = ""; kind = ""; mine = ""; searching = false }
+    fun forget() { term = ""; place = ""; date = ""; kind = ""; mine = ""; unseek() }
 }
 
 /**

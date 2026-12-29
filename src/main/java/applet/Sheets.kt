@@ -27,7 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -66,6 +69,8 @@ internal class Overlay {
     var sheet by mutableStateOf<Sheet?>(null); private set
     var question by mutableStateOf<Question?>(null); private set
     var message by mutableStateOf<Message?>(null); private set
+    /** The layers that are on screen, those on their way out included. */
+    val up = mutableStateMapOf<Layer, Boolean>()
 
     fun open(title: String = "", content: @Composable ColumnScope.() -> Unit) { sheet = Sheet(title, content) }
     fun close() { sheet = null }
@@ -96,19 +101,41 @@ internal class Overlay {
 internal val LocalOverlay = staticCompositionLocalOf { Overlay() }
 
 /** Draws the sheet and the question. Keep it last in the window, above the player. */
-@Composable internal fun Overlays(over: Overlay) {
-    SheetHost(over)
-    key(over.drops) { QuestionHost(over) }
+@Composable internal fun Overlays(over: Overlay, top: () -> Layer) {
+    InLayer(Layer.Sheet, top) { SheetHost(over) }
+    InLayer(Layer.Question, top) { key(over.drops) { QuestionHost(over) } }
 }
 
-/** Takes no touch, key or spoken action once [gone] is true, even from a finger that is already down. */
+/** What can lie over the pages, lowest first. */
+internal enum class Layer { Pages, Player, Cover, Protected, Sheet, Question }
+
+/** Lets [content] answer Back and take the keyboard only while [layer] is the [top] one. */
+@Composable internal fun InLayer(layer: Layer, top: () -> Layer, content: @Composable () -> Unit) {
+    val asked by rememberUpdatedState(top)
+    CompositionLocalProvider(LocalFront provides remember(layer) { { asked() == layer } }, content = content)
+}
+
+/** Counts [layer] as up until the last of it has left the screen, so what lies under it can't be reached before that. */
+@Composable internal fun Up(over: Overlay, layer: Layer) = DisposableEffect(layer) {
+    over.up[layer] = true
+    onDispose { over.up.remove(layer) }
+}
+
+/**
+ * Takes no touch, key, focus or spoken action once [gone] is true, even from a finger that is already down.
+ * What it is put on stops touches from reaching anything beneath, so never put it on a host that is there while empty.
+ */
 internal fun Modifier.inert(gone: () -> Boolean) = composed {
-    val block = pointerInput(Unit) {
+    val focus = LocalFocusManager.current
+    val inside = remember { booleanArrayOf(false) }
+    val out = gone()
+    LaunchedEffect(out) { if (out && inside[0]) focus.clearFocus(true) }
+    val block = onFocusChanged { inside[0] = it.hasFocus }.focusProperties { onEnter = { if (gone()) cancelFocusChange() } }.focusGroup().pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) awaitPointerEvent(PointerEventPass.Initial).let { event -> if (gone()) event.changes.forEach { it.consume() } }
         }
     }.onPreviewKeyEvent { gone() }
-    if (gone()) block.clearAndSetSemantics { } else block
+    if (out) block.clearAndSetSemantics { } else block
 }
 
 /** Tells when the system takes a touch away, which looks like a finger that stopped and let go. */
@@ -140,7 +167,9 @@ internal fun Modifier.taken(tell: (Boolean) -> Unit) = pointerInput(Unit) {
     val close = { over.close(sheet) }
     // A press or drag that began on this sheet never reaches the one that took its place.
     val live = { over.sheet === sheet }
-    BackHandler(wanted === sheet, close)
+    Up(over, Layer.Sheet)
+    // While it slides away it still answers Back, so one press never also moves the page under it.
+    BackHandler { close() }
     var taken by remember(sheet) { mutableStateOf(false) }
     fun release(speed: Float) {
         if (!live()) return
@@ -202,7 +231,8 @@ internal fun Modifier.taken(tell: (Boolean) -> Unit) = pointerInput(Unit) {
     state.targetState = over.question != null
     if (!state.currentState && !state.targetState) return
     val asked = shown ?: return
-    BackHandler(state.targetState, over::answer)
+    Up(over, Layer.Question)
+    BackHandler(back = over::answer)
     val still = reducedMotion()
     // Only the question still being asked can be answered, and only once.
     fun answer(then: () -> Unit = {}) { if (over.question === asked) { over.answer(); then() } }
@@ -228,10 +258,9 @@ internal fun Modifier.taken(tell: (Boolean) -> Unit) = pointerInput(Unit) {
     fun agree() { if (ready) answer(true, clean) }
     Title(asked.title, size = 18)
     if (asked.was != null) {
-        val focus = remember(asked) { FocusRequester() }
-        LaunchedEffect(asked) { focus.requestFocus() }
+        var eager by remember(asked) { mutableStateOf(true) }
         Label("Name", Modifier.padding(top = 12.dp, bottom = 6.dp), colors.muted)
-        Field(draft, "Name", icon = null, focus = focus, keyboard = ImeAction.Done, submit = ::agree) { draft = it }
+        Field(draft, "Name", icon = null, auto = eager, settled = { eager = false }, keyboard = ImeAction.Done, submit = ::agree) { draft = it }
     }
     Text(asked.note, Modifier.padding(top = 8.dp, bottom = 18.dp), body(colors.muted))
     @OptIn(ExperimentalLayoutApi::class)

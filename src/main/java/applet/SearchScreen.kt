@@ -8,8 +8,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "Pop", "Hip-Hop", "Rock", "Indie",
@@ -18,15 +21,16 @@ private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "
 @Composable internal fun SearchScreen(app: App) {
     val search = app.search
     val keys = LocalFocusManager.current
-    val focus = remember { FocusRequester() }
     val open = search.focused || search.query.isNotEmpty()
-    fun leave() { keys.clearFocus(true); search.focused = false; search.clear() }
-    BackHandler(open) { leave() }
+    fun leave() { keys.clearFocus(true); search.focused = false; search.eager = false; search.clear() }
+    // With keys alone the system puts focus straight back in the field, so an empty one must not hold on to Back.
+    val keyed = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    BackHandler(if (keyed) search.query.isNotEmpty() else open) { leave() }
     Column(Modifier.fillMaxSize()) {
         if (!open) RootHeader("Search") { AccountButton(app) }
         Row(Modifier.fillMaxWidth().padding(start = if (open) 4.dp else Gutter, end = Gutter, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (open) IconButton(Icon.Back, "Leave search", action = ::leave)
-            Field(search.query, search.kind.hint, Modifier.weight(1f), focus = focus, limit = 90,
+            Field(search.query, search.kind.hint, Modifier.weight(1f), auto = search.eager, settled = { search.eager = false }, limit = 90,
                 submit = { keys.clearFocus(true); search.submit() }, focused = { if (it) search.focused = true }, update = search::type)
         }
         when {
@@ -83,7 +87,8 @@ internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent 
 @Composable private fun ColumnScope.Results(app: App) {
     val search = app.search
     val kinds = SearchKind.entries
-    Tabs(kinds.map { it.label }, search.kind.label) { label -> search.choose(kinds.first { it.label == label }) }
+    // With nothing to narrow down there are no tabs, unless one of them is what left the page empty.
+    if (search.kind != SearchKind.All || !(search.none || search.failed)) Tabs(kinds.map { it.label }, search.kind.label) { label -> search.choose(kinds.first { it.label == label }) }
     LazyColumn(Modifier.weight(1f), state = search.scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
         val hits = search.hits
         when {
@@ -96,26 +101,26 @@ internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent 
                     items(app, kept, "List", null)
                 }
             }
-            search.loading && hits.isEmpty() -> item("wait") {
-                Column {
-                    RowBones(6)
-                    Text(search.status, Modifier.padding(horizontal = Gutter, vertical = 8.dp), small())
-                    if (search.alternative) Box(Modifier.padding(horizontal = Gutter)) { Link("Try Spotify’s other layout") { search.retry(mobile = true) } }
-                }
-            }
-            search.failed -> item("failed") {
-                Column {
+            search.loading && hits.isEmpty() -> item("wait") { PersonBones() }
+            search.failed && (search.missed || search.checking) -> item("missed") {
+                Column(Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), Arrangement.Center) {
                     Empty("Search didn’t load", if (search.checking) "Reading the results you opened on Spotify…"
-                        else if (search.missed) "The applet couldn’t read the results on Spotify’s page. You can use them there."
-                        else "Spotify’s results didn’t arrive. What’s playing keeps going.",
-                        action = "Try again", second = "Search on Spotify",
+                        else "The applet couldn’t read the results on Spotify’s page. You can use them there.",
+                        action = "Search again", second = "Search on Spotify",
                         other = { app.host.website(PlayerPage.Search(search.asked, search.kind), "Search") }) { search.retry() }
                     if (search.available.isNotEmpty()) Text("Spotify shows these there: " + search.available.joinToString { it.label } + ".",
                         Modifier.padding(horizontal = 28.dp), small())
                 }
             }
+            search.failed -> item("failed") {
+                Column(Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), Arrangement.Center) {
+                    Empty("Search didn’t finish", "Spotify didn’t answer in time.", action = "Search again") { search.retry() }
+                }
+            }
             search.none -> item("none") {
-                Empty("Nothing for “${search.asked}”", "Check the spelling, or try fewer words.", action = if (search.kind == SearchKind.All) "" else "Search everything") { search.choose(SearchKind.All) }
+                Column(Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), Arrangement.Center) {
+                    Empty("Nothing for “${search.asked}”", "Check the spelling, or use fewer or different words.", art = "book")
+                }
             }
             search.kind == SearchKind.Albums || search.kind == SearchKind.Playlists -> items(app, hits.map { it.item() }, "Grid", null)
             search.kind != SearchKind.All -> items(app, hits.map { it.item() }, "List", null)
@@ -128,11 +133,22 @@ internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent 
                 }
             }
         }
-        if (hits.isNotEmpty()) item("foot") {
-            Box(Modifier.padding(Gutter)) { Link("See more on Spotify") { app.host.website(PlayerPage.Search(search.asked, search.kind), "Search") } }
+    }
+}
+
+/** Three lines beside a round picture, the shape of a result that is still on its way. */
+@Composable private fun PersonBones() = Column(Modifier.fillMaxWidth().shimmer().semantics(true) { contentDescription = "Searching" }) {
+    repeat(6) { row ->
+        Row(Modifier.fillMaxWidth().hairline(colors.hairline).padding(horizontal = Gutter, vertical = 13.dp)) {
+            Bone(Modifier.size(40.dp), true)
+            Column(Modifier.weight(1f).padding(start = 12.dp), Arrangement.spacedBy(9.dp)) {
+                for (share in lengths[row % lengths.size]) Bone(Modifier.fillMaxWidth(share).height(11.dp))
+            }
         }
     }
 }
+
+private val lengths = listOf(listOf(.5f, .88f, .62f), listOf(.37f, .77f, .68f), listOf(.59f, .92f, .38f))
 
 private fun kindOf(group: String) = when (group) {
     "Songs" -> SearchKind.Songs; "Artists" -> SearchKind.Artists; "Albums" -> SearchKind.Albums

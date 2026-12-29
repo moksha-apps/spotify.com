@@ -9,7 +9,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
@@ -77,14 +76,13 @@ private val destinationsByName = setOf("Your Library", "Settings")
 /** Asks for one name, then passes it on. */
 private fun App.name(title: String, was: String, note: String, action: String, limit: Int = 100, next: (String) -> Unit) = over.open(title) {
     var draft by remember { mutableStateOf(was) }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    var eager by remember { mutableStateOf(true) }
     val clean = draft.trim()
     val ready = clean.isNotEmpty() && clean != was
     fun go() { if (ready) next(clean) }
     Column(Modifier.padding(horizontal = Gutter, vertical = 14.dp), Arrangement.spacedBy(12.dp)) {
         Label("Name", color = colors.muted)
-        Field(draft, "Name", icon = null, focus = focus, limit = limit, keyboard = ImeAction.Done, submit = ::go) { draft = it }
+        Field(draft, "Name", icon = null, auto = eager, settled = { eager = false }, limit = limit, keyboard = ImeAction.Done, submit = ::go) { draft = it }
         Note(note)
         Button(action, Modifier.fillMaxWidth(), enabled = ready, action = ::go)
     }
@@ -324,10 +322,14 @@ private fun App.pick(draft: Draft, item: Item) {
 @Composable internal fun BlendScreen(app: App) = Column(Modifier.fillMaxSize()) {
     PageHeader("Blend", { app.back() })
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-        Empty("Two tastes, one playlist", "Send an invitation. When your friend joins, Spotify makes a playlist from what you both play and refreshes it.",
-            art = "chill", action = "Invite someone") {
-            if (!app.member) app.needAccount("Log in to make a Blend", "A Blend is kept in your Spotify library.")
-            else app.handOff("Invite someone", listOf("Choose Create, then Blend.", "Send the invitation to your friend. The Blend appears once they join."), "/collection", "Your Library", unseen = true)
+        Ribbons(Modifier.fillMaxWidth().height(215.dp))
+        Column(Modifier.padding(20.dp)) {
+            Title("Two tastes, one playlist")
+            Note("Send an invitation. When your friend joins, Spotify makes a playlist from what you both play and keeps it fresh.", Modifier.padding(top = 8.dp))
+            Button("Invite", Modifier.padding(top = 20.dp).fillMaxWidth(), icon = Icon.Send) {
+                if (!app.member) app.needAccount("Log in to make a Blend", "A Blend is kept in your Spotify library.")
+                else app.handOff("Invite someone", listOf("Choose Create, then Blend.", "Send the invitation to your friend. The Blend appears once they join."), "/collection", "Your Library", unseen = true)
+            }
         }
     }
 }
@@ -342,4 +344,5 @@ internal fun App.findPeople() {
     search.clear()
     search.choose(SearchKind.Profiles)
     search.focused = true
+    search.eager = true
 }

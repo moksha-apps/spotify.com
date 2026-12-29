@@ -68,24 +68,7 @@ internal object Motion {
     /** For anything that changes place or size. */
     fun <T> move(): FiniteAnimationSpec<T> = if (still) snap() else state()
 
-    fun push(reduced: Boolean): ContentTransform = if (reduced) cut() else
-        (slideInHorizontally(tween(PAGE_IN, easing = Settle)) { it } togetherWith
-            slideOutHorizontally(tween(PAGE_IN, easing = Settle)) { -it / 4 })
-            .apply { targetContentZIndex = 1f }
-
-    fun pop(reduced: Boolean): ContentTransform = if (reduced) cut() else
-        (slideInHorizontally(tween(PAGE_OUT, easing = Settle)) { -it / 4 } togetherWith
-            slideOutHorizontally(tween(PAGE_OUT, easing = Settle)) { it })
-            .apply { targetContentZIndex = -1f }
-
-    fun tab(forward: Boolean, reduced: Boolean): ContentTransform = if (reduced) cut() else {
-        val step = if (forward) 1 else -1
-        (fadeIn(tween(TAB, easing = Settle)) + slideInHorizontally(tween(TAB, easing = Settle)) { step * it / 14 }) togetherWith
-            (fadeOut(tween(TAB / 2)) + slideOutHorizontally(tween(TAB, easing = Settle)) { -step * it / 14 })
-    }
-
     fun swap(): ContentTransform = fadeIn(tween(STATE)) togetherWith fadeOut(tween(PRESS))
-    private fun cut(): ContentTransform = fadeIn(tween(PRESS)) togetherWith fadeOut(tween(PRESS))
 }
 
 @Composable internal fun reducedMotion() = Motion.still
@@ -182,7 +165,7 @@ private class PressedNode(private val touches: InteractionSource, private val si
 
 /** A slow light passing over loading shapes. It stops with the composition that shows it. */
 internal fun Modifier.shimmer(): Modifier = composed {
-    if (reducedMotion()) return@composed this
+    if (reducedMotion() || LocalMorph.current?.on?.invoke() == false) return@composed this
     val phase = rememberInfiniteTransition(label = "loading").animateFloat(.55f, 1f,
         infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "loading")
     graphicsLayer { alpha = phase.value }

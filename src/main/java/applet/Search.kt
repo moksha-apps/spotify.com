@@ -10,24 +10,13 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.json.JSONObject
 
-private val stages = mapOf(
-    "page" to "Loading the search page…",
-    "layout" to "Waiting for Spotify search…",
-    "field" to "Waiting for the search field…",
-    "input" to "Checking the search term…",
-    "route" to "Looking for Spotify’s Songs tab…",
-    "mixed" to "Checking separate track lists…",
-    "layoutRows" to "Looking for grouped titles…",
-    "list" to "Looking for the results list…",
-    "titles" to "Checking for new titles…",
-    "category" to "Checking the result type…",
-)
-
 /** Search runs on the public page, so typing never reaches the player. Terms stay in memory. */
 internal class Search(private val session: Session, private val catalog: Catalog, private val scope: CoroutineScope) {
     var query by mutableStateOf(""); private set
     var kind by mutableStateOf(SearchKind.All); private set
     var focused by mutableStateOf(false)
+    /** Opened by a choice that leads to typing, so the field takes the keyboard itself. */
+    var eager by mutableStateOf(false)
     var recent by mutableStateOf(emptyList<String>()); private set
     /** What was opened from the results, newest first. */
     var opened by mutableStateOf(emptyList<Item>()); private set
@@ -38,14 +27,13 @@ internal class Search(private val session: Session, private val catalog: Catalog
     var loading by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
     var none by mutableStateOf(false); private set
-    var status by mutableStateOf(""); private set
-    /** Spotify's other layout may answer when this one is slow. */
-    var alternative by mutableStateOf(false); private set
     var checking by mutableStateOf(false); private set
     var missed by mutableStateOf(false); private set
     var available by mutableStateOf(emptyList<SearchKind>()); private set
     var scroll by mutableStateOf(LazyListState()); private set
     private var suggesting = false
+    /** The last search used the desktop layout. */
+    private var wide = false
     private var interrupted = false
     private var visited: String? = null
     private var returning: Job? = null
@@ -95,7 +83,8 @@ internal class Search(private val session: Session, private val catalog: Catalog
         none = false
     }
 
-    fun retry(mobile: Boolean = false) = run(mobile = mobile)
+    /** Spotify's other layout may answer when the first one did not. */
+    fun retry() = run(mobile = failed && wide)
 
     private fun run(suggestions: Boolean = false, mobile: Boolean = false) {
         if (!searchable) return
@@ -105,25 +94,22 @@ internal class Search(private val session: Session, private val catalog: Catalog
         interrupted = false
         catalog.replace({
             if (suggestions) delay(600)
-            val slow = if (desktop && !suggestions) launch { delay(4000); alternative = loading } else null
             catalog.mount(desktop)
-            status = "Waiting for Spotify…"
             val page = PlayerPage.Search(wanted, kind)
             catalog.load(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, desktop)
-            read(wanted, slow)
+            read(wanted)
         }, { failed = true }) { loading = false }
         suggesting = suggestions
         asked = wanted
         hits = emptyList()
         scroll = LazyListState()
-        status = "Opening search…"
         failed = false
         none = false
-        alternative = false
+        wide = desktop
         loading = true
     }
 
-    private suspend fun read(wanted: String, slow: Job?): Nothing = coroutineScope {
+    private suspend fun read(wanted: String): Nothing = coroutineScope {
         var notice: Job? = null
         val deadline = launch { delay(15_000); error("No verified result") }
         catalog.observe().use { feed ->
@@ -133,28 +119,16 @@ internal class Search(private val session: Session, private val catalog: Catalog
                 val data = (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value ?: return@collect
                 if (!accepts(data, wanted)) return@collect
                 if (data.has("notice")) {
-                    if (loading && notice == null) {
-                        status = if (data.optString("notice") == "disabled") "Spotify turned off playback in the search window."
-                            else "Spotify reported a problem loading search."
-                        notice = launch { delay(4000); error("Persistent Spotify notice") }
-                    }
+                    if (loading && notice == null) notice = launch { delay(4000); error("Persistent Spotify notice") }
                     return@collect
                 }
                 notice?.cancel()
                 notice = null
-                if (data.has("pending")) {
-                    status = stages[data.getString("pending")] ?: "Waiting for search results…"
-                    return@collect
-                }
+                if (data.has("pending")) return@collect
                 none = data.optBoolean("empty")
                 val rows = if (none) emptyList() else parse(data)
-                if (!none && rows.isEmpty()) {
-                    status = stages.getValue("category")
-                    return@collect
-                }
+                if (!none && rows.isEmpty()) return@collect
                 hits = rows
-                slow?.cancel()
-                alternative = false
                 deadline.cancel()
                 loading = false
             }

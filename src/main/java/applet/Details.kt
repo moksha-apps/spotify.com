@@ -47,11 +47,14 @@ import androidx.compose.ui.unit.sp
     val state = place.view
     val scroll = place.scroll
     var finding by remember { mutableStateOf(false) }
+    var eager by remember { mutableStateOf(false) }
+    fun find(on: Boolean) { finding = on; eager = on; state.query = "" }
+    BackHandler(finding) { find(false) }
     Column(Modifier.fillMaxSize()) {
         ScrollHeader(scroll, place.title, { app.back() }) {
-            if (album != null) IconButton(Icon.Search, "Find in this album", chosen = finding) { finding = !finding; state.query = "" }
+            if (album != null) IconButton(Icon.Search, "Find in this album", chosen = finding) { find(!finding) }
         }
-        if (finding) Field(state.query, "Song or artist", Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { state.query = it }
+        if (finding) Field(state.query, "Song or artist", Modifier.padding(horizontal = Gutter, vertical = 8.dp), auto = eager, settled = { eager = false }) { state.query = it }
         if (place.failed && album == null) return@Column Failed(app, place, "This album didn’t load")
         val ordered = remember(album?.tracks, state.order) {
             val rows = album?.tracks.orEmpty().withIndex().toList()

@@ -104,10 +104,10 @@ internal class Picked {
     val spot = "row" + item.section
     MediaRow(item.title, note, modifier.touched(app, item, spot), travel = Modifier.morphFrom(app, item, spot), art = if (compact || !cover) null else item.art, round = item.person,
         number = number, explicit = item.explicit, current = current, playing = app.player.sounding,
-        enabled = !item.unavailable, line = compact, saved = app.actions.saved(item.path) == true,
+        enabled = !item.unavailable, line = compact || item.kind != "track", saved = app.actions.saved(item.path) == true,
         progress = item.heard?.takeIf { it > 0f && it < 1f },
         lead = if (choosing) ({ Box(Modifier.size(50.dp), Alignment.Center) { CheckMark(item.path in picked.paths) } })
-            else if (item.kind == "folder" && !compact) ({ FolderTile(50.dp) }) else null,
+            else if (item.kind == "folder" && !compact) ({ Box(Modifier.padding(vertical = 11.dp)) { FolderTile(50.dp) } }) else null,
         trailing = trailing ?: if (item.duration.isEmpty()) null else ({ Text(item.duration, Modifier.padding(horizontal = 4.dp), mono()) }),
         menu = if (choosing || item.path.isEmpty()) null else ({ app.menu(item, from) }),
         open = if (item.path.isEmpty()) null else ({ if (choosing) picked.toggle(item.path) else app.open(item, from) }))
@@ -118,6 +118,11 @@ internal class Picked {
     Glyph(Icon.Folder, colors.accent, size = minOf(size * .44f, 48.dp))
 }
 
+/** What a card says under its name. A playlist names whoever made it. */
+private val Item.credit get() = release.ifBlank { creator }.ifBlank { named(kind) }.let {
+    if (kind == "playlist" && it == creator && !it.startsWith("By ")) "By $it" else it
+}
+
 /** A cover with its name under it, for shelves and grids. */
 @Composable internal fun Card(app: App, item: Item, size: Dp, modifier: Modifier = Modifier, note: Boolean = true) {
     val spot = "card" + item.section
@@ -125,11 +130,11 @@ internal class Picked {
         horizontalAlignment = if (item.person) Alignment.CenterHorizontally else Alignment.Start) {
         if (item.kind == "folder") FolderTile(size) else Cover(item.art, size, Modifier.morphFrom(app, item, spot), name = item.title, round = item.person, large = size > 160.dp)
         Text(item.title, Modifier.padding(top = 8.dp), body(weight = FontWeight.Medium), maxLines = 2)
-        if (note) Text(item.release.ifBlank { item.creator }.ifBlank { named(item.kind) }, style = small(), maxLines = 1)
+        if (note) Text(item.credit, style = small(), maxLines = 1)
     }
 }
 
-internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, from: String?, picked: Picked? = null, dated: Boolean = false) {
+internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, from: String?, picked: Picked? = null, dated: Boolean = false, note: (Item) -> String = Item::note) {
     if (layout == "Grid" || layout == "Small grid") {
         val columns = if (layout == "Grid") 2 else 3
         items(keyed(rows).chunked(columns), key = { it.first().first }) { group ->
@@ -141,8 +146,8 @@ internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, fro
             }
         }
     } else items(keyed(rows), key = { it.first }, contentType = { "row" }) { (_, item) ->
-        val note = if (dated) listOf(item.note, shortDate(item.date)).filter { it.isNotBlank() }.joinToString(" · ") else item.note
-        ItemRow(app, item, from, glide(), layout == "Compact", note = note, picked = picked)
+        val words = if (dated) listOf(note(item), shortDate(item.date)).filter { it.isNotBlank() }.joinToString(" · ") else note(item)
+        ItemRow(app, item, from, glide(), layout == "Compact", note = words, picked = picked)
     }
 }
 

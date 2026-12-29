@@ -26,6 +26,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -249,7 +252,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
         if (number != null) Box(Modifier.widthIn(min = 28.dp).padding(end = 10.dp)) {
             if (current) Playing(playing, colors.accent, 16.dp) else Text(number, style = mono())
         }
-        if (lead != null) lead() else if (art != null) Box(Modifier.padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
+        if (lead != null) lead() else if (art != null) Box(Modifier.padding(vertical = if (line) 11.dp else 5.dp), contentAlignment = Alignment.Center) {
             Cover(art, cover, travel, title, round)
             if (current && number == null) Box(Modifier.size(cover).clip(colors.shape).background(Color(0x99231a1d)),
                 contentAlignment = Alignment.Center) { Playing(playing) }
@@ -343,17 +346,21 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
 }
 
 @Composable internal fun Field(
-    value: String, hint: String, modifier: Modifier = Modifier, icon: Icon? = Icon.Search, focus: FocusRequester? = null,
+    value: String, hint: String, modifier: Modifier = Modifier, icon: Icon? = Icon.Search,
+    /** Takes the keyboard as soon as it can be typed in, then calls [settled]. */
+    auto: Boolean = false, settled: () -> Unit = {},
     limit: Int = 100, keyboard: ImeAction = ImeAction.Search, submit: () -> Unit = {}, focused: (Boolean) -> Unit = {},
     update: (String) -> Unit,
 ) {
     var active by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    if (auto) Summon(focus, { active }, settled)
     val edge by animateColorAsState(if (active) colors.accent else colors.line, Motion.state(), label = "field")
     Row(modifier.fillMaxWidth().heightIn(min = 46.dp).background(colors.bar, colors.shape).border(1.dp, edge, colors.shape)
         .padding(start = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         if (icon != null) Glyph(icon, colors.muted, size = 20.dp)
         BasicTextField(value, { update(it.take(limit)) }, Modifier.weight(1f)
-            .then(if (focus == null) Modifier else Modifier.focusRequester(focus))
+            .focusRequester(focus)
             .onFocusChanged { active = it.isFocused; focused(it.isFocused) }
             .semantics { contentDescription = hint }.padding(vertical = 12.dp),
             singleLine = true, textStyle = body(), cursorBrush = SolidColor(colors.accent),
@@ -363,6 +370,26 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
             } })
         if (value.isNotEmpty()) IconButton(Icon.Close, "Clear", tint = colors.muted, size = 20.dp, target = 44.dp) { update("") }
         else Spacer(Modifier.width(4.dp))
+    }
+}
+
+/**
+ * Puts the cursor in a field and opens the keyboard. A field that is still arriving, or lies under something, loses a
+ * request without a word, so this waits until it is drawn in front, looks whether it worked, and asks once more.
+ */
+@Composable private fun Summon(focus: FocusRequester, active: () -> Boolean, settled: () -> Unit) {
+    val front by rememberUpdatedState(LocalFront.current)
+    val window = LocalWindowInfo.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        for (attempt in 1..2) {
+            snapshotFlow { front() && window.isWindowFocused }.first { it }
+            withFrameNanos { }
+            focus.requestFocus()
+            withFrameNanos { }
+            if (active()) { keyboard?.show(); break }
+        }
+        settled()
     }
 }
 
@@ -402,10 +429,11 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     Box(modifier.background(colors.fog, if (round) CircleShape else colors.shape))
 
 /** Loading shapes that match the rows they become. */
-@Composable internal fun RowBones(count: Int = 8, cover: Dp = 50.dp) = Column(Modifier.fillMaxWidth().shimmer()
+@Composable internal fun RowBones(count: Int = 8, cover: Dp = 50.dp, tall: Boolean = false) = Column(Modifier.fillMaxWidth().shimmer()
     .semantics(true) { contentDescription = "Loading" }) {
     repeat(count) { i ->
-        Row(Modifier.padding(horizontal = Gutter, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row((if (tall) Modifier.fillMaxWidth().hairline(colors.hairline) else Modifier).padding(horizontal = Gutter, vertical = if (tall) 11.dp else 5.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             Bone(Modifier.size(cover))
             Column(Modifier.padding(start = 12.dp), Arrangement.spacedBy(8.dp)) {
                 Bone(Modifier.fillMaxWidth(if (i % 3 == 0) .7f else .55f).height(13.dp))

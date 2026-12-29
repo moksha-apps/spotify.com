@@ -66,6 +66,8 @@ internal class PlayerDoor(scope: CoroutineScope) {
     private var goal by mutableFloatStateOf(0f)
     val lowering get() = goal == 0f
     private var taken = false
+    /** A finger is pulling the player out of the bar, so the bar keeps that finger. */
+    var held by mutableStateOf(false)
     /** Nothing plays, so there is nothing to open. */
     var empty = false
     var tall by mutableIntStateOf(1)
@@ -79,6 +81,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
 
     fun raise() { goal = if (empty) 0f else 1f; open.to(goal) }
     fun lower() { goal = 0f; open.to(goal) }
+    fun settle() = open.to(goal)
     /** The system took the finger away, or a new one came down. */
     fun taken(yes: Boolean) { taken = yes; if (yes && between) open.to(goal) }
     fun drag(by: Float) { if (!empty) open.set(open.value - by / tall) }
@@ -95,8 +98,11 @@ internal class PlayerDoor(scope: CoroutineScope) {
     return remember { PlayerDoor(scope) }
 }
 
-@Composable private fun Modifier.pull(door: PlayerDoor) = taken(door::taken).draggable(rememberDraggableState { door.drag(it) },
-    Orientation.Vertical, onDragStopped = { door.release(it) })
+@Composable private fun Modifier.pull(door: PlayerDoor, bar: Boolean = false): Modifier {
+    DisposableEffect(door) { onDispose { if (bar) door.held = false } }
+    return taken(door::taken).draggable(rememberDraggableState { door.drag(it) }, Orientation.Vertical,
+        onDragStarted = { if (bar) door.held = true }, onDragStopped = { door.held = false; door.release(it) })
+}
 
 /** The night bar above the tabs. It is the same surface that becomes the full player. */
 @Composable internal fun MiniPlayer(player: Player, door: PlayerDoor, visited: Boolean, actions: PlayerActions) {
@@ -123,7 +129,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
             now.byline.isNotEmpty() -> now.byline
             else -> "${now.elapsed} of ${now.duration}"
         }
-        Row(Modifier.fillMaxWidth().then(if (now == null) Modifier else Modifier.pull(door))
+        Row(Modifier.fillMaxWidth().then(if (now == null) Modifier else Modifier.pull(door, bar = true))
             .press(if (now == null) "Open the Spotify player" else "Open the player", sink = false) {
                 if (now == null) actions.site() else door.raise()
             }.heightIn(min = 61.dp).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -153,7 +159,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
 }
 
 /** The full player. It slides out of the bar, and the cover travels between the two. */
-@Composable internal fun FullPlayer(player: Player, door: PlayerDoor, actions: PlayerActions) {
+@Composable internal fun FullPlayer(player: Player, door: PlayerDoor, actions: PlayerActions, covered: () -> Boolean) {
     val latest = player.now
     var kept by remember { mutableStateOf(latest) }
     val starting = player.starting && latest == null
@@ -168,10 +174,11 @@ internal class PlayerDoor(scope: CoroutineScope) {
     Box(Modifier.fillMaxSize().onSizeChanged { door.tall = it.height.coerceAtLeast(1) }) {
         val now = kept
         if (door.shut) return@Box
-        BackGesture(true, { if (!still) door.open.set(1f - it * .25f) }, door::raise, door::lower)
+        var from by remember { mutableFloatStateOf(1f) }
+        BackGesture(true, { if (!still && !door.lowering) door.open.set(from * (1f - it * .25f)) }, door::settle, { from = door.open.value }, door::lower)
         Box(Modifier.fillMaxSize().graphicsLayer {
             if (still) alpha = door.open.value else translationY = size.height * (1f - door.open.value)
-        }.inert { door.lowering }.background(Night.page).pointerInput(Unit) { detectTapGestures { } }
+        }.inert { door.lowering || covered() }.background(Night.page).pointerInput(Unit) { detectTapGestures { } }
             .semantics { paneTitle = "Player" }) { if (now == null) Withheld(player, door, if (starting) "Starting" else if (withheld) "Waiting for Spotify to confirm your account" else if (open) "Something is playing" else "") else NightPage(player, now, door, actions) }
         if (now == null) return@Box
         // While the page moves, one floating copy of the cover stands in for both.

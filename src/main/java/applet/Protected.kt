@@ -22,14 +22,16 @@ import androidx.compose.ui.unit.dp
  */
 @Composable internal fun ProtectedPage(app: App) {
     val wanted = app.permit
-    var pull by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val pull = remember { Slide(0f, scope) }
     val still = reducedMotion()
-    LaunchedEffect(wanted) { if (wanted != null) pull = 0f }
+    LaunchedEffect(wanted) { if (wanted != null) pull.set(0f) }
     AnimatedVisibility(wanted != null,
         enter = fadeIn(tween(Motion.STATE)) + if (still) EnterTransition.None else slideInVertically(tween(Motion.SHEET_IN, easing = Motion.Settle)) { it / 6 },
         exit = fadeOut(tween(Motion.STATE)) + if (still) ExitTransition.None else slideOutVertically(tween(Motion.SHEET_OUT, easing = Motion.Leave)) { it / 6 }) {
-        BackGesture(wanted != null, { if (!still) pull = it }, { pull = 0f }) { app.refuse() }
-        Column(Modifier.fillMaxSize().graphicsLayer { val s = 1f - .08f * pull; scaleX = s; scaleY = s }
+        Up(app.over, Layer.Protected)
+        BackGesture(true, { if (!still && app.permit != null) pull.set(it) }, { pull.to(0f) }) { app.refuse() }
+        Column(Modifier.fillMaxSize().inert { app.permit == null }.graphicsLayer { val s = 1f - .08f * pull.value; scaleX = s; scaleY = s }
             .background(colors.page).pointerInput(Unit) { detectTapGestures { } }.semantics { paneTitle = "Allow protected audio" }) {
             Column(Modifier.weight(1f).statusBarsPadding()) {
                 PageHeader("", app::refuse, cross = true)

@@ -2,7 +2,14 @@ package applet
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.flow.filterNotNull
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.*
@@ -43,26 +50,47 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
 /** The whole signed-in applet: screens, tabs, the player and everything that opens over them. */
 @Composable internal fun Shell(app: App) {
     val door = rememberPlayerDoor()
+    val over = app.over
+    val top by remember { derivedStateOf { when {
+        over.question != null || over.up[Layer.Question] == true -> Layer.Question
+        over.sheet != null || over.up[Layer.Sheet] == true -> Layer.Sheet
+        app.permit != null || over.up[Layer.Protected] == true -> Layer.Protected
+        app.cover != null || over.up[Layer.Cover] == true -> Layer.Cover
+        !door.shut && !door.held -> Layer.Player
+        else -> Layer.Pages
+    } } }
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     CompositionLocalProvider(LocalApp provides app, LocalOverlay provides app.over, LocalPlayer provides app.player) {
         Work(app)
+        Leaving(app)
         Box(Modifier.fillMaxSize()) {
-            // Under the open player this keeps its place and takes no touch, key or spoken action.
-            Column(Modifier.fillMaxSize().inert { door.whole }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
+            // Under anything else this keeps its place and takes no touch, key or spoken action.
+            InLayer(Layer.Pages, { top }) { Column(Modifier.fillMaxSize().inert { top != Layer.Pages }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
                 Notices(app)
                 // A new account, or none, starts over. A screen that was still leaving goes with the lists it showed.
-                if (app.site.checking) Asking(app, Modifier.weight(1f)) else key(app.site.tenure) { Scenes(app, Modifier.weight(1f)) }
+                if (app.site.checking) Asking(app, Modifier.weight(1f)) else key(app.site.tenure) { Scenes(app, Modifier.weight(1f)) { top == Layer.Pages && door.shut } }
                 if (!door.full) key(app.over.drops) { MessageHost(app.over) }
-                if (!typing) Covered(door.whole) { Below(app, door) }
-            }
-            FullPlayer(app.player, door, app.playerActions(door::raise, door::lower))
+                if (!typing) Covered(door.whole && !door.held) { Below(app, door) }
+            } }
+            InLayer(Layer.Player, { top }) { FullPlayer(app.player, door, app.playerActions(door::raise, door::lower)) { top > Layer.Player } }
             // The player covers the usual place for messages, so it shows them itself.
-            if (door.full) key(app.over.drops) { MessageHost(app.over, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 60.dp)) }
-            key(app.over.drops) { CoverPage(app) }
-            ProtectedPage(app)
-            Overlays(app.over)
+            if (door.full) key(app.over.drops) { MessageHost(app.over, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 60.dp).inert { top > Layer.Player }) }
+            InLayer(Layer.Cover, { top }) { key(app.over.drops) { CoverPage(app) { top > Layer.Cover } } }
+            InLayer(Layer.Protected, { top }) { ProtectedPage(app) }
+            Overlays(app.over) { top }
         }
     }
+}
+
+/**
+ * Back when no screen has its own use for it: the page before, then Home, then out. It is here from the first moment,
+ * so it also answers while the account is being checked and no screen is drawn. Before Android 12 the system would
+ * end the applet on the way out, and the next visit would start from nothing.
+ */
+@Composable private fun Leaving(app: App) {
+    val activity = rememberActivity()
+    val last = app.trail.stack.isEmpty() && app.trail.tab == Tab.Home
+    BackHandler(!last || Build.VERSION.SDK_INT < 31 && activity?.isTaskRoot == true) { if (!app.back()) activity?.moveTaskToBack(true) }
 }
 
 /** Leaves [content] out while something covers it, and keeps the room it had. */
@@ -159,36 +187,82 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable private fun Scenes(app: App, modifier: Modifier) {
+/** Where this screen stands, in widths of the window, while [open] is the one in front. */
+private fun Scene.aside(open: Scene) = when {
+    open == this || Motion.still -> 0f
+    open.tab != tab -> if (tab.ordinal > open.tab.ordinal) 1 / 14f else -1 / 14f
+    order > open.order -> 1f
+    else -> -.25f
+}
+
+/** Screens that Back or a tab can lead to. The same address appears once, because its list has one place to scroll to. */
+private fun Trail.near(): List<Scene> {
+    val under = (stack.size - 1 downTo maxOf(0, stack.size - 2)).map(::scene)
+    return (listOf(scene()) + under + Tab.entries.map { Scene(it, null, 0) }).distinctBy {
+        // A shelf shares Home's address and still has its own list.
+        val path = it.place?.path ?: it.tab.path
+        if (it.place != null && path == "/") it.place.title else path ?: it.tab
+    }
+}
+
+/**
+ * The screens. A few that were just open stay together out of sight, neither measured nor drawn, so going back
+ * moves them in at once instead of building them while the finger or the movement waits.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalTransitionApi::class)
+@Composable private fun Scenes(app: App, modifier: Modifier, front: () -> Boolean) {
     val trail = app.trail
     val now = trail.scene()
     val seek = remember { SeekableTransitionState(now) }
-    val scope = rememberCoroutineScope()
     val still = reducedMotion()
-    LaunchedEffect(now) { if (seek.targetState != now || seek.currentState != now) seek.animateTo(now) }
+    // How far a finger has pulled Back, or nothing. One job follows it, so an older step never lands after a newer one.
+    var pulled by remember { mutableStateOf<Float?>(null) }
+    val pulling by remember { derivedStateOf { pulled != null } }
+    LaunchedEffect(now, pulling) {
+        if (pulling && trail.stack.isNotEmpty()) {
+            val under = trail.scene(trail.stack.size - 1)
+            snapshotFlow { pulled }.filterNotNull().collect { seek.seekTo(it * .5f, under) }
+        } else if (seek.targetState != now || seek.currentState != now) seek.animateTo(now)
+    }
     BackGesture(trail.stack.isNotEmpty() || trail.tab != Tab.Home,
-        progress = { amount -> if (!still && trail.stack.isNotEmpty()) scope.launch { seek.seekTo(amount * .5f, trail.scene(trail.stack.size - 1)) } },
-        cancel = { scope.launch { seek.animateTo(trail.scene()) } }) { app.back() }
+        progress = { if (!still && trail.stack.isNotEmpty()) pulled = it }, cancel = { pulled = null }) { pulled = null; app.back() }
     val transition = rememberTransition(seek, label = "screens")
+    val from = transition.currentState
+    val to = transition.targetState
+    val moving = from != to || transition.isRunning
+    val alive = remember { ArrayList<Scene>() }
+    val seen = remember { ArrayList<Scene>() }
+    if (!moving) { seen.clear(); trail.near().let { near -> alive.retainAll { it == from || it in near } } }
+    for (one in listOf(from, to)) if (one !in seen) seen += one
+    for (one in listOf(from, to, now)) if (one !in alive) alive += one
     SharedTransitionLayout(modifier.fillMaxWidth()) {
-        transition.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = {
-            val from = initialState; val to = targetState
-            when {
-                from.tab != to.tab -> Motion.tab(to.tab.ordinal > from.tab.ordinal, still)
-                to.order > from.order -> Motion.push(still)
-                else -> Motion.pop(still)
+        for (scene in alive.toList()) key(scene) {
+            val shared = transition.createChildTransition(label = "screen") { if (it == scene) EnterExitState.Visible else EnterExitState.PostExit }
+            val morph = remember(shared) { Morph(this@SharedTransitionLayout, shared) { scene == trail.scene() || scene == transition.currentState || scene == transition.targetState } }
+            val aside = transition.animateFloat({ tween(length(initialState, targetState), easing = Motion.Settle) }, "place") { scene.aside(it) }
+            val clear = transition.animateFloat({ tween(if (still) Motion.PRESS else if (targetState == scene) Motion.TAB else Motion.TAB / 2) }, "fade") {
+                if (it != scene && (Motion.still || it.tab != scene.tab)) 0f else 1f
             }
-        }) { scene ->
-            CompositionLocalProvider(LocalMorph provides Morph(this@SharedTransitionLayout, this)) {
+            val shown by rememberUpdatedState(scene in seen)
+            val open by rememberUpdatedState(front)
+            CompositionLocalProvider(LocalMorph provides morph, LocalFront provides remember { { open() && scene == trail.scene() } }) {
                 // The view behind is already the page's colour. A screen paints its own only while it moves over another.
                 val page = colors.page
-                Box(Modifier.fillMaxSize().inert { scene != trail.scene() }.drawBehind {
-                    if (transition.currentState != transition.targetState || transition.isRunning) drawRect(page)
-                }) { Screen(app, scene) }
+                Box(Modifier.zIndex(scene.order.toFloat()).layout { content, room ->
+                    if (!shown) layout(room.maxWidth, room.maxHeight) { }
+                    else content.measure(room).let { layout(it.width, it.height) { it.place(0, 0) } }
+                }.fillMaxSize().graphicsLayer { translationX = size.width * aside.value; alpha = clear.value }
+                    .inert { !open() || scene != trail.scene() }.drawBehind { if (moving) drawRect(page) }) { Screen(app, scene) }
             }
         }
     }
+}
+
+private fun length(from: Scene, to: Scene) = when {
+    Motion.still -> Motion.PRESS
+    from.tab != to.tab -> Motion.TAB
+    to.order > from.order -> Motion.PAGE_IN
+    else -> Motion.PAGE_OUT
 }
 
 @Composable private fun Screen(app: App, scene: Scene) {
@@ -247,7 +321,7 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     }
 
 /** A cover at full width on the night page. */
-@Composable private fun CoverPage(app: App) {
+@Composable private fun CoverPage(app: App, covered: () -> Boolean) {
     val wanted = app.cover
     var kept by remember { mutableStateOf(wanted) }
     if (wanted != null) kept = wanted
@@ -255,10 +329,13 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     AnimatedVisibility(wanted != null, enter = fadeIn(tween(Motion.STATE)) + if (still) EnterTransition.None else scaleIn(tween(Motion.PAGE_IN, easing = Motion.Settle), .92f),
         exit = fadeOut(tween(Motion.STATE)) + if (still) ExitTransition.None else scaleOut(tween(Motion.STATE), .95f)) {
         val (art, title, byline) = kept ?: return@AnimatedVisibility
-        val pull = remember { mutableFloatStateOf(0f) }
-        BackGesture(wanted != null, { if (!still) pull.floatValue = it }, { pull.floatValue = 0f }) { app.cover = null }
-        BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { val s = 1f - .1f * pull.floatValue; scaleX = s; scaleY = s }
-            .background(Night.page).safeDrawingPadding()) {
+        val scope = rememberCoroutineScope()
+        val pull = remember { Slide(0f, scope) }
+        Up(app.over, Layer.Cover)
+        BackGesture(true, { if (!still && app.cover != null) pull.set(it) }, { pull.to(0f) }) { app.cover = null }
+        // It takes every touch itself, so none reaches the rows and Play buttons behind the picture.
+        BoxWithConstraints(Modifier.fillMaxSize().inert { covered() || app.cover == null }.graphicsLayer { val s = 1f - .1f * pull.value; scaleX = s; scaleY = s }
+            .background(Night.page).pointerInput(Unit) { detectTapGestures { } }.semantics { paneTitle = "Cover" }.safeDrawingPadding()) {
             // A short window gives up some of the picture, so its name and Close keep their room.
             val side = minOf(maxWidth, maxHeight - 200.dp)
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {

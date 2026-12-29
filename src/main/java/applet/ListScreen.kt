@@ -8,7 +8,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -34,24 +33,21 @@ private val openToGuests = setOf("genre", "concerts")
     if (picked.on) BackHandler(true, picked::clear)
     // A search inside a playlist has the screen to itself, with only the name above it.
     val seeking = playable && view.searching
-    fun stopSeeking() { view.searching = false; view.term = ""; view.scroll.requestScrollToItem(0) }
-    if (seeking) BackHandler(true, ::stopSeeking)
+    fun stopSeeking() { view.unseek(); view.scroll.requestScrollToItem(0) }
+    if (view.searching) BackHandler(true, ::stopSeeking)
     Column(Modifier.fillMaxSize()) {
         val plain = !playable && !person
         ScrollHeader(view.scroll, if (picked.on) "${picked.paths.size} selected" else title,
             { if (picked.on) picked.clear() else if (seeking) stopSeeking() else app.back() }, always = picked.on || plain || seeking, cross = picked.on) {
             if (!rows.isNullOrEmpty() && !picked.on && !seeking) IconButton(Icon.Search, "Find in this list", chosen = view.searching) {
-                view.searching = !view.searching; view.term = ""
+                if (view.searching) view.unseek() else view.seek()
                 if (playable) { view.kind = ""; view.scroll.requestScrollToItem(0) }
             }
         }
         if (locked) return@Column Empty("Log in to open this", "Spotify shows this list to signed-in listeners.",
             action = "Log in", second = "See it on Spotify", other = { app.visit(path) }) { app.host.login() }
-        if (view.searching) {
-            val focus = remember { FocusRequester() }
-            LaunchedEffect(Unit) { if (view.term.isEmpty()) focus.requestFocus() }
-            Field(view.term, "Name, artist or album", Modifier.padding(horizontal = Gutter, vertical = 8.dp), focus = focus) { view.term = it }
-        }
+        if (view.searching) Field(view.term, "Name, artist or album", Modifier.padding(horizontal = Gutter, vertical = 8.dp),
+            auto = view.eager, settled = { view.eager = false }) { view.term = it }
         val all = rows.orEmpty()
         val shown = remember(all, view.term, view.kind, view.order, view.place, view.date) { arrange(all, view) }
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {

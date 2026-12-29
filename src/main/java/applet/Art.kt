@@ -16,7 +16,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,7 +41,7 @@ private val ArtPalettes = listOf(
 private fun motifFor(name: String): String {
     val n = name.lowercase()
     return when {
-        "podcast" in n -> "rings"
+        "podcast" in n || "episodes" in n -> "rings"
         "audiobook" in n || "book" in n -> "bottle"
         "live" in n || "event" in n || "concert" in n -> "bars"
         "workout" in n || "energy" in n -> "bars"
@@ -48,7 +50,7 @@ private fun motifFor(name: String): String {
         "focus" in n || "folk" in n || "acoustic" in n -> "peaks"
         "indie" in n || "jazz" in n -> "arch"
         "sleep" in n || "ambient" in n || "chill" in n -> "dunes"
-        "music" in n -> "waves"
+        "music" in n || "liked songs" in n -> "waves"
         else -> listOf("waves", "rings", "flower", "sunrise", "peaks", "arch", "dunes", "bars")[
             (name.hashCode() and 0x7fffffff) % 8]
     }
@@ -167,6 +169,28 @@ private fun DrawScope.drawArch(c: List<Color>) {
                 "dunes" -> drawDunes(palette)
                 else -> drawWaves(palette)
             }
+        }
+    }
+}
+
+/** The ribbons over a Blend: start, bend and middle height of each on a 200-wide square, its colour and its width. */
+private val ribbons = listOf(
+    listOf(4f, -21f, 0f, 1f, 8f), listOf(28f, -8f, 24f, 2f, 7f), listOf(52f, 34f, 48f, 3f, 9f), listOf(76f, 52f, 72f, 4f, 10f), listOf(100f, 75f, 96f, 1f, 13f),
+    listOf(124f, 89f, 120f, 2f, 5f), listOf(148f, 119f, 144f, 3f, 10f), listOf(172f, 137f, 168f, 4f, 5f), listOf(196f, 159f, 192f, 1f, 12f),
+)
+private val ribbonColors = listOf(Color(0xfff6ebe0), Color(0xffeba985), Color(0xffd8673f), Color(0xffa0322f), Color(0xff4e1430))
+
+@Composable internal fun Ribbons(modifier: Modifier) = Canvas(modifier) {
+    val side = maxOf(size.width, size.height)
+    val unit = side / 200f
+    clipRect {
+        translate((size.width - side) / 2, (size.height - side) / 2) {
+            drawRect(Brush.verticalGradient(ribbonColors.take(2), 0f, side), size = Size(side, side))
+            for ((from, bend, middle, color, width) in ribbons) drawPath(Path().apply {
+                moveTo(0f, from * unit)
+                quadraticTo(50 * unit, bend * unit, 100 * unit, middle * unit)
+                quadraticTo(150 * unit, (2 * middle - bend) * unit, side, middle * unit)
+            }, ribbonColors[color.toInt()], style = Stroke(width * unit))
         }
     }
 }

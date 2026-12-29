@@ -51,6 +51,7 @@ internal enum class Icon(private val line: String, private val solid: String = "
     Quote("M4 5h16v11.5h-9L6.5 20v-3.5H4zM8 9h8M8 12.5h5"),
     Chapters("M9 6h11M9 12h11M9 18h11M4.5 6h.1M4.5 12h.1M4.5 18h.1"),
     Info("M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16zM12 11v5M12 8v.1"),
+    Send("M20.5 3.5 3.5 10l7 3.5 3.5 7zM20.5 3.5l-10 10"),
     Share("M12 4v11M8 7.5 12 4l4 3.5M6 11v9h12v-9"),
     Link("M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"),
     Code("M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2.5v2.5H14zM20 14v6h-3"),

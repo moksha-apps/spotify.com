@@ -22,12 +22,13 @@ private const val UNPLAYED = "Oldest first, unplayed"
     val author = place.kind == "author"
     // A signed-in page also carries dates, lengths and how far each part was heard.
     val live = app.site.page(place.path).rows.orEmpty().filter { it.kind == "episode" || it.kind == "chapter" }
+    BackHandler(view.searching, view::unseek)
     Column(Modifier.fillMaxSize()) {
         ScrollHeader(scroll, place.title, { app.back() }) {
-            if (show != null) IconButton(Icon.Search, "Find in this list", chosen = view.searching) { view.searching = !view.searching; view.term = "" }
+            if (show != null) IconButton(Icon.Search, "Find in this list", chosen = view.searching) { if (view.searching) view.unseek() else view.seek() }
         }
         if (view.searching) Field(view.term, if (author) "Find a book" else if (place.book) "Find a chapter" else "Find an episode",
-            Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { view.term = it }
+            Modifier.padding(horizontal = Gutter, vertical = 8.dp), auto = view.eager, settled = { view.eager = false }) { view.term = it }
         if (place.failed && show == null && live.isEmpty()) return@Column Failed(app, place, if (place.book) "This book didn’t load" else "This show didn’t load")
         // Spotify gives the full length only of episodes nobody has started. The choice is offered when that tells some apart.
         val fresh = remember(show) { show?.episodes.orEmpty().filter { it.duration.isNotEmpty() }.mapTo(HashSet()) { "/episode/" + it.id } }
