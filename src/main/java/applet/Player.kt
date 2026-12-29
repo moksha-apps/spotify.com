@@ -122,7 +122,7 @@ internal class Player(private val client: Session, private val sound: Sound) {
     /** The player disappeared before the last change could be checked. */
     var unknown by mutableStateOf(false); private set
     /** Tells the person what a shuffle or repeat press did, once the site agrees. */
-    var said: (String) -> Unit = {}
+    var said: (text: String, action: String, act: () -> Unit) -> Unit = { _, _, _ -> }
     /** Runs a step on Spotify's page while it is covered and nothing else is moving it. */
     var unseen: suspend (suspend () -> Unit) -> Unit = {}
     /** Whether Spotify's page has proven the account the applet shows. */
@@ -270,8 +270,16 @@ internal class Player(private val client: Session, private val sound: Sound) {
                     uncertain = result == null || (result.generation == expected.generation && !result.confirms(action, expected))
                     if (!uncertain) awaiting = null
                     if (result != null && result.generation == expected.generation && result.confirms(action, expected)) when (action) {
-                        "Shuffle" -> said(if (result.shuffled) "Shuffle on" else "Shuffle off")
-                        "Repeat" -> said(when (result.repeats) { 0 -> "Repeat off"; 1 -> "Repeating everything"; else -> "Repeating this one" })
+                        "Shuffle" -> said(if (result.shuffled) "Shuffle on" else "Shuffle off", "") {}
+                        "Repeat" -> {
+                            // The offer stands for the setting it was made about, and for no later one.
+                            val next = { if (confirmed?.repeat == result.repeat) send("Repeat", result) }
+                            when (result.repeats) {
+                                0 -> said("Repeat off", "") {}
+                                1 -> said("Repeating everything", "Repeat one", next)
+                                else -> said("Repeating this one", "Turn off", next)
+                            }
+                        }
                     }
                 }
                 emptyReads = if (result == null) emptyReads + 1 else 0

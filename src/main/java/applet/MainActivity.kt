@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
         override fun website(page: PlayerPage?, title: String, detail: String) = visit(page, title, detail)
         override fun outside(link: Outside) = leave(link)
         override fun login() = logIn()
+        override val sleep get() = if (minutesLeft == 0) 0 else chosenMinutes
         override fun timer(minutes: Int) = setTimer(minutes)
         override fun permit(done: () -> Unit) = askProtected(done)
         override fun restart() = startOver()
@@ -203,6 +204,7 @@ class MainActivity : ComponentActivity() {
         if (signal.context != "main") return
         websiteVisible = signal.visible
         app.stage.visible = signal.visible
+        if (signal.visible) app.strayed()
         seen = true
         if (signal.visible) {
             app.search.siteOpened()
@@ -491,10 +493,12 @@ class MainActivity : ComponentActivity() {
 
     private var timerJob: Job? = null
     private var minutesLeft by mutableIntStateOf(0)
+    private var chosenMinutes by mutableIntStateOf(0)
 
     private fun setTimer(minutes: Int) {
         timerJob?.cancel()
         minutesLeft = minutes
+        chosenMinutes = minutes
         val client = session ?: return
         if (minutes == END) { timerJob = scope.launch { untilEnd(client); minutesLeft = 0; app?.sound?.stop() }; return }
         if (minutes <= 0) return

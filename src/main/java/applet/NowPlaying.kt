@@ -51,6 +51,12 @@ internal class PlayerActions(
     val again: (() -> Unit)? = null,
     /** Opens the page of the episode that is playing, with its chapters and transcript. */
     val notes: ((TransportState) -> Unit)? = null,
+    /** What kind of thing didn't start, for [again]. Empty for a whole list. */
+    val missed: String = "",
+    /** The kind and name of the list a song plays from, when that is certain. */
+    val from: (TransportState) -> Pair<String, String>? = { null },
+    /** The sleep timer's choice in minutes, [END], or 0. */
+    val sleep: Int = 0,
 )
 
 /** How far the full player is open, from 0 (a bar above the tabs) to 1. One value moves everything. */
@@ -204,9 +210,10 @@ internal class PlayerDoor(scope: CoroutineScope) {
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(Icon.Down, "Close the player", tint = Night.text, action = door::lower)
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (now.episode) "Playing an episode" else "Playing a song", style = small(Night.muted))
-                    Text(player.devices.output.title.takeIf { player.devices.output == Output.Here } ?: "On this phone",
-                        style = small(Night.text, FontWeight.Bold))
+                    val from = actions.from(now)
+                    Text(if (from != null) "Playing from ${from.first}" else if (now.episode) "Playing an episode" else "Playing a song", style = small(Night.muted))
+                    Text(from?.second ?: player.devices.output.title.takeIf { player.devices.output == Output.Here } ?: "On this phone",
+                        style = small(Night.text, FontWeight.Bold), maxLines = 1)
                 }
                 IconButton(Icon.More, "More for ${now.title}", tint = Night.text) { actions.about(now) }
             }
@@ -329,9 +336,9 @@ internal class PlayerDoor(scope: CoroutineScope) {
     val now = player.now
     val again = actions.again
     if (again != null && !actions.quiet) return Column(Modifier.fillMaxWidth().padding(top = 16.dp).border(1.dp, Night.line, colors.shape).padding(start = 14.dp, top = 12.dp)) {
-        Text("What you chose didn’t start.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, small(Night.text))
+        Text(if (actions.missed.isEmpty()) "What you chose didn’t start." else "This ${actions.missed} didn’t start.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, small(Night.text))
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            for ((name, act) in listOf("Try again" to again, "See original" to actions.site))
+            for ((name, act) in listOf("Try again" to again, "See original page" to actions.site))
                 Box(Modifier.press(null, action = act).heightIn(min = 48.dp), Alignment.Center) { Text(name, style = small(Night.accent, FontWeight.Bold)) }
         }
     }
@@ -354,18 +361,24 @@ internal class PlayerDoor(scope: CoroutineScope) {
 internal fun speedSheet(over: Overlay, player: Player) = over.open("Speed") {
     val now = player.now
     if (now == null) Note("Nothing is playing.", Modifier.padding(Gutter))
-    else for (speed in now.speeds.sortedBy { it.toDoubleOrNull() ?: 0.0 })
-        RadioRow("$speed×", speed == now.rate) { if (speed != now.rate) player.send("Speed:$speed", now); over.close() }
+    else Column(Modifier.padding(Gutter), Arrangement.spacedBy(16.dp)) {
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(4.dp)) {
+            for (speed in now.speeds.sortedBy { it.toDoubleOrNull() ?: 0.0 })
+                Chip("$speed×", speed == now.rate) { if (speed != now.rate) player.send("Speed:$speed", now) }
+        }
+        Button("Done", Modifier.fillMaxWidth(), action = over::close)
+    }
 }
 
 internal fun sleepSheet(over: Overlay, actions: PlayerActions) = over.open("Stop playing in") {
     val now = LocalPlayer.current?.now
     fun set(minutes: Int, said: String) { actions.timer(minutes); over.close(); over.say(said, "Undo") { actions.timer(0) } }
     if (actions.stops.isNotEmpty()) MenuRow("Turn off", icon = Icon.Close, note = "Stops ${actions.stops}") { actions.timer(0); over.close() }
-    for (minutes in listOf(5, 10, 15, 30, 45, 60)) MenuRow(if (minutes == 60) "1 hour" else "$minutes minutes") {
+    for (minutes in listOf(5, 10, 15, 30, 45, 60)) RadioRow(if (minutes == 60) "1 hour" else "$minutes minutes", actions.sleep == minutes) {
         set(minutes, "Playback stops in " + if (minutes == 60) "1 hour" else "$minutes minutes")
     }
-    if (now != null) MenuRow(if (now.episode) "End of episode" else "End of song") {
+    if (now != null) RadioRow(if (now.episode) "End of episode" else "End of song", actions.sleep == END) {
         set(END, if (now.episode) "Playback stops when this episode ends" else "Playback stops when this song ends")
     }
     Text("It pauses this phone only. Leaving the applet cancels the timer and pauses playback.",

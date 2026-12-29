@@ -13,6 +13,8 @@ internal interface Host {
     val visited: Boolean
     /** When the sleep timer stops playback, such as "in 12 min", or nothing while it is off. */
     val stops: String
+    /** The sleep timer's choice, in minutes or [END], or 0 while it is off. */
+    val sleep: Int
     /** The profiles that can be opened. */
     val profiles: List<Int>
     val profile: Int
@@ -57,6 +59,29 @@ internal class App(
     /** The page or row that was asked to play and has not started yet. */
     var starting by mutableStateOf<String?>(null); private set
 
+    /** The list the last press started: its address, its name, and the songs its public page named. */
+    private var from by mutableStateOf<Triple<String, String, Set<String>>?>(null)
+
+    /** The person had Spotify's page in front, where anything else may have been started. */
+    fun strayed() { from = null }
+
+    /** The kind and name of the list [now] plays from. Spotify goes on past the end of a list, so only its own songs count. */
+    fun source(now: TransportState): Pair<String, String>? {
+        val (path, title, listed) = from ?: return null
+        val item = (if (now.episode) "/episode/" else "/track/") + now.item
+        if (item !in listed && site.page(path).rows.orEmpty().none { it.path == item }) return null
+        val kind = path.removePrefix("/").substringBefore('/')
+        return when (kind) { "show" -> "podcast"; "collection" -> "playlist"; else -> kind } to title
+    }
+
+    private fun list(path: String): Triple<String, String, Set<String>>? {
+        val place = trail.top?.takeIf { it.path == path && !single(path) } ?: return null
+        val title = place.title.ifBlank { site.page(path).rows?.firstOrNull()?.heading.orEmpty() }
+        val songs = place.album?.tracks.orEmpty().map { "/track/" + it.id } + place.artist?.popular.orEmpty().map { "/track/" + it.id } +
+            place.show?.episodes.orEmpty().map { "/episode/" + it.id }
+        return if (title.isBlank()) null else Triple(path, title, songs.toSet())
+    }
+
     /** How often the open tab was chosen again, which takes its list back to the top. */
     var risen by mutableIntStateOf(0); private set
 
@@ -87,6 +112,7 @@ internal class App(
             // What already plays has its own proof on its own page, so moving through the lists costs it nothing.
             if (gone || site.checking) sound.stop() else if (!site.moving) sound.cancel()
             if (gone) {
+                from = null
                 permit = null
                 hidden = null
                 trail.clear()
@@ -216,6 +242,9 @@ internal class App(
     /** What was asked for last and didn't start, for the player to say. */
     private var stuck by mutableStateOf<Wish?>(null)
 
+    /** "song" or "episode" when one of those didn't start, and nothing for a whole list. */
+    val missed get() = stuck?.let { val path = it.item ?: it.path; if (path.startsWith("/track/")) "song" else if (path.startsWith("/episode/")) "episode" else "" }.orEmpty()
+
     /** Asks again for what didn't start, while the same account is here. */
     val again: (() -> Unit)? get() = stuck?.takeIf { due(it) && !sound.pending }?.let { { begin(it) } }
 
@@ -223,9 +252,11 @@ internal class App(
         if (!ready(wish.owner) { begin(wish) }) return
         stuck = null
         val (path, item) = wish.path to wish.item
+        from = null
+        val list = list(path)
         sound.play((item ?: path).takeIf(::single)?.substringAfterLast('/'), { !away && due(wish) }) { press, clean ->
             val end = stage.start(path, item, wish.owner, press, clean)
-            if (press.live) finish(end, wish)
+            if (press.live) { finish(end, wish); if (end == Start.Playing) from = list }
             end == Start.Playing || end == Start.Alone
         }
         if (sound.pending) starting = item ?: path
@@ -238,6 +269,7 @@ internal class App(
         if (!ready(owner) { resume(state) }) return
         stuck = null
         sound.play(state.item, { !away && due(wish) }) { press, clean ->
+            if (!clean) from = null
             val end = if (clean) stage.resume(state, owner, press) else stage.start(wish.path, null, owner, press, false)
             if (press.live) finish(end, wish)
             end == Start.Playing || end == Start.Alone
@@ -327,7 +359,7 @@ internal fun pageFor(path: String): PlayerPage = if (path in destinations) Playe
 internal val LocalApp = staticCompositionLocalOf<App> { error("No session") }
 
 internal fun App.playerActions(raise: () -> Unit = {}, lower: () -> Unit = {}): PlayerActions = PlayerActions(host.stops, host::timer, sound.chosen && sound.silent, { sound.choose(false) },
-    site = { host.website() }, queue = { lower(); open("/queue", "Queue") }, again = again,
+    site = { host.website() }, queue = { lower(); open("/queue", "Queue") }, again = again, missed = missed, from = ::source, sleep = host.sleep,
     notes = { now -> lower(); open("/episode/${now.item}", now.title) },
     about = { now ->
         val id = site.track
