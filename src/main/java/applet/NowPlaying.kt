@@ -1,9 +1,9 @@
 package applet
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -39,7 +39,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 
 /** The sleep timer choice that waits for the song or episode instead of a clock. */
 internal const val END = -1
@@ -51,8 +50,10 @@ internal class PlayerActions(
 )
 
 /** How far the full player is open, from 0 (a bar above the tabs) to 1. One value moves everything. */
-internal class PlayerDoor(private val scope: CoroutineScope) {
-    val open = Animatable(0f)
+internal class PlayerDoor(scope: CoroutineScope) {
+    val open = Slide(0f, scope)
+    /** Nothing plays, so there is nothing to open. */
+    var empty = false
     var tall by mutableIntStateOf(1)
     var small by mutableStateOf(Rect.Zero)
     var large by mutableStateOf(Rect.Zero)
@@ -60,13 +61,12 @@ internal class PlayerDoor(private val scope: CoroutineScope) {
     val full by derivedStateOf { open.value > .5f }
     val between by derivedStateOf { open.value > 0f && open.value < 1f }
 
-    fun raise() { scope.launch { open.animateTo(1f, Motion.follow()) } }
-    fun lower() { scope.launch { open.animateTo(0f, Motion.follow()) } }
-    fun drag(by: Float) { scope.launch { open.snapTo((open.value - by / tall).coerceIn(0f, 1f)) } }
-    fun set(value: Float) { scope.launch { open.snapTo(value) } }
+    fun raise() = open.to(if (empty) 0f else 1f)
+    fun lower() = open.to(0f)
+    fun drag(by: Float) { if (!empty) open.set(open.value - by / tall) }
     fun release(speed: Float) {
-        val up = if (kotlin.math.abs(speed) > 900f) speed < 0 else open.value > .5f
-        scope.launch { open.animateTo(if (up) 1f else 0f, Motion.follow(), initialVelocity = -speed / tall) }
+        val up = !empty && if (kotlin.math.abs(speed) > 900f) speed < 0 else open.value > .5f
+        open.to(if (up) 1f else 0f, speed = -speed / tall)
     }
 }
 
@@ -85,7 +85,7 @@ internal class PlayerDoor(private val scope: CoroutineScope) {
     if (now == null && !elsewhere && !visited && !player.unknown) return
     Column(Modifier.fillMaxWidth().background(Night.page)) {
         val moved = animateFloatAsState(if (now == null) 0f else now.at / now.length.toFloat(),
-            tween(if (now?.playing == true) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
+            if (reducedMotion()) snap() else tween(if (now?.playing == true) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
         if (now != null) Canvas(Modifier.fillMaxWidth().height(3.dp)) {
             drawRect(Night.line); drawRect(Night.accent, size = Size(size.width * moved.value, size.height))
         }
@@ -127,12 +127,13 @@ internal class PlayerDoor(private val scope: CoroutineScope) {
     val latest = player.now
     var kept by remember { mutableStateOf(latest) }
     if (latest != null) kept = latest
+    SideEffect { door.empty = latest == null }
     LaunchedEffect(latest == null) { if (latest == null && !door.shut) door.lower() }
     val still = reducedMotion()
     Box(Modifier.fillMaxSize().onSizeChanged { door.tall = it.height.coerceAtLeast(1) }) {
         val now = kept
         if (door.shut || now == null) return@Box
-        BackGesture(true, { if (!still) door.set(1f - it * .25f) }, door::raise, door::lower)
+        BackGesture(true, { if (!still) door.open.set(1f - it * .25f) }, door::raise, door::lower)
         Box(Modifier.fillMaxSize().graphicsLayer {
             if (still) alpha = door.open.value else translationY = size.height * (1f - door.open.value)
         }.background(Night.page).pointerInput(Unit) { detectTapGestures { } }
@@ -224,11 +225,11 @@ internal class PlayerDoor(private val scope: CoroutineScope) {
 /** A bar with a square handle. It follows the finger and only asks the site to move on release. */
 @Composable private fun Timeline(now: TransportState, enabled: Boolean, scrub: Float?, drag: (Float?) -> Unit, seek: (Int) -> Unit) {
     val moved = animateFloatAsState(now.at / now.length.toFloat(),
-        tween(if (now.playing) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
+        if (reducedMotion()) snap() else tween(if (now.playing) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
     val held by rememberUpdatedState(scrub)
     val length by rememberUpdatedState(now.length)
     val haptic = LocalHapticFeedback.current
-    val grow = animateFloatAsState(if (scrub == null) 1f else 1.5f, Motion.state(), label = "handle")
+    val grow = animateFloatAsState(if (scrub == null) 1f else 1.5f, Motion.move(), label = "handle")
     fun commit(at: Float) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); seek((at * length).toInt().coerceIn(0, length - 1)) }
     Column(Modifier.padding(top = 14.dp)) {
         Canvas(Modifier.fillMaxWidth().height(44.dp).semantics {
@@ -316,7 +317,7 @@ internal fun sleepSheet(over: Overlay, actions: PlayerActions) = over.open("Slee
 internal fun deviceSheet(over: Overlay, player: Player, actions: PlayerActions) = over.open("Play on") {
     val output = player.devices.output
     MenuRow(if (output == Output.Here) "This phone" else output.title, icon = if (output == Output.Here) Icon.Phone else Icon.Speaker,
-        note = output.detail, trailing = { if (output.allowsClock && player.now?.playing == true) Playing(true, colors.accent) })
+        note = output.detail, trailing = { if (output.allowsClock && player.sounding) Playing(true, colors.accent) })
     if (player.devices.hint.isNotEmpty()) Text(player.devices.hint, Modifier.padding(Gutter), small())
     MenuRow("Choose a device on Spotify’s page", icon = Icon.Out, line = false) { over.close(); actions.site() }
 }

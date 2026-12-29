@@ -166,7 +166,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
                         val top = rows.firstOrNull() ?: return@collectLatest
                         val said = top.optString("landing")
                         notice = said.takeIf { it == "cookies" || (it == "offer" && site.account != Account.Member) }.orEmpty()
-                        if (site.account == Account.Guest) site.take(rows)
+                        if (site.account == Account.Guest) site.take(rows) { site.account == Account.Guest }
                         else if (said == "guest" || said == "expired") {
                             // The page can draw its signed-out header for a moment while it loads.
                             delay(2500)

@@ -84,9 +84,9 @@ import kotlinx.coroutines.launch
             }
             items(keyed(rows), key = { it.first }, contentType = { "row" }) { (_, row) ->
                 // The page already names the show, so each episode says when it came out and how long it is.
-                if (row.kind == "episode" && row.byline.isNotEmpty()) return@items EpisodeRow(app, row, place, Modifier.animateItem(fadeInSpec = null))
+                if (row.kind == "episode" && row.byline.isNotEmpty()) return@items EpisodeRow(app, row, place, glide())
                 val item = if (row.kind != "episode") row else row.copy(creator = listOf(shortDate(row.date), row.duration).filter { it.isNotBlank() }.joinToString(" · "))
-                ItemRow(app, item, place.path.takeIf { !author }, Modifier.animateItem(fadeInSpec = null), compact = place.book && !author,
+                ItemRow(app, item, place.path.takeIf { !author }, glide(), compact = place.book && !author,
                     trailing = if (item.kind != "episode") null else ({
                         IconButton(if (app.sounding(item.path)) Icon.Pause else Icon.Play, "Play ${item.title}", tint = colors.accent) { app.play(place.path, item.path) }
                     }))
@@ -145,7 +145,7 @@ import kotlinx.coroutines.launch
     var term by remember(place) { mutableStateOf("") }
     var tab by remember(place) { mutableStateOf("Description") }
     val titled by remember { derivedStateOf { place.scroll.firstVisibleItemIndex > 0 } }
-    val playing = app.sounding(place.path) || (app.player.now?.playing == true && app.player.now?.title == place.title)
+    val playing = app.sounding(place.path) || (app.player.sounding && app.player.now?.title == place.title)
     Column(Modifier.fillMaxSize()) {
         PageHeader(if (titled) place.title else "", { app.back() }, line = titled)
         if (place.failed && notes == null) return@Column Failed(app, place, "This episode didn’t load")

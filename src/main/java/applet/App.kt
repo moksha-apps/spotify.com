@@ -71,6 +71,7 @@ internal class App(
     init {
         actions.queue = { open("/queue", "Queue") }
         actions.elsewhere = ::elsewhere
+        site.needed = { trail.paths + listOfNotNull(actions.subject) }
         player.said = over::say
         player.pausing = { halt().also { if (it) stage.hold() } }
         player.resuming = stage::release
@@ -148,7 +149,7 @@ internal class App(
     }
 
     fun loading(path: String) = starting == path
-    fun sounding(path: String) = player.now?.playing == true && site.track != null && path == "/track/" + site.track
+    fun sounding(path: String) = player.sounding && site.track != null && path == "/track/" + site.track
 
     fun play(path: String, item: String? = null) {
         if (!member) return needAccount("Log in to listen", "Spotify plays music for signed-in listeners. You can still look around.")

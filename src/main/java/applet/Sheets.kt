@@ -1,7 +1,8 @@
 package applet
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -22,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -30,6 +32,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.*
@@ -39,7 +43,6 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 internal class Message(val text: String, val action: String, val act: () -> Unit)
 internal class Question(
@@ -71,32 +74,43 @@ internal val LocalOverlay = staticCompositionLocalOf { Overlay() }
 
 /** Draws the sheet and the question. Keep it last in the window, above the player. */
 @Composable internal fun Overlays(over: Overlay) {
-    SheetHost(over.sheet, over::close)
+    SheetHost(over)
     QuestionHost(over)
 }
 
-@Composable private fun SheetHost(wanted: Overlay.Sheet?, close: () -> Unit) {
+/** Takes no touch, key or spoken action once [gone] is true, even from a finger that is already down. */
+private fun Modifier.inert(gone: () -> Boolean) = composed {
+    val block = pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).let { event -> if (gone()) event.changes.forEach { it.consume() } }
+        }
+    }.onPreviewKeyEvent { gone() }
+    if (gone()) block.clearAndSetSemantics { } else block
+}
+
+@Composable private fun SheetHost(over: Overlay) {
+    val wanted = over.sheet
+    val close = over::close
     var shown by remember { mutableStateOf(wanted) }
-    val away = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
+    // 0 is open and 1 is out of sight.
+    val away = remember { Slide(1f, scope) }
+    val still = reducedMotion()
     var tall by remember { mutableIntStateOf(1) }
     val scroll = remember(shown) { androidx.compose.foundation.ScrollState(0) }
     LaunchedEffect(wanted) {
         if (wanted != null) {
             shown = wanted
-            away.animateTo(0f, tween(Motion.SHEET_IN, easing = Motion.Settle))
-        } else if (shown != null) {
-            away.animateTo(1f, tween(Motion.SHEET_OUT, easing = Motion.Leave))
-            shown = null
-        }
+            away.to(0f, tween(Motion.SHEET_IN, easing = Motion.Settle))
+        } else if (shown != null) away.to(1f, tween(Motion.SHEET_OUT, easing = Motion.Leave)) { shown = null }
     }
     val sheet = shown ?: return
     BackHandler(wanted != null, close)
-    fun release(speed: Float) = scope.launch {
-        if (away.value > .35f || speed > 1400f) close()
-        else away.animateTo(0f, Motion.follow(), initialVelocity = speed / tall)
+    fun release(speed: Float) {
+        if (over.sheet == null) return
+        if (away.value > .35f || speed > 1400f) close() else away.to(0f, speed = speed / tall)
     }
-    fun drag(by: Float) = scope.launch { away.snapTo((away.value + by / tall).coerceIn(0f, 1f)) }
+    fun drag(by: Float) { if (over.sheet != null) away.set(away.value + by / tall) }
     // A list inside the sheet scrolls first. Pulled past its top, the sheet follows the finger.
     val nested = remember(sheet) { object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
@@ -106,13 +120,13 @@ internal val LocalOverlay = staticCompositionLocalOf { Overlay() }
         override suspend fun onPreFling(available: Velocity): Velocity =
             if (away.value > 0f) { release(available.y); available } else Velocity.Zero
     } }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().inert { over.sheet == null }) {
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * (1f - away.value)) }
             .pointerInput(Unit) { detectTapGestures { close() } }
             .semantics { contentDescription = "Close"; role = Role.Button; onClick { close(); true } })
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().widthIn(max = 560.dp)
             .padding(top = 48.dp).statusBarsPadding().onSizeChanged { tall = it.height.coerceAtLeast(1) }
-            .graphicsLayer { translationY = tall * away.value }
+            .graphicsLayer { if (still) alpha = 1f - away.value else translationY = tall * away.value }
             .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).background(colors.bar)
             .pointerInput(Unit) { detectTapGestures { } }.semantics { paneTitle = sheet.title.ifEmpty { "Menu" } }
             .imePadding().navigationBarsPadding()) {
@@ -122,7 +136,7 @@ internal val LocalOverlay = staticCompositionLocalOf { Overlay() }
                 if (sheet.title.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 8.dp).hairline(colors.hairline)
                     .heightIn(min = 48.dp).padding(start = Gutter, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(sheet.title, Modifier.weight(1f).semantics { heading() },
-                        TextStyle(colors.ink, 17.sp, FontWeight.Bold, lineHeight = 22.sp), maxLines = 2)
+                        TextStyle(colors.ink, 17.sp, FontWeight.Bold, lineHeight = 22.sp), maxLines = 4)
                     IconButton(Icon.Close, "Close", tint = colors.muted, size = 20.dp, action = close)
                 } else Spacer(Modifier.height(16.dp))
             }
@@ -139,10 +153,14 @@ internal val LocalOverlay = staticCompositionLocalOf { Overlay() }
     if (!state.currentState && !state.targetState) return
     val asked = shown ?: return
     BackHandler(state.targetState, over::answer)
+    val still = reducedMotion()
+    // Only the question still being asked can be answered, and only once.
+    fun answer(then: () -> Unit = {}) { if (over.question === asked) { over.answer(); then() } }
     AnimatedVisibility(state, enter = fadeIn(Motion.state()), exit = fadeOut(tween(Motion.PRESS))) {
-        Box(Modifier.fillMaxSize().background(Color(0x801e1419)).pointerInput(Unit) { detectTapGestures { over.answer() } }
+        Box(Modifier.fillMaxSize().inert { over.question == null }.background(Color(0x801e1419)).pointerInput(Unit) { detectTapGestures { over.answer() } }
             .safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
-            Column(Modifier.animateEnterExit(scaleIn(Motion.state(), .94f), scaleOut(tween(Motion.PRESS), .97f))
+            Column(Modifier.animateEnterExit(if (still) EnterTransition.None else scaleIn(Motion.state(), .94f),
+                    if (still) ExitTransition.None else scaleOut(tween(Motion.PRESS), .97f))
                 .widthIn(max = 342.dp).fillMaxWidth().background(colors.bar, colors.shape)
                 .pointerInput(Unit) { detectTapGestures { } }.semantics { paneTitle = asked.title }
                 .verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -150,9 +168,9 @@ internal val LocalOverlay = staticCompositionLocalOf { Overlay() }
                 Text(asked.note, Modifier.padding(top = 8.dp, bottom = 18.dp), body(colors.muted))
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp, Alignment.End), Arrangement.spacedBy(6.dp)) {
-                    if (asked.no.isNotEmpty()) Button(asked.no, look = Look.Quiet, height = 44.dp) { over.answer(); asked.other() }
+                    if (asked.no.isNotEmpty()) Button(asked.no, look = Look.Quiet, height = 44.dp) { answer(asked.other) }
                     Button(asked.yes, look = if (asked.danger) Look.Danger else Look.Primary, height = 44.dp) {
-                        over.answer(); asked.act()
+                        answer(asked.act)
                     }
                 }
             }
@@ -166,15 +184,16 @@ internal val LocalOverlay = staticCompositionLocalOf { Overlay() }
     var shown by remember { mutableStateOf(now) }
     if (now != null) shown = now
     LaunchedEffect(now) { if (now != null) { delay(if (now.action.isEmpty()) 4_000 else 7_000); over.hush() } }
+    val still = reducedMotion()
     AnimatedVisibility(now != null, modifier,
-        enter = slideInVertically(tween(Motion.MESSAGE, easing = Motion.Settle)) { it / 2 } + fadeIn(tween(Motion.MESSAGE)),
-        exit = fadeOut(tween(Motion.PRESS)) + slideOutVertically(tween(Motion.STATE)) { it / 3 }) {
+        enter = fadeIn(tween(Motion.MESSAGE)) + if (still) EnterTransition.None else slideInVertically(tween(Motion.MESSAGE, easing = Motion.Settle)) { it / 2 },
+        exit = fadeOut(tween(Motion.PRESS)) + if (still) ExitTransition.None else slideOutVertically(tween(Motion.STATE)) { it / 3 }) {
         val said = shown ?: return@AnimatedVisibility
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).heightIn(min = 52.dp)
             .background(Color(0xff22100c), colors.shape).semantics { liveRegion = LiveRegionMode.Polite }
             .padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(said.text, Modifier.weight(1f).padding(vertical = 10.dp), body(Color.White))
-            if (said.action.isNotEmpty()) Box(Modifier.press(null) { over.hush(); said.act() }
+            if (said.action.isNotEmpty()) Box(Modifier.press(null) { if (over.message === said) { over.hush(); said.act() } }
                 .heightIn(min = 48.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                 Text(said.action, style = body(Night.accent, FontWeight.Bold))
             }

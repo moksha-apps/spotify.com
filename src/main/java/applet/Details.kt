@@ -84,7 +84,7 @@ import androidx.compose.ui.unit.sp
                             app.menu(Item(place.title, "album", place.path, art = art, creator = album?.artist ?: place.byline))
                         }
                     }) {
-                        val playing = selected != null && app.player.now?.playing == true
+                        val playing = selected != null && app.player.sounding
                         PlayButton(playing, if (playing) "Pause" else "Play ${place.title}", waiting = app.loading(place.path)) {
                             if (playing) app.player.send("Pause") else app.play(place.path)
                         }
@@ -107,8 +107,8 @@ import androidx.compose.ui.unit.sp
                 val path = "/track/" + track.id
                 val item = Item(track.name, "track", path, art = album.art, creator = track.artists, duration = track.duration,
                     explicit = track.explicit, unavailable = track.unavailable)
-                MediaRow(track.name, track.artists, Modifier.animateItem(fadeInSpec = null), art = null, number = track.number.ifBlank { (index + 1).toString() },
-                    explicit = track.explicit, current = selected?.original == index, playing = app.player.now?.playing == true,
+                MediaRow(track.name, track.artists, glide(), art = null, number = track.number.ifBlank { (index + 1).toString() },
+                    explicit = track.explicit, current = selected?.original == index, playing = app.player.sounding,
                     enabled = !track.unavailable, saved = app.actions.saved(path) == true,
                     trailing = { if (track.duration.isNotBlank()) Text(track.duration, style = mono()) },
                     menu = { app.menu(item, place.path, track.credits) }) { app.open(item, place.path) }

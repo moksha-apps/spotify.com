@@ -71,7 +71,7 @@ internal fun Modifier.hairline(color: Color, top: Boolean = false) = drawBehind 
     val first = remember { booleanArrayOf(true) }
     val scale = remember { Animatable(1f) }
     LaunchedEffect(saved) {
-        if (first[0]) first[0] = false else { scale.snapTo(.7f); scale.animateTo(1f, Motion.pop()) }
+        if (first[0]) first[0] = false else if (!Motion.still) { scale.snapTo(.7f); scale.animateTo(1f, Motion.pop()) }
     }
     IconButton(if (saved) Icon.Check else Icon.Plus, label,
         Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value },
@@ -166,7 +166,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     val at = rememberLazyListState()
     val chosen = options.indexOf(choice)
     LaunchedEffect(chosen) {
-        if (chosen >= 0 && at.layoutInfo.visibleItemsInfo.none { it.index == chosen }) at.animateScrollToItem(chosen)
+        if (chosen >= 0 && at.layoutInfo.visibleItemsInfo.none { it.index == chosen }) at.reach(chosen)
     }
     LazyRow(state = at, contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(options, key = { it }) { label -> Chip(label, label == choice) { select(label) } }
@@ -180,9 +180,9 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     val accent = if (night) Night.accent else colors.accent
     val line = if (night) Night.line else colors.hairline
     val spot = spots[choice]
-    val left = animateFloatAsState((spot?.first ?: 0).toFloat(), Motion.state(), label = "tab")
-    val wide = animateFloatAsState((spot?.second ?: 0).toFloat(), Motion.state(), label = "tab")
-    LaunchedEffect(spot) { if (spot != null) at.animateScrollTo((spot.first - 48).coerceAtLeast(0)) }
+    val left = animateFloatAsState((spot?.first ?: 0).toFloat(), Motion.move(), label = "tab")
+    val wide = animateFloatAsState((spot?.second ?: 0).toFloat(), Motion.move(), label = "tab")
+    LaunchedEffect(spot) { if (spot != null) at.reach((spot.first - 48).coerceAtLeast(0)) }
     Row(Modifier.fillMaxWidth().hairline(line).horizontalScroll(at).drawBehind {
         if (wide.value > 0) drawRect(accent, Offset(left.value, size.height - 2.dp.toPx()), Size(wide.value, 2.dp.toPx()))
     }.padding(horizontal = 6.dp)) {
@@ -269,7 +269,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
 }
 
 @Composable internal fun ProgressLine(amount: Float, modifier: Modifier = Modifier, fill: Color = colors.accent, back: Color = colors.fog) {
-    val shown = animateFloatAsState(amount.coerceIn(0f, 1f), Motion.state(), label = "progress")
+    val shown = animateFloatAsState(amount.coerceIn(0f, 1f), Motion.move(), label = "progress")
     Canvas(modifier.fillMaxWidth().height(3.dp).semantics {
         progressBarRangeInfo = ProgressBarRangeInfo(amount.coerceIn(0f, 1f), 0f..1f)
     }) { drawRect(back); drawRect(fill, size = Size(size.width * shown.value, size.height)) }
@@ -306,7 +306,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
 }
 
 @Composable private fun Switch(on: Boolean) {
-    val at = animateFloatAsState(if (on) 1f else 0f, Motion.state(), label = "switch")
+    val at = animateFloatAsState(if (on) 1f else 0f, Motion.move(), label = "switch")
     val fill by animateColorAsState(if (on) colors.accent else colors.fog, Motion.state(), label = "switch")
     val knob = if (on) colors.onAccent else colors.muted
     Canvas(Modifier.size(46.dp, 26.dp).background(fill, colors.shape)) {
@@ -320,7 +320,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
         trailing = { Radio(chosen) }, action = select)
 
 @Composable internal fun Radio(chosen: Boolean) {
-    val at = animateFloatAsState(if (chosen) 1f else 0f, Motion.state(), label = "radio")
+    val at = animateFloatAsState(if (chosen) 1f else 0f, Motion.move(), label = "radio")
     val on = colors.accent; val off = colors.muted; val centre = colors.onAccent
     Canvas(Modifier.size(22.dp)) {
         drawCircle(off, 10.dp.toPx(), style = Stroke(1.5.dp.toPx()))
@@ -364,8 +364,8 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
 @Composable internal fun Banner(text: String?, icon: Icon = Icon.Info, action: String = "", act: () -> Unit = {}) {
     val shown = remember { mutableStateOf(text) }
     if (text != null) shown.value = text
-    AnimatedVisibility(text != null, enter = expandVertically(Motion.state()) + fadeIn(Motion.state()),
-        exit = shrinkVertically(Motion.state()) + fadeOut(Motion.state())) {
+    AnimatedVisibility(text != null, enter = expandVertically(Motion.move()) + fadeIn(Motion.state()),
+        exit = shrinkVertically(Motion.move()) + fadeOut(Motion.state())) {
         Row(Modifier.fillMaxWidth().background(colors.tile).hairline(colors.hairline).heightIn(min = 48.dp)
             .semantics { liveRegion = LiveRegionMode.Polite }.padding(start = Gutter, end = 6.dp),
             Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {

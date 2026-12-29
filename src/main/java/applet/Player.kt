@@ -124,6 +124,9 @@ internal class Player(private val client: Session) {
     var folded = false; private set
 
     val pending get() = asked != null
+    /** The clock ticks every second. These two change only with the song and with play and pause. */
+    val song by derivedStateOf { now?.item }
+    val sounding by derivedStateOf { now?.playing == true }
     val now: TransportState? get() = confirmed?.takeIf { ours() }?.let { state ->
         asked?.takeIf { it.second.generation == state.generation }?.let { state.hoped(it.first) } ?: state
     }

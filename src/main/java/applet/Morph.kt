@@ -33,6 +33,7 @@ internal fun Modifier.touched(app: App, item: Item, spot: String): Modifier =
     if (!item.travels) this else pointerInput(item.path, spot) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (app.touched.size > 100) app.touched.clear()
             app.touched[item.path] = spot
         }
     }

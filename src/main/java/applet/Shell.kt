@@ -3,6 +3,8 @@ package applet
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +22,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -28,9 +31,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 
 /** One screen as the shell sees it: a tab's root, or the place on top of it. */
-private data class Scene(val tab: Tab, val place: Place?, val depth: Int)
+private data class Scene(val tab: Tab, val place: Place?, val order: Int)
 
-private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(depth - 1), depth)
+private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).let { Scene(tab, it, it?.order ?: 0) }
 
 /** The whole signed-in applet: screens, tabs, the player and everything that opens over them. */
 @Composable internal fun Shell(app: App) {
@@ -60,7 +63,7 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
     val path = app.trail.top?.path
     val player = path !in setOf(SETTINGS, STORAGE, ABOUT)
     val tabs = player && path != "/queue"
-    val size = Motion.state<IntSize>()
+    val size = Motion.move<IntSize>()
     AnimatedVisibility(player, enter = expandVertically(size, Alignment.Top), exit = shrinkVertically(size, Alignment.Top)) {
         MiniPlayer(app.player, door, app.host.visited, app.playerActions(door::raise, door::lower))
     }
@@ -77,7 +80,7 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
         launch { app.actions.watch() }
         launch { app.player.run(lifecycle) }
     }
-    LaunchedEffect(app.risen) { if (app.risen > 0) app.trail.tab.path?.let { app.site.view(it).scroll.animateScrollToItem(0) } }
+    LaunchedEffect(app.risen) { if (app.risen > 0) app.trail.tab.path?.let { app.site.view(it).scroll.reach(0) } }
     SideEffect { app.player.muted = app.host.quiet }
     val path = app.actions.subject ?: app.trail.path
     val account = app.site.account
@@ -154,7 +157,7 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
             val from = initialState; val to = targetState
             when {
                 from.tab != to.tab -> Motion.tab(to.tab.ordinal > from.tab.ordinal, still)
-                to.depth > from.depth -> Motion.push(still)
+                to.order > from.order -> Motion.push(still)
                 else -> Motion.pop(still)
             }
         }) { scene ->
@@ -189,7 +192,7 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
 /** The selected mark is one line that glides between the four tabs. */
 @Composable private fun TabBar(app: App) {
     val now = app.trail.tab
-    val at = animateFloatAsState(now.ordinal.toFloat(), Motion.follow(), label = "tab")
+    val at = animateFloatAsState(now.ordinal.toFloat(), Motion.move(), label = "tab")
     val line = colors.line
     val mark = colors.accent
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -205,7 +208,10 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
             Column(Modifier.weight(1f).semantics { selected = on }.press(role = Role.Tab) { app.choose(tab) }
                 .heightIn(min = 56.dp).padding(top = 8.dp, bottom = 6.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Glyph(tab.icon, tint, wash = on)
-                Text(tab.label, Modifier.padding(top = 2.dp), TextStyle(tint, 11.sp, if (on) FontWeight.Bold else FontWeight.Medium), maxLines = 1)
+                // Four labels share the width, so the largest text sizes stop where a label would be cut.
+                BasicText(tab.label, Modifier.padding(horizontal = 2.dp).padding(top = 2.dp),
+                    TextStyle(tint, 11.sp, if (on) FontWeight.Bold else FontWeight.Medium, fontFamily = Sans, textAlign = TextAlign.Center),
+                    maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(6.sp, 11.sp, .25.sp))
             }
         }
     }

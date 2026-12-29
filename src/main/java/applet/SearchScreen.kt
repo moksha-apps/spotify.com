@@ -48,7 +48,7 @@ private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "
     LazyColumn(Modifier.weight(1f)) {
         if (search.recent.isNotEmpty()) item("title") { SectionTitle("Recent searches", action = "Clear") { app.forgetSearches() } }
         items(search.recent, key = { it }) { term ->
-            MenuRow(term, Modifier.animateItem(), Icon.Clock, trailing = {
+            MenuRow(term, glide(), Icon.Clock, trailing = {
                 IconButton(Icon.Close, "Remove $term", tint = colors.muted, size = 18.dp) { search.forget(term) }
             }) { done(); search.submit(term) }
         }

@@ -46,8 +46,8 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Cover(item.art, 56.dp, name = item.title, round = item.person)
         Column(Modifier.weight(1f)) {
-            Text(item.title, style = body(weight = FontWeight.Bold), maxLines = 2)
-            Text(item.note.ifEmpty { named(item.kind) }, style = small(), maxLines = 1)
+            Text(item.title, style = body(weight = FontWeight.Bold))
+            Text(item.note.ifEmpty { named(item.kind) }, style = small(), maxLines = 2)
         }
     }
     if (item.unavailable) MenuRow("Not available here", icon = Icon.Info) { over.close(); app.open(item) }

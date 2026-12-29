@@ -88,7 +88,7 @@ internal class Picked {
     val choosing = picked?.on == true
     val spot = "row" + item.section
     MediaRow(item.title, note, modifier.touched(app, item, spot), travel = Modifier.morphFrom(app, item, spot), art = if (compact || !cover) null else item.art, round = item.person,
-        number = number, explicit = item.explicit, current = current, playing = app.player.now?.playing == true,
+        number = number, explicit = item.explicit, current = current, playing = app.player.sounding,
         enabled = !item.unavailable, line = compact, saved = app.actions.saved(item.path) == true,
         progress = item.heard?.takeIf { it > 0f && it < 1f },
         lead = if (choosing) ({ Box(Modifier.size(50.dp), Alignment.Center) { CheckMark(item.path in picked.paths) } }) else null,
@@ -120,7 +120,7 @@ internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, fro
             }
         }
     } else items(keyed(rows), key = { it.first }, contentType = { "row" }) { (_, item) ->
-        ItemRow(app, item, from, Modifier.animateItem(fadeInSpec = null), layout == "Compact", picked = picked)
+        ItemRow(app, item, from, glide(), layout == "Compact", picked = picked)
     }
 }
 

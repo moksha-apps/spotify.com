@@ -1,12 +1,19 @@
 package applet
 
+import android.content.ContentResolver
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -15,6 +22,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** Every duration, easing and spring in the applet. Screens never name their own. */
 internal object Motion {
@@ -30,11 +40,25 @@ internal object Motion {
     val Settle = CubicBezierEasing(.2f, 0f, 0f, 1f)
     val Leave = CubicBezierEasing(.4f, 0f, 1f, 1f)
 
+    /** The applet's own switch in Settings. */
+    var calm by mutableStateOf(false)
+    /** Android's "Remove animations", which can change while the applet is open. */
+    var removed by mutableStateOf(false); private set
+    /** Movement becomes a short fade, or nothing where a fade would say nothing. */
+    val still get() = calm || removed
+
+    fun read(resolver: ContentResolver) {
+        removed = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+
     /** Critically damped, so a released sheet keeps the finger's speed and never bounces. */
-    fun <T> follow() = spring<T>(Spring.DampingRatioNoBouncy, 420f)
+    fun <T> follow(): FiniteAnimationSpec<T> = if (still) tween(PRESS) else spring(Spring.DampingRatioNoBouncy, 420f)
     /** A saved tick or a like is the one place a little overshoot is allowed. */
     fun <T> pop() = spring<T>(.55f, 600f)
+    /** For colours and fades. */
     fun <T> state() = tween<T>(STATE, easing = Settle)
+    /** For anything that changes place or size. */
+    fun <T> move(): FiniteAnimationSpec<T> = if (still) snap() else state()
 
     fun push(reduced: Boolean): ContentTransform = if (reduced) cut() else
         (slideInHorizontally(tween(PAGE_IN, easing = Settle)) { it } togetherWith
@@ -56,14 +80,41 @@ internal object Motion {
     private fun cut(): ContentTransform = fadeIn(tween(PRESS)) togetherWith fadeOut(tween(PRESS))
 }
 
-/** The applet's own switch in Settings. */
-internal val LocalStill = staticCompositionLocalOf { false }
+@Composable internal fun reducedMotion() = Motion.still
 
-/** On with that switch or Android's "Remove animations". Movement becomes a short fade. */
-@Composable internal fun reducedMotion(): Boolean {
-    if (LocalStill.current) return true
+/** Follows Android's setting for as long as the applet is drawn. */
+@Composable internal fun WatchMotion() {
     val resolver = LocalContext.current.contentResolver
-    return remember { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    DisposableEffect(resolver) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) = Motion.read(resolver)
+        }
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        Motion.read(resolver)
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
+}
+
+/** Rows glide to their new place when the list around them changes. */
+@Composable internal fun LazyItemScope.glide(): Modifier = if (Motion.still) Modifier else Modifier.animateItem(fadeInSpec = null)
+
+internal suspend fun LazyListState.reach(index: Int) = if (Motion.still) scrollToItem(index) else animateScrollToItem(index)
+internal suspend fun ScrollState.reach(to: Int) { if (Motion.still) scrollTo(to) else animateScrollTo(to) }
+
+/** A position from 0 to 1 with one owner at a time, a finger or one movement. The latest one stops the other. */
+internal class Slide(start: Float, private val scope: CoroutineScope) {
+    var value by mutableFloatStateOf(start); private set
+    private var job: Job? = null
+
+    fun set(to: Float) { job?.cancel(); value = to.coerceIn(0f, 1f) }
+
+    fun to(end: Float, spec: AnimationSpec<Float> = Motion.follow(), speed: Float = 0f, done: () -> Unit = {}) {
+        job?.cancel()
+        job = scope.launch {
+            animate(value, end, speed, spec) { at, _ -> value = at.coerceIn(0f, 1f) }
+            done()
+        }
+    }
 }
 
 /**

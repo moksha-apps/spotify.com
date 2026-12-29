@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
 private val filters = listOf("All", "Music", "Podcasts", "Audiobooks")
@@ -56,14 +57,15 @@ private fun matches(item: Item, choice: String) = when (choice) {
             }
             if (quick.isNotEmpty()) item("quick") {
                 Column(Modifier.padding(horizontal = Gutter, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
-                    for (pair in quick.chunked(2)) Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
+                    val across = if (LocalDensity.current.fontScale > 1.4f) 1 else 2
+                    for (pair in quick.chunked(across)) Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
                         for (item in pair) QuickPick(app, item, Modifier.weight(1f).fillMaxHeight())
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        if (pair.size < across) Spacer(Modifier.weight(1f))
                     }
                 }
             }
             for ((name, cards) in shelves) item("shelf-$name", "shelf") {
-                Column(Modifier.animateItem(fadeInSpec = null)) {
+                Column(glide()) {
                     SectionTitle(name.ifEmpty { "On Spotify" }) { app.open("/", name) }
                     LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(keyed(cards), key = { it.first }) { (_, item) -> Card(app, item, if (item.person) 120.dp else 144.dp) }

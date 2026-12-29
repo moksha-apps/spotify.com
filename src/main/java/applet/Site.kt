@@ -94,7 +94,9 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     val album get() = stage.album
     private val pages = mutableStateMapOf<String, Page>()
     private val hidden = HashMap<String, Page>()
-    private val views = HashMap<String, ListView>()
+    private val views = LinkedHashMap<String, ListView>(16, .75f, true)
+    /** Addresses a screen can still come back to. They stay when older ones are dropped. */
+    var needed: () -> Set<String> = { emptySet() }
     private var wanted by mutableStateOf<String?>(null)
     private var round by mutableIntStateOf(0)
     private var move: Job? = null
@@ -111,7 +113,17 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     }
 
     fun page(path: String): Page = if (covered) hidden.getOrPut(path) { Page(path) } else pages.getOrPut(path) { Page(path) }
-    fun view(path: String) = views.getOrPut(path) { ListView() }
+    fun view(path: String): ListView = views[path] ?: ListView().also {
+        views[path] = it
+        if (views.size > 80) (views.keys - needed() - path).take(views.size - 80).forEach(views::remove)
+    }
+
+    /** Drops the lists that were read longest ago. */
+    private fun trim() {
+        if (pages.size <= 40) return
+        val keep = needed() + listOfNotNull(wanted, catalog.at)
+        pages.values.filter { it.path !in keep }.sortedBy { it.readAt }.take(pages.size - 40).forEach { pages.remove(it.path) }
+    }
 
     /**
      * Each move of the page makes it prove its account again, which takes a moment. The lists stay in
@@ -147,6 +159,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             }
             veiled = false
             lapsed = false
+            hidden.clear()
             round++
             // A page that was closed opens at Home again. Take it back to the list on the screen, so what
             // is shown and what can be changed stay the same thing.
@@ -282,6 +295,9 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 if (held != null && member != held) leave()
                 held = member
                 veiled = false
+                hidden.clear()
+                // What was queued before may have been played, so only a fresh reading counts.
+                pages["/queue"]?.rows = null
                 lapsed = false
                 known = true
                 account = Account.Member
@@ -296,7 +312,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                             if (catalog.moving || doubt?.isActive == true) { delay(4000); if (held != member) return@collect }
                             throw IllegalStateException("The list ended")
                         }
-                        if (state is FeedState.Rows && !state.cached && held == member) take(state.items.map { it.value })
+                        if (state is FeedState.Rows && !state.cached && held == member) take(state.items.map { it.value }) { held == member }
                     }
                 }
             }
@@ -325,7 +341,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 client.observeObjects(query, Bounds(0, 100)).use { feed ->
                     feed.states.collect { state ->
                         if (state is FeedState.Closed || state is FeedState.Failed) throw IllegalStateException()
-                        if (state is FeedState.Rows && !state.cached && held == member) take(state.items.map { it.value }, false)
+                        if (state is FeedState.Rows && !state.cached && held == member) take(state.items.map { it.value }, false) { held == member }
                     }
                 }
             } catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
@@ -366,24 +382,32 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         }
     }
 
-    fun take(rows: List<JSONObject>, moves: Boolean = true) {
+    /** Files the rows under the address they came from, as long as they still belong to whoever [ours] means. */
+    suspend fun take(rows: List<JSONObject>, moves: Boolean = true, ours: () -> Boolean) {
         val top = rows.firstOrNull() ?: return
         offline = top.optBoolean("offline")
-        if (offline) { offlineRows = rows.mapNotNull(::readKept); return }
+        if (offline) {
+            val drawn = withContext(Dispatchers.Default) { rows.mapNotNull(::readKept) }
+            if (ours()) offlineRows = drawn
+            return
+        }
         val path = top.optString("page")
         if (path.isEmpty()) return
         if (moves && account == Account.Member && !catalog.moving) catalog.at = path
+        if (moves && path != "/queue") pages["/queue"]?.rows = null
         if (top.optBoolean("empty")) {
-            pages.getOrPut(path) { Page(path) }.apply { this.rows = emptyList(); name = top.optString("heading"); byline = top.optString("byline"); stuck = false }
+            pages.getOrPut(path) { Page(path) }.apply { this.rows = emptyList(); name = top.optString("heading"); byline = top.optString("byline"); readAt = SystemClock.elapsedRealtime(); stuck = false }
             return
         }
-        val items = rows.mapNotNull(::readItem)
+        val items = withContext(Dispatchers.Default) { rows.mapNotNull(::readItem) }
+        if (!ours()) return
         items.firstNotNullOfOrNull { it.profile.takeIf(collectionPath::matches) }?.let { person = it }
         if (items.isEmpty()) return
         val page = pages.getOrPut(path) { Page(path) }
         page.rows = items
         page.readAt = SystemClock.elapsedRealtime()
         page.stuck = false
+        trim()
     }
 
     val queue get() = page("/queue").rows.orEmpty().filter { it.queueGroup.isNotEmpty() }

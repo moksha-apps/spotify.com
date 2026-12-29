@@ -113,7 +113,7 @@ private val openToGuests = setOf("genre", "concerts")
         }
     }) {
         if (rows.isNotEmpty()) {
-            val playing = app.player.now?.playing == true && rows.any { app.sounding(it.path) }
+            val playing = app.player.sounding && rows.any { app.sounding(it.path) }
             PlayButton(playing, if (playing) "Pause" else "Play $title", waiting = app.loading(place.path)) {
                 if (playing) app.player.send("Pause") else app.play(place.path)
             }

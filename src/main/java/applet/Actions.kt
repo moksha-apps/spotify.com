@@ -278,11 +278,14 @@ internal class Actions(
         try {
             session.observeObjects(query, Bounds(0, 100)).use { feed ->
                 feed.states.collect { state ->
-                    options = if (state is FeedState.Rows && !state.cached && changes.owner == owner) state.items.map {
-                        val row = it.value
-                        Option(row.getString("path"), row.getString("title"), row.getString("label"),
-                            row.getString("inverse"), row.getString("token"), row.optBoolean("exact"))
+                    val fresh = if (state is FeedState.Rows && !state.cached) withContext(Dispatchers.Default) {
+                        state.items.map {
+                            val row = it.value
+                            Option(row.getString("path"), row.getString("title"), row.getString("label"),
+                                row.getString("inverse"), row.getString("token"), row.optBoolean("exact"))
+                        }
                     } else emptyList()
+                    options = if (changes.owner == owner) fresh else emptyList()
                 }
             }
         } catch (stop: CancellationException) { throw stop }

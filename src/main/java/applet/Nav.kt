@@ -39,6 +39,8 @@ internal class Place(val path: String, title: String = "", art: String = "", byl
     val id = path.substringAfterLast('/')
     val scroll = LazyListState()
     val view = AlbumViewState()
+    /** Later places have higher numbers, which says whether a change of screen goes forward. */
+    var order = 0
 
     var album by mutableStateOf<Album?>(null)
     var artist by mutableStateOf<Discography?>(null)
@@ -69,6 +71,9 @@ internal enum class Tab(val label: String, val icon: Icon) {
     val path get() = when (this) { Home -> "/"; Library -> "/collection"; else -> null }
 }
 
+/** Going back this far is rare, and each place keeps its loaded details. */
+private const val DEEPEST = 20
+
 /** Each tab keeps its own stack, so leaving and coming back lands on the same screen. */
 internal class Trail {
     var tab by mutableStateOf(Tab.Home); private set
@@ -81,8 +86,15 @@ internal class Trail {
 
     fun open(place: Place) {
         if (top?.path == place.path) return
-        stacks.getValue(tab).add(place)
+        place.order = ++opened
+        val list = stacks.getValue(tab)
+        list.add(place)
+        if (list.size > DEEPEST) list.removeAt(0)
     }
+
+    private var opened = 0
+    /** Every address the person can come back to. */
+    val paths get() = stacks.flatMap { (tab, list) -> list.map { it.path } + listOfNotNull(tab.path) }.toSet()
 
     fun back(): Boolean {
         if (stack.isEmpty()) {

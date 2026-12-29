@@ -13,9 +13,9 @@ import kotlinx.coroutines.delay
  */
 @Composable internal fun QueueScreen(app: App) {
     val listed = app.site.queue
-    val playing = app.player.now?.item
-    val same = playing != null && listed.any { it.queueGroup.equals("Now playing", true) && it.id == playing }
-    val rows = if (same) listed else emptyList()
+    val playing = app.player.song
+    val same = playing != null && listed.filter { it.queueGroup.equals("Now playing", true) }.singleOrNull()?.id == playing
+    val groups = remember(listed, same) { if (same) listed.groupBy { it.queueGroup }.mapValues { keyed(it.value) } else emptyMap() }
     // Right after a song change one page is ahead of the other for a moment.
     val apart by produceState(false, same, playing) { value = false; if (!same) { delay(4000); value = true } }
     val options = app.actions.options
@@ -25,7 +25,7 @@ import kotlinx.coroutines.delay
             if (clear != null && same) Link("Clear", Modifier.padding(horizontal = 12.dp)) { app.actions.choose(clear, "/queue") }
         }
         LazyColumn(Modifier.weight(1f), state = app.site.view("/queue").scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (rows.isEmpty()) item("wait") {
+            if (groups.isEmpty()) item("wait") {
                 if (app.member && listed.isEmpty()) Waiting(app, "/queue") { RowBones(6) }
                 else if (app.member && playing == null) Empty("Nothing is playing here", "Your queue shows once something plays in this applet.")
                 else if (app.member && !apart) RowBones(6)
@@ -33,14 +33,14 @@ import kotlinx.coroutines.delay
                     action = "Open Spotify") { app.host.website() }
                 else Empty("Nothing is queued", "Log in to see what Spotify plays next.", action = "Log in") { app.host.login() }
             }
-            for ((group, items) in rows.groupBy { it.queueGroup }) {
+            for ((group, items) in groups) {
                 item("g-$group") { Label(group, Modifier.padding(start = Gutter, top = 18.dp, bottom = 6.dp), colors.muted) }
-                items(keyed(items), key = { group + it.first }, contentType = { "row" }) { (_, item) ->
+                items(items, key = { group + it.first }, contentType = { "row" }) { (_, item) ->
                     val here = options.filter { it.path == item.path }
                     val now = group.equals("Now playing", true)
                     // Spotify's queue page cannot be pressed from here, and the song alone would replace the queue.
-                    MediaRow(item.title, item.creator, Modifier.animateItem(fadeInSpec = null), item.art, explicit = item.explicit,
-                        current = now, playing = app.player.now?.playing == true, enabled = !item.unavailable,
+                    MediaRow(item.title, item.creator, glide(), item.art, explicit = item.explicit,
+                        current = now, playing = app.player.sounding, enabled = !item.unavailable,
                         trailing = {
                             if (!now) here.firstOrNull { it.label == "Move up" }?.let { IconButton(Icon.Up, "Move ${item.title} up", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it, "/queue") } }
                             if (!now) here.firstOrNull { it.label == "Move down" }?.let { IconButton(Icon.Down, "Move ${item.title} down", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it, "/queue") } }
@@ -48,7 +48,7 @@ import kotlinx.coroutines.delay
                         menu = { app.menu(item, "/queue") }) { if (item.unavailable) app.open(item) else app.menu(item, "/queue") }
                 }
             }
-            if (rows.isNotEmpty()) item("foot") { ListFoot(app, "/queue", rows.size) }
+            if (groups.isNotEmpty()) item("foot") { ListFoot(app, "/queue", listed.size) }
         }
     }
 }

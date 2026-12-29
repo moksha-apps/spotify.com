@@ -42,7 +42,6 @@ class MainActivity : ComponentActivity() {
     private var theme by mutableStateOf(Theme.Moksha)
     private var scale by mutableFloatStateOf(1f)
     private var shape by mutableStateOf("List")
-    private var calm by mutableStateOf(false)
 
     private var session: Session? = null
     private var app by mutableStateOf<App?>(null)
@@ -80,8 +79,8 @@ class MainActivity : ComponentActivity() {
             get() = shape
             set(value) { shape = value; prefs.edit().putString("layout", value).apply() }
         override var still: Boolean
-            get() = calm
-            set(value) { calm = value; prefs.edit().putBoolean("still", value).apply() }
+            get() = Motion.calm
+            set(value) { Motion.calm = value; prefs.edit().putBoolean("still", value).apply() }
         override fun website(page: PlayerPage?, title: String) = visit(page, title)
         override fun login() = logIn()
         override fun timer(minutes: Int) = setTimer(minutes)
@@ -99,6 +98,17 @@ class MainActivity : ComponentActivity() {
         val noisy = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
         else registerReceiver(unplugged, noisy)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val root = FrameLayout(this)
+        setContentView(root)
+        // The first read of a settings file waits for the disk.
+        scope.launch {
+            withContext(Dispatchers.IO) { prefs.all; webView }
+            begin(root, savedInstanceState)
+        }
+    }
+
+    private suspend fun begin(root: FrameLayout, saved: Bundle?) {
         profiles = Profiles.read(prefs.all)
         val pending = if (prefs.contains("welcome")) prefs.getBoolean("welcome", false) else null
         welcome = FirstVisit.pending(pending, !profiles.fresh)
@@ -106,11 +116,8 @@ class MainActivity : ComponentActivity() {
         theme = Theme.entries.firstOrNull { it.name == prefs.getString("appearance", null) } ?: Theme.Moksha
         scale = prefs.getFloat("textScale", 1f)
         shape = prefs.getString("layout", null)?.takeIf { it in layouts } ?: "List"
-        calm = prefs.getBoolean("still", false)
+        Motion.calm = prefs.getBoolean("still", false)
         updateBars()
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val root = FrameLayout(this)
-        setContentView(root)
         val surface = foreground()
         surface.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         root.addView(surface)
@@ -122,19 +129,18 @@ class MainActivity : ComponentActivity() {
             return
         }
         active = chosen
-        scope.launch {
-            try {
-                open(root, surface, savedInstanceState?.getBundle("place")?.takeIf { it.getInt("profile") == active })
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (!isDestroyed) giveUp(root, surface)
-            }
+        try {
+            open(root, surface, saved?.getBundle("place")?.takeIf { it.getInt("profile") == active })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (!isDestroyed) giveUp(root, surface)
         }
     }
 
     private suspend fun open(root: FrameLayout, surface: ComposeView, place: Bundle? = null) {
         val profile = withContext(Dispatchers.IO) { handleOf(active) }
+        val receipts = withContext(Dispatchers.IO) { getSharedPreferences("item-receipts", MODE_PRIVATE).also { it.all } }
         val client = Session.open(this, Bindings.CONFIG, Bindings.MODULE, profile = profile)
         session = client
         root.removeAllViews()
@@ -156,8 +162,12 @@ class MainActivity : ComponentActivity() {
         // Opening the full player also moves the page, which would lose a question still to come.
         player.unseen = { step -> stage.spare { if (stage.settled && !stage.visible) step() } }
         player.ours = { stage.owner != null && stage.owner == site.holder }
-        val actions = Actions(client, getSharedPreferences("item-receipts", MODE_PRIVATE), site, over, scope)
-        app = App(host, site, stage, catalog, Search(client, catalog, scope), actions, over, player, scope).apply { place?.let(::restore) }
+        val actions = Actions(client, receipts, site, over, scope)
+        app = App(host, site, stage, catalog, Search(client, catalog, scope), actions, over, player, scope).apply {
+            place?.let(::restore)
+            // Left while it was still opening. Coming back lifts this.
+            if (!resumed) leave()
+        }
         busy = false
         client.onSignal { signal -> if (session === client) heard(client, signal) }.use {
             client.failure.collect { if (it != null && session === client) error("Session closed") }
@@ -226,6 +236,7 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalComposeUiApi::class)
     private fun foreground() = ComposeView(this).apply {
+        Motion.read(contentResolver)
         setBackgroundColor(theme.page.toArgb())
         setContent {
             // Searches and names stay out of the keyboard's learning.
@@ -237,8 +248,8 @@ class MainActivity : ComponentActivity() {
                 }
             }) {
                 val density = LocalDensity.current
-                CompositionLocalProvider(LocalArtwork provides remember { Artwork() }, LocalTheme provides theme, LocalStill provides calm,
-                    LocalDensity provides Density(density.density, density.fontScale * scale)) { Root() }
+                CompositionLocalProvider(LocalArtwork provides remember { Artwork() }, LocalTheme provides theme,
+                    LocalDensity provides Density(density.density, density.fontScale * scale)) { WatchMotion(); Root() }
             }
         }
     }
