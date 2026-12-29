@@ -50,7 +50,7 @@ internal class ListView {
     fun seek() { searching = true; eager = true; term = "" }
     fun unseek() { searching = false; eager = false; term = "" }
 
-    /** What was typed or chosen here can say as much as the rows themselves. */
+    /** What was typed or chosen here can say as much as the rows themselves, so it goes with the person. */
     fun forget() { term = ""; place = ""; date = ""; kind = ""; mine = ""; unseek() }
 }
 
@@ -81,6 +81,10 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     val owner get() = held.takeUnless { covered }
     /** Whose lists these are, also while their page is closed and they are out of sight. */
     val holder get() = held.takeUnless { check == Check.Lists }
+    /** Who was signed in when last asked, also while that is being checked again. */
+    val tenant get() = held
+    /** Spotify said that nobody is signed in. Until it has said anything, this is not known. */
+    val guest get() = account == Account.Guest || account == Account.Expired
     /**
      * Spotify replaced the page that holds the lists with its error page. It does that once protected
      * audio is refused there, which happens after Android's question has been answered for the player.
@@ -120,8 +124,12 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private var past = false
     /** Somebody was signed in since the applet opened. */
     private var known = false
+    /** Somebody else used the applet since the last account was proven, signed in or not. */
+    private var met = false
     /** Runs when private content has to go: out of sight, or for good when true. */
     var left: (Boolean) -> Unit = {}
+    /** Runs when an account is proven where none was. True when what was typed before may be somebody else's. */
+    var adopted: (Boolean) -> Unit = {}
     /** Runs when nobody seems to be signed in. */
     var absent: () -> Unit = {}
     val moving get() = catalog.moving
@@ -160,7 +168,16 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private fun veil() {
         lapsed = true
         veiled = true
-        views.values.forEach { it.park(); it.forget() }
+        park()
+    }
+
+    /** What was typed and chosen in the lists waits out of sight for the same person. No field takes the keyboard for it. */
+    private fun park() = views.values.forEach { it.park(); it.eager = false }
+
+    private fun adopt() {
+        if (met) views.values.forEach { it.forget() }
+        adopted(met)
+        met = false
     }
 
     /** The same account is proven again, so its lists come back where they stood. */
@@ -232,6 +249,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         doubt?.cancel()
         move?.cancel()
         tenure++
+        met = true
         left(true)
         pages.clear(); views.clear()
         offlineRows = emptyList(); person = ""
@@ -277,7 +295,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         if (account == Account.Member) {
             check = Check.Lists
             shut = false
-            views.values.forEach { it.forget() }
+            park()
             left(false)
         } else { account = Account.Checking; wanted = null }
         catalog.renew()
@@ -369,6 +387,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             val member = known ?: identify() ?: awaitCancellation()
             catalog.answered()
             if (held != null && member != held) leave()
+            val first = held == null
             held = member
             unveil()
             // What was queued before may have been played, so only a fresh reading counts.
@@ -376,6 +395,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             this@Site.known = true
             account = Account.Member
             unsure = false
+            if (first) adopt()
             if (check != Check.None) launch { compare(member) }
             // The applet left the front while this was loading.
             else if (halfway) wanted?.let { wanted = null; want(it) }
@@ -440,11 +460,13 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 // The page that plays can still say whose it is.
                 if (held != null && held != name) leave()
                 check = Check.None
+                val first = held == null
                 held = name
                 veiled = true
                 shut = true
                 known = true
                 account = Account.Member
+                if (first) adopt()
                 catalog.renew()
                 return null
             }
@@ -459,6 +481,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 check = Check.None
                 if (held != null) leave(Account.Expired)
                 account = if (known) Account.Expired else Account.Guest
+                met = true
                 return null
             }
             if (SystemClock.elapsedRealtime() - start > 25_000) unsure = true

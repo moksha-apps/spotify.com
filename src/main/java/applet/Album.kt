@@ -53,6 +53,9 @@ internal suspend fun Session.observeAlbum(update: (Album?) -> Unit) {
 // Keep the filter in this composition only. Never save it in the Activity bundle.
 internal class AlbumViewState {
     var query by mutableStateOf("")
+    var finding by mutableStateOf(false); private set
     var order by mutableStateOf("Track order")
     val scroll = LazyListState()
+
+    fun find(on: Boolean) { finding = on; query = "" }
 }

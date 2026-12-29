@@ -46,7 +46,7 @@ private val openToGuests = setOf("genre", "concerts")
         }
         if (locked) return@Column Empty("Log in to open this", "Spotify shows this list to signed-in listeners.",
             action = "Log in", second = "See it on Spotify", other = { app.visit(path) }) { app.host.login() }
-        if (view.searching) Field(view.term, "Name, artist or album", Modifier.padding(horizontal = Gutter, vertical = 8.dp), covered = veiled,
+        if (view.searching) Field(view.term, "Name, artist or album", Modifier.padding(horizontal = Gutter, vertical = 8.dp), covered = veiled || app.covered,
             auto = view.eager, settled = { view.eager = false }) { view.term = it }
         val all = rows.orEmpty()
         val shown = remember(all, view.term, view.kind, view.order, view.place, view.date) { arrange(all, view) }

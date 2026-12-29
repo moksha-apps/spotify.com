@@ -69,14 +69,13 @@ private val topics = listOf(
 private val prepared = mapOf("Playback" to "playback", "Audio quality" to "sound", "Content" to "content", "Language" to "language")
 private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.15f, "Largest" to 1.3f)
 
-@Composable internal fun SettingsScreen(app: App) = Page(app, "Settings") {
+@Composable internal fun SettingsScreen(app: App, place: Place) = Page(app, "Settings") {
     val host = app.host
     val over = app.over
-    var typed by remember(app.site.tenure) { mutableStateOf("") }
     // What somebody looked for is theirs, so the whole list stands here until they are proven again.
-    val term = if (app.covered) "" else typed
+    val term = if (app.covered) "" else place.term
     fun shows(vararg words: String) = term.isBlank() || words.any { it.contains(term.trim(), true) }
-    Field(term, "Find a setting", Modifier.padding(horizontal = Gutter, vertical = 10.dp), covered = app.covered) { typed = it }
+    Field(term, "Find a setting", Modifier.padding(horizontal = Gutter, vertical = 10.dp), covered = app.covered) { place.term = it }
     // While searching, each match stands alone and says where it belongs.
     val finding = term.isNotBlank()
     fun note(section: String, usual: String = "") = if (finding) section else usual

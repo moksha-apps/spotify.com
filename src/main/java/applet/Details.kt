@@ -48,15 +48,14 @@ import androidx.compose.ui.unit.sp
     val album = place.album
     val state = place.view
     val scroll = place.scroll
-    var finding by remember { mutableStateOf(false) }
     var eager by remember { mutableStateOf(false) }
-    fun find(on: Boolean) { finding = on; eager = on; state.query = "" }
-    BackHandler(finding) { find(false) }
+    fun find(on: Boolean) { state.find(on); eager = on }
+    BackHandler(state.finding) { find(false) }
     Column(Modifier.fillMaxSize()) {
         ScrollHeader(scroll, place.title, { app.back() }) {
-            if (album != null) IconButton(Icon.Search, "Find in this album", chosen = finding) { find(!finding) }
+            if (album != null) IconButton(Icon.Search, "Find in this album", chosen = state.finding) { find(!state.finding) }
         }
-        if (finding) Field(state.query, "Song or artist", Modifier.padding(horizontal = Gutter, vertical = 8.dp), auto = eager, settled = { eager = false }) { state.query = it }
+        if (state.finding) Field(state.query, "Song or artist", Modifier.padding(horizontal = Gutter, vertical = 8.dp), auto = eager, settled = { eager = false }, covered = app.covered) { state.query = it }
         if (place.failed && album == null) return@Column Failed(app, place, "This album didn’t load")
         val ordered = remember(album?.tracks, state.order) {
             val rows = album?.tracks.orEmpty().withIndex().toList()
@@ -67,8 +66,10 @@ import androidx.compose.ui.unit.sp
                 else -> rows
             }
         }
-        val matches = remember(ordered, state.query) {
-            val term = state.query.trim()
+        // While the account isn't proven the songs that matched would tell what was typed.
+        val query = if (app.covered) "" else state.query
+        val matches = remember(ordered, query) {
+            val term = query.trim()
             ordered.filter { (_, track) -> track.name.contains(term, true) || track.artists.contains(term, true) }
         }
         val selected = remember(ordered, matches, app.site.track, album?.clipped) {

@@ -254,24 +254,26 @@ internal fun App.prepare(list: Item, screen: String) {
 }
 
 /** Songs are gathered here and added on Spotify, because a tap that only looks like adding would mislead. */
-@Composable internal fun AddScreen(app: App) {
+@Composable internal fun AddScreen(app: App, place: Place) {
     val draft = app.drafted() ?: return
     val site = app.site
     val hidden = site.owner == null || site.lapsed
     val search = app.search
-    var term by remember(site.tenure) { mutableStateOf("") }
-    var asked by remember(site.tenure) { mutableStateOf("") }
-    DisposableEffect(site.tenure) {
+    val term = place.term
+    val asked = place.asked
+    DisposableEffect(place) {
         val before = search.kind
-        onDispose { if (asked.isNotEmpty()) { search.clear(); search.choose(before) } }
+        // Back after the account was checked, or from another screen. Its results went with it.
+        if (place.asked.isNotEmpty()) search.submit(place.asked, SearchKind.Songs)
+        onDispose { if (place.asked.isNotEmpty()) { search.clear(); search.choose(before) } }
     }
     val here = site.page(draft.path).rows.orEmpty()
     val present = remember(here) { here.mapTo(HashSet()) { it.path } }
     fun known(path: String) = site.page(path).rows.orEmpty().filter { (it.kind == "track" || it.kind == "episode") && !it.unavailable }.distinctBy { it.path }.take(30)
-    fun ask() { if (term.isNotBlank()) { asked = term.trim(); search.submit(asked, SearchKind.Songs) } }
+    fun ask() { if (term.isNotBlank()) { place.asked = term.trim(); search.submit(place.asked, SearchKind.Songs) } }
     Column(Modifier.fillMaxSize().imePadding()) {
         PageHeader(if (hidden) "Add songs" else "Add to ${draft.title}", { app.back() }, cross = true)
-        Field(term, "Songs or episodes", Modifier.padding(horizontal = Gutter, vertical = 8.dp), limit = 80, submit = ::ask, covered = hidden) { term = it; if (it.isEmpty()) asked = "" }
+        Field(term, "Songs or episodes", Modifier.padding(horizontal = Gutter, vertical = 8.dp), limit = 80, submit = ::ask, covered = hidden) { place.term = it; if (it.isEmpty()) place.asked = "" }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
             fun rows(name: String, list: List<Item>) = items(list, key = { name + it.path }, contentType = { "row" }) { item ->
                 val on = draft.picks.any { it.path == item.path }

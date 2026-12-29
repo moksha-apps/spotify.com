@@ -41,6 +41,9 @@ internal class Place(val path: String, title: String = "", art: String = "", byl
     val id = path.substringAfterLast('/')
     val scroll = LazyListState()
     val view = AlbumViewState()
+    /** What was typed in this screen's own field, and what of it was asked for. They stay while the screen itself is covered. */
+    var term by mutableStateOf("")
+    var asked by mutableStateOf("")
     /** Later places have higher numbers, which says whether a change of screen goes forward. */
     var order = 0
 
@@ -64,6 +67,14 @@ internal class Place(val path: String, title: String = "", art: String = "", byl
     var release by mutableStateOf("")
     /** The artist page shows all its popular songs, not only the first five. */
     var songs by mutableStateOf(false)
+
+    /** Somebody else is here now, and finds the screen as it opens. */
+    fun forget() {
+        term = ""
+        asked = ""
+        view.find(false)
+        look.forget()
+    }
 
     /** These have public details, which load without touching the player. */
     val public get() = kind in setOf("album", "artist", "show", "episode", "author") && spotifyId.matches(id)
@@ -99,6 +110,7 @@ internal class Trail {
     }
 
     private var opened = 0
+    val places get() = stacks.values.flatten()
     /** Every address the person can come back to. */
     val paths get() = stacks.flatMap { (tab, list) -> list.map { it.path } + listOfNotNull(tab.path) }.toSet()
 

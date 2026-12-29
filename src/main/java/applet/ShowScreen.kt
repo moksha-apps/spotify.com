@@ -28,20 +28,22 @@ private const val UNPLAYED = "Oldest first, unplayed"
             if (show != null) IconButton(Icon.Search, "Find in this list", chosen = view.searching) { if (view.searching) view.unseek() else view.seek() }
         }
         if (view.searching) Field(view.term, if (author) "Find a book" else if (place.book) "Find a chapter" else "Find an episode",
-            Modifier.padding(horizontal = Gutter, vertical = 8.dp), auto = view.eager, settled = { view.eager = false }) { view.term = it }
+            Modifier.padding(horizontal = Gutter, vertical = 8.dp), auto = view.eager, settled = { view.eager = false }, covered = app.covered) { view.term = it }
         if (place.failed && show == null && live.isEmpty()) return@Column Failed(app, place, if (place.book) "This book didn’t load" else "This show didn’t load")
         // Spotify gives the full length only of episodes nobody has started. The choice is offered when that tells some apart.
         val fresh = remember(show) { show?.episodes.orEmpty().filter { it.duration.isNotEmpty() }.mapTo(HashSet()) { "/episode/" + it.id } }
         val known = app.member && !place.book && fresh.isNotEmpty() && fresh.size < show?.episodes.orEmpty().size
         LaunchedEffect(known, show) { if (show != null && !known && view.order == UNPLAYED) view.order = "Oldest first" }
-        val rows = remember(show, live, view.term, view.kind, view.order) {
+        // While the account isn't proven the rows that matched would tell what was typed.
+        val covered = app.covered
+        val rows = remember(show, live, covered, view.term, view.kind, view.order) {
             // Rows that say what each episode is about are worth more than the plain ones of the same page.
             val told = show?.episodes?.any { it.summary.isNotEmpty() } == true
             val all = (if (told) emptyList() else live).ifEmpty {
                 book?.rows?.map { Item(it.title, it.path.split('/')[1], it.path, section = if (author) "Audiobooks" else "", chapter = !author, art = place.art) }
                     ?: show?.episodes.orEmpty().map { Item(it.title, "episode", "/episode/" + it.id, art = place.art, creator = it.meta, byline = it.summary) }
             }
-            arrange(all, view).let { if (view.order.startsWith("Oldest first")) it.reversed() else it }
+            arrange(all, if (covered) ListView().also { it.order = view.order } else view).let { if (view.order.startsWith("Oldest first")) it.reversed() else it }
                 .let { if (view.order == UNPLAYED) it.filter { row -> row.path in fresh } else it }
         }
         LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -158,7 +160,7 @@ internal fun App.about(show: Show) = over.open("About") {
 @Composable internal fun EpisodeScreen(app: App, place: Place) {
     Loads(app, place)
     val notes = place.notes
-    var term by remember(place) { mutableStateOf("") }
+    val term = if (app.covered) "" else place.term
     var tab by remember(place) { mutableStateOf("Description") }
     val playing = app.sounding(place.path) || (app.player.sounding && app.player.now?.title == place.title)
     Column(Modifier.fillMaxSize()) {
@@ -204,7 +206,7 @@ internal fun App.about(show: Show) = over.open("About") {
                             Note("Spotify’s page showed none for this episode. One may appear there once the episode is open and playing.", Modifier.padding(top = 8.dp))
                         }
                     } else {
-                        item("find") { Field(term, "Find words in this transcript", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it } }
+                        item("find") { Field(term, "Find words in this transcript", Modifier.padding(horizontal = Gutter, vertical = 10.dp), covered = app.covered) { place.term = it } }
                         val found = notes.transcript.filter { it.label.contains(term.trim(), true) }
                         items(found, key = { "t-${it.seconds}" }) { cue -> MenuRow(cue.label, value = clock(cue.seconds)) { seek(app, place, cue, playing) } }
                         if (found.isEmpty()) item("silent") { Text("No loaded line has “${term.trim()}”.", Modifier.padding(Gutter), small()) }

@@ -41,11 +41,11 @@ private val elsewhere = mapOf(
     val key = place.id
     val (title, prefs) = sheets[key] ?: return
     val chosen = app.plans
-    var term by remember(app.site.tenure) { mutableStateOf("") }
+    val term = place.term
     val ready = prefs.filter { it.name in chosen }
     Column(Modifier.fillMaxSize()) {
         PageHeader(title, { app.back() })
-        if (key == "language") Field(term, "Find a language", Modifier.padding(horizontal = Gutter, vertical = 8.dp), covered = app.covered) { term = it }
+        if (key == "language") Field(term, "Find a language", Modifier.padding(horizontal = Gutter, vertical = 8.dp), covered = app.covered) { place.term = it }
         // What somebody means to change is theirs, and waits out of sight for them.
         if (app.covered) return@Column Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { Waiting(app, SETTINGS) }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {

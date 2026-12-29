@@ -91,8 +91,16 @@ internal class App(
     init {
         actions.queue = { open("/queue", "Queue") }
         actions.elsewhere = ::elsewhere
-        search.holder = { site.holder }
+        search.holder = { site.tenant }
         search.owner = { site.owner }
+        search.guest = { site.guest }
+        site.adopted = { stranger ->
+            search.adopt(stranger)
+            if (stranger) {
+                trail.places.forEach { it.forget() }
+                plans.clear()
+            }
+        }
         site.needed = { trail.paths + listOfNotNull(actions.subject) }
         player.said = over::say
         player.resuming = ::resume

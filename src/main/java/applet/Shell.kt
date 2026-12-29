@@ -280,11 +280,11 @@ private fun length(from: Scene, to: Scene) = when {
     } else when {
         place.path == "/" -> ShelfScreen(app, place)
         place.path == "/queue" -> QueueScreen(app)
-        place.path == SETTINGS -> SettingsScreen(app)
+        place.path == SETTINGS -> SettingsScreen(app, place)
         place.path == STORAGE -> StorageScreen(app)
         place.path == ABOUT -> AboutScreen(app)
         place.path == EDIT -> EditScreen(app)
-        place.path == ADD -> AddScreen(app)
+        place.path == ADD -> AddScreen(app, place)
         place.path == BLEND -> BlendScreen(app)
         place.path.startsWith(PREFS) -> PrefScreen(app, place)
         !place.public -> ListScreen(app, place)
