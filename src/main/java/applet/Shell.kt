@@ -62,7 +62,6 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     } } }
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     CompositionLocalProvider(LocalApp provides app, LocalOverlay provides app.over, LocalPlayer provides app.player) {
-        Work(app)
         Leaving(app)
         Box(Modifier.fillMaxSize()) {
             // Under anything else this keeps its place and takes no touch, key or spoken action.
@@ -115,7 +114,8 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     Spacer(Modifier.fillMaxWidth().background(floor).windowInsetsBottomHeight(WindowInsets.navigationBars))
 }
 
-@Composable private fun Work(app: App) {
+/** Everything that keeps running for the open profile, whichever screen is in front. It draws nothing. */
+@Composable internal fun Work(app: App) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(app) {
         launch {

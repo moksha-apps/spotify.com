@@ -29,6 +29,7 @@ import computer.nirvana.moksha.client.SessionSignal
 import computer.nirvana.moksha.runtime.*
 import computer.nirvana.moksha.sdk.Session
 import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
@@ -56,7 +57,15 @@ class MainActivity : ComponentActivity() {
     private var failed by mutableStateOf(false)
     /** The page was closed because its sound could not be turned off. */
     private var loud = false
+    /** The first choice is still to be made: log in or look around. Spotify opens only after it. */
     private var welcome by mutableStateOf(false)
+    /** Logging in from the welcome screen is under way. */
+    private var joining by mutableStateOf(false)
+    private var arriving: Job? = null
+    /** What the welcome screen says about the last try. */
+    private var told by mutableStateOf("")
+    private lateinit var root: FrameLayout
+    private lateinit var surface: ComposeView
     private var resumed by mutableStateOf(false)
     private var seen by mutableStateOf(false)
     private var websiteVisible by mutableStateOf(false)
@@ -104,23 +113,27 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
         else registerReceiver(unplugged, noisy)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val root = FrameLayout(this)
+        root = FrameLayout(this)
         setContentView(root)
         // The first read of a settings file waits for the disk.
         scope.launch {
             val traces = withContext(Dispatchers.IO) { webView; traces() }
-            begin(root, savedInstanceState, traces)
+            begin(savedInstanceState, traces)
         }
     }
 
     /** Android reads a damaged file as an empty one, so the file itself says whether there was anything before. */
     private fun traces(): Boolean {
         val folder = File(applicationInfo.dataDir, "shared_prefs")
-        return listOf("profiles.xml", "profiles.xml.bak", "item-receipts.xml", "item-receipts.xml.bak").any { File(folder, it).exists() }
+        return notebooks.any { File(folder, it).exists() } || kept.exists()
     }
 
+    private val notebooks = listOf("profiles.xml", "profiles.xml.bak", "item-receipts.xml", "item-receipts.xml.bak")
+    /** Where notes that couldn't be read are copied before a new profile takes their place. */
+    private val kept by lazy { File(noBackupFilesDir, "unread-profiles") }
+
     /** Nothing is written here. A note of the wrong kind counts as missing. */
-    private suspend fun begin(root: FrameLayout, saved: Bundle?, traces: Boolean) {
+    private suspend fun begin(saved: Bundle?, traces: Boolean) {
         val notes = try { withContext(Dispatchers.IO) { prefs.all } } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
         profiles = Profiles.read(notes.orEmpty(), traces || notes == null)
         welcome = FirstVisit.pending(notes?.get("welcome") as? Boolean, !profiles.fresh)
@@ -130,7 +143,7 @@ class MainActivity : ComponentActivity() {
         Motion.calm = notes?.get("still") as? Boolean ?: false
         counted = notes?.get("plays") as? Boolean ?: true
         updateBars()
-        val surface = foreground()
+        surface = foreground()
         surface.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         root.addView(surface)
         val chosen = profiles.open
@@ -141,8 +154,13 @@ class MainActivity : ComponentActivity() {
             return
         }
         active = chosen
+        if (welcome) busy = false else start(saved?.getBundle("place")?.takeIf { it.getInt("profile") == active })
+    }
+
+    private suspend fun start(place: Bundle? = null) {
+        busy = true
         try {
-            open(root, surface, saved?.getBundle("place")?.takeIf { it.getInt("profile") == active })
+            open(root, surface, place)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -153,6 +171,8 @@ class MainActivity : ComponentActivity() {
     private suspend fun open(root: FrameLayout, surface: ComposeView, place: Bundle? = null) {
         val noted = scope.async(Dispatchers.IO) { getSharedPreferences("item-receipts", MODE_PRIVATE).also { it.all } }
         val profile = withContext(Dispatchers.IO) { handleOf(active) }
+        // The choice can be made while the sign-in is still being noted.
+        if (!welcome && prefs.all["welcome"] == true) prefs.edit().putBoolean("welcome", false).apply()
         val client = Session.open(this, Bindings.CONFIG, Bindings.MODULE, profile = profile)
         session = client
         val receipts = noted.await()
@@ -245,7 +265,7 @@ class MainActivity : ComponentActivity() {
             if (!signal.visible) return
             app.search.requireSignIn()
             app.catalog.requireSignIn()
-            app.over.say("Spotify needs you to check something first", "Open") { visit() }
+            tell(app, "Spotify needs you to check something first", "Open") { visit() }
             return
         }
         if (signal.context != "main") return
@@ -276,8 +296,7 @@ class MainActivity : ComponentActivity() {
     private fun logIn() {
         if (busy) return
         before = app?.site?.holder
-        visit(null, "Log in")
-        signing = true
+        visit(null, "Log in", login = true)
     }
 
     /** Waits for the check that follows this visit. What was known before it says nothing about it. */
@@ -288,10 +307,10 @@ class MainActivity : ComponentActivity() {
         }
         if (session !== client || websiteVisible) return
         when {
-            done == null -> app.over.say("Spotify hasn’t said who’s logged in", "Open Spotify") { visit() }
+            done == null -> tell(app, "Spotify hasn’t said who’s logged in", "Open Spotify") { visit() }
             app.member && was != null && app.site.holder == was -> app.over.say("You’re still logged in to the same account")
             app.member -> Unit
-            else -> app.over.say(if (was == null) "You’re not logged in yet" else "Nobody is logged in now", "Log in") { logIn() }
+            else -> tell(app, if (was == null) "You’re not logged in yet" else "Nobody is logged in now", "Log in") { logIn() }
         }
     }
 
@@ -306,6 +325,8 @@ class MainActivity : ComponentActivity() {
         session?.close()
         session = null
         busy = false
+        arriving?.cancel()
+        joining = false
         failed = true
         root.removeAllViews()
         root.addView(foreground())
@@ -335,12 +356,15 @@ class MainActivity : ComponentActivity() {
 
     @Composable private fun Root() {
         val ready = app
-        val step = FirstVisit.step(welcome, ready != null, busy)
+        // It stays in one place while the welcome screen gives way to the others, so the account is asked only once.
+        if (ready != null) Work(ready)
+        val step = FirstVisit.step(welcome && !choosing, !failed && !joining, joining)
         when {
-            step != FirstVisit.Continue && !choosing -> Welcome(step == FirstVisit.Choose && resumed && !busy, { enter(true) }, { enter(false) }) {
+            step != FirstVisit.Continue -> Welcome(step == FirstVisit.Choose && resumed, { enter(true) }, { enter(false) }, told) {
                 MokshaSettings.show(this)
             }
             ready != null -> Shell(ready)
+            choosing && profiles.lost -> ProfilesLost(profiles.next != null, busy, unsaved, retry = ::startOver, renew = ::renew)
             choosing -> ProfileChooser(profiles, busy, unsaved, ::switchTo) { switchTo(null) }
             else -> Column(Modifier.fillMaxSize().background(colors.page).safeDrawingPadding()) {
                 RootHeader("Spotify")
@@ -352,11 +376,46 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Looking around ends the first visit at once. Logging in ends it only when Spotify names the account. */
     private fun enter(login: Boolean) {
-        if (!welcome || !resumed || (login && (app == null || busy))) return
+        if (!welcome || !resumed || failed || login && joining) return
+        arriving?.cancel()
+        told = ""
+        if (!login) {
+            signing = false
+            joining = false
+            arrive()
+            if (app == null && !busy) scope.launch { start() }
+            return
+        }
+        joining = true
+        arriving = scope.launch {
+            val known = prefs.contains(Profiles.key(active))
+            if (app == null && !busy) scope.launch { start() }
+            snapshotFlow { app != null && !busy }.first { it }
+            val app = app ?: return@launch
+            // A sign-in that was kept may need no login at all.
+            if (known) withTimeoutOrNull(8_000) { snapshotFlow { app.site.account != Account.Checking && !app.site.checking }.first { it } }
+            snapshotFlow { busy }.first { !it }
+            if (!app.member) logIn()
+            snapshotFlow { app.member && !app.site.checking }.first { it }
+            joining = false
+            arrive()
+        }
+    }
+
+    private fun arrive() {
         welcome = false
-        prefs.edit().putBoolean("welcome", false).apply()
-        if (login) logIn()
+        told = ""
+        // Before there is a sign-in the choice is noted together with it.
+        if (prefs.contains(Profiles.key(active))) prefs.edit().putBoolean("welcome", false).apply()
+    }
+
+    /** Says something where the person can see it. The welcome screen has its own line and its own Log in. */
+    private fun tell(app: App, text: String, action: String = "", act: () -> Unit = {}) {
+        if (!welcome) return app.over.say(text, action, act)
+        joining = false
+        told = if (text.endsWith(".")) text else "$text."
     }
 
     /** Only the very first profile is made here. A missing or unreadable one is never replaced. */
@@ -367,7 +426,7 @@ class MainActivity : ComponentActivity() {
         check(index == 0 && Profiles.read(notes).fresh)
         val handle = Profiles.create()
         // The sign-in and the choice of it are noted together, so a later launch never has to guess.
-        if (!prefs.edit().putString(key, handle).putInt("active", index).putInt("count", 1).putBoolean("welcome", true).commit()) {
+        if (!prefs.edit().putString(key, handle).putInt("active", index).putInt("count", 1).putBoolean("welcome", welcome).commit()) {
             // commit updates the in-memory map even when the disk write fails.
             prefs.edit().remove(key).remove("active").remove("count").remove("welcome").commit()
             error("Profile storage unavailable")
@@ -378,6 +437,7 @@ class MainActivity : ComponentActivity() {
     /** Opens another profile, or a new one when [index] is null. */
     private fun switchTo(index: Int?) {
         if (busy || index == active || (index != null && index !in profiles.ready)) return
+        val target = index ?: profiles.next ?: return app?.over?.say("This phone has no room for another profile") ?: Unit
         busy = true
         unsaved = false
         scope.launch {
@@ -387,11 +447,10 @@ class MainActivity : ComponentActivity() {
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { /* A disconnected profile must not prevent switching to a different one. */ }
             }
-            val target = index ?: profiles.next
             val saved = withContext(Dispatchers.IO) {
                 val before = prefs.all
                 // The new sign-in and the choice of it are noted together, so neither exists without the other.
-                val edit = prefs.edit().putInt("active", target).putInt("count", maxOf(profiles.next, target + 1))
+                val edit = prefs.edit().putInt("active", target).putInt("count", Profiles.count(target, profiles.next))
                 if (index == null) edit.putString(Profiles.key(target), Profiles.create())
                 val ok = edit.commit()
                 if (!ok) {
@@ -419,6 +478,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Starts a new profile after nothing stored here could be read. The old notes are copied as they are before
+     * anything is written, and without that copy nothing is.
+     */
+    private fun renew() {
+        val target = profiles.next ?: return
+        if (busy || !profiles.lost) return
+        busy = true
+        unsaved = false
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    keepNotes()
+                    val notes = try { prefs.all; prefs } catch (_: Throwable) {
+                        // Android won't write to a file it can't open, so the copy is all that is left of it.
+                        check(deleteSharedPreferences("profiles"))
+                        getSharedPreferences("profiles", MODE_PRIVATE)
+                    }
+                    notes.edit().putString(Profiles.key(target), Profiles.create()).putInt("active", target)
+                        .putInt("count", Profiles.count(target, target + 1)).putBoolean("welcome", true).commit()
+                } catch (_: Exception) { false }
+            }
+            if (saved) return@launch recreate()
+            unsaved = true
+            busy = false
+        }
+    }
+
+    private fun keepNotes() {
+        val folder = File(kept, System.currentTimeMillis().toString())
+        check(folder.mkdirs())
+        for (name in notebooks) {
+            val file = File(File(applicationInfo.dataDir, "shared_prefs"), name)
+            if (!file.exists()) continue
+            FileOutputStream(File(folder, name)).use { copy -> file.inputStream().use { it.copyTo(copy) }; copy.fd.sync() }
+        }
+    }
+
     /** Another site, opened by the person. It never takes the place of Spotify's page, which stays where it is. */
     private fun leave(link: Outside) {
         val client = session ?: return
@@ -436,17 +533,17 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Shows Spotify's own page, at [page] when one is named. [detail] says there what to look at. */
-    private fun visit(page: PlayerPage? = null, title: String = "Spotify", detail: String = "") {
+    private fun visit(page: PlayerPage? = null, title: String = "Spotify", detail: String = "", login: Boolean = false) {
         val client = session ?: return
         val app = app ?: return
         if (busy) return
         busy = true
-        signing = false
+        signing = login
         val owner = app.site.holder
         scope.launch {
             try {
                 if (!app.sound.bring()) return@launch
-                if (!app.sound.quiet()) return@launch app.over.say("The sound isn’t off yet, so Spotify stayed closed. Try again.")
+                if (!app.sound.quiet()) return@launch tell(app, "The sound isn’t off yet, so Spotify stayed closed. Try again.")
                 if (page is PlayerPage.Search && app.stage.settled) check(app.search.open(page, app.stage))
                 else if (page != null) app.stage.alone {
                     // A new document asks Android again, once the person has it in front.
@@ -456,9 +553,9 @@ class MainActivity : ComponentActivity() {
                     catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
                     check(app.stage.slide(page.path) || app.stage.load(page.path) || app.stage.replaced)
                 } else app.stage.alone { }
-                if (session !== client) return@launch
+                if (session !== client || login && !signing) return@launch
                 // Moving the page takes a while, and the account can end meanwhile.
-                if (page != null && app.site.holder != owner) return@launch app.over.say("The account changed, so Spotify stayed closed")
+                if (page != null && app.site.holder != owner) return@launch tell(app, "The account changed, so Spotify stayed closed")
                 // The page itself says where it stands and whose it is. When it can't, nothing here names an item.
                 // It is asked right before it shows, because Spotify can move it while the page beside it closes.
                 val sheet: suspend () -> WebsiteSheet = {
@@ -470,12 +567,12 @@ class MainActivity : ComponentActivity() {
                 // The page can move again while this waits its turn, so both are looked at right before it shows.
                 val seat = app.stage.seat
                 var moved = false
-                val same = { (page == null || app.site.holder == owner && app.stage.seat == seat).also { moved = !it } }
-                if (!front(client, app, sheet, same)) app.over.say(if (moved) "Something changed, so Spotify stayed closed. Try again." else "Spotify didn’t open. Try again.")
+                val same = { (!login || signing) && (page == null || app.site.holder == owner && app.stage.seat == seat).also { moved = !it } }
+                if (!front(client, app, sheet, same) && (!login || signing)) tell(app, if (moved) "Something changed, so Spotify stayed closed. Try again." else "Spotify didn’t open. Try again.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                app.over.say("Spotify isn’t ready yet. Try again.")
+                tell(app, "Spotify isn’t ready yet. Try again.")
             } finally {
                 busy = false
             }
