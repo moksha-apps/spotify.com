@@ -254,10 +254,11 @@ async function phone(doc: Document) {
   // The moves that this look was seen to make, and the only ones it takes back.
   const steps: { from: string; to: string }[] = [];
   /** Clicks what leads to another address and follows it there. Any other address isn't this look's doing. */
-  const go = async (selector: string, there: (path: string) => boolean, guard = (click: () => void) => { click(); return true; }) => {
+  const go = async (selector: string, there: (path: string) => boolean, guard = (click: () => void) => { click(); return true; },
+    fits?: (button: HTMLElement) => boolean) => {
     const start = from.path;
     let gone: HTMLElement | undefined;
-    if (!guard(() => { gone = press(doc, from, selector, settings); }) || !gone) return false;
+    if (!guard(() => { gone = press(doc, from, selector, settings, fits); }) || !gone) return false;
     await until(() => doc.location.pathname !== start, 3000);
     const to = doc.location.pathname;
     if (to === start || !there(to) || !untouched(doc, from)) return false;
@@ -290,12 +291,25 @@ async function phone(doc: Document) {
       opened = await until(() => untouched(doc, from) ? menu() : undefined, 3000);
       if (!opened) return 'unknown';
     }
+    const root = opened;
+    // Both items count only in the very menu that this look opened, while it is the only one.
+    const whole = () => root.isConnected && drawn(root) && Array.from(doc.querySelectorAll(settings)).filter(drawn).length === 1;
     const item = (name: string) => settings + ' [data-testid="settings-menu-' + name + '"]';
+    const inside = (name: string) => whole() && Array.from(root.querySelectorAll<HTMLElement>(item(name))).find(drawn);
     // A menu that offers no way to sign out belongs to nobody.
-    const profile = await until(() => shown(doc, item('logout')) && control(doc, item('profile')), 3000);
-    if (!profile) return same(doc, from) && menu() && !shown(doc, item('logout')) && !shown(doc, item('profile')) ? 'guest' : 'unknown';
+    const profile = await until(() => inside('logout') && inside('profile') && control(doc, item('profile')), 3000);
+    if (!profile) return same(doc, from) && whole() && !inside('logout') && !inside('profile') ? 'guest' : 'unknown';
     const user = (path: string) => /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})\/?$/.exec(path)?.[1];
-    if (!await go(item('profile'), path => !!user(path))) return 'unknown';
+    // A link says where it goes before it is clicked. An item without one has nowhere else to say it.
+    const goals = (button: HTMLElement) => [button, ...button.querySelectorAll('a[href]')]
+      .filter((node): node is HTMLAnchorElement => node.matches('a[href]')).map(link => link.origin === origin && !link.target ? user(link.pathname) : undefined);
+    let goal: string | undefined;
+    const fits = (button: HTMLElement) => {
+      const all = goals(button);
+      goal = all[0];
+      return button === profile && !!inside('logout') && inside('profile') === button && all.every(id => id && id === goal);
+    };
+    if (!await go(item('profile'), path => !!user(path) && (!goal || user(path) === goal), undefined, fits)) return 'unknown';
     const id = user(from.path);
     if (!id || id === '.' || id === '..' || widget(doc) || shown(doc, '[data-testid="login-button"]')) return 'unknown';
     if (!same(doc, from)) return 'unknown';
@@ -304,7 +318,8 @@ async function phone(doc: Document) {
     return 'member';
   } finally {
     if (opened && menu() === opened) {
-      press(doc, from, settings + ' [data-testid="cancel-button"]', settings);
+      const root = opened;
+      press(doc, from, settings + ' [data-testid="cancel-button"]', settings, button => root.isConnected && root.contains(button));
       await until(() => menu() !== opened, 1000);
     }
     left = asked && (!opened || menu() === opened) ? { menu: opened, label: '', input: from.input } : undefined;
