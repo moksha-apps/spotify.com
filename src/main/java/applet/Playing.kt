@@ -89,16 +89,16 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
      * Replaces the page, which is the only way anything here does. What played or was pressed ends with the
      * old document. True only once a new one stands at [path], silent. A [press] that needs the new page
      * keeps its place and nothing else. [allowed] is asked right before the page is sent anywhere. [agreed] is
-     * what [consent] gave, for a person who has already been asked. Without leave the page goes to [instead], if anywhere.
+     * what [consent] gave, for a person who has already been asked. Without leave the page goes to what [instead] gives, if anywhere.
      */
-    suspend fun load(path: String, press: Sound.Press? = null, agreed: Int = -1, instead: String? = null, allowed: suspend () -> Boolean = { true }): Boolean {
+    suspend fun load(path: String, press: Sound.Press? = null, agreed: Int = -1, instead: () -> String? = { null }, allowed: suspend () -> Boolean = { true }): Boolean {
         replaced = false
         if (used && agreed != uses && !spare(false)) return false
         if (!(if (press != null) press.hush() else sound.quiet())) return false
         val old = where(path)?.optString("page").orEmpty()
         val since = System.currentTimeMillis()
         // Asking the person and the page took a while, and the press can be over.
-        val goal = if (allowed()) path else instead ?: return false
+        val goal = if (allowed()) path else instead() ?: return false
         if (press?.live == false || !client.loadPath("main", goal)) return false
         fresh("")
         // Asking to go somewhere is not being there. Only another document proves it.
@@ -146,22 +146,6 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
             if (withTimeoutOrNull(2000) { while (client.accountScope("main") == null) delay(150); true } == null) return false
         }
         return false
-    }
-
-    /**
-     * Sends the page to [path] a single time, for what must not go out twice. True once it stands there, and null
-     * when nobody can say whether it went. [over] ends when the reason to go has, and a page that hasn't left by
-     * then stays.
-     */
-    suspend fun once(path: String, over: suspend () -> Unit, allowed: suspend () -> Boolean): Boolean? {
-        if (!allowed()) return false
-        seat++
-        val there = unless(over) { client.openPath("main", path) }
-        at = ""
-        if (there != true && withTimeoutOrNull(2_500) { while (!stands(path)) delay(250); true } == null) return null
-        at = path
-        if (owner == null) round++
-        return true
     }
 
     /** The person had the page to themselves, so it can be anywhere now. */

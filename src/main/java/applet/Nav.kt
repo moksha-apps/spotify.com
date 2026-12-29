@@ -17,7 +17,7 @@ internal sealed class PlayerPage(val path: String) {
     class Profile(id: String) : PlayerPage("/user/" + id.also {
         require(it.matches(Regex("[A-Za-z0-9_.-]{1,80}")) && it != "." && it != "..")
     })
-    class Search(val term: String, val kind: SearchKind, val keepPlayer: Boolean = false) : PlayerPage("/search/" + (if (kind == SearchKind.All || kind.mixedFallback) "" else kind.path + "/") + Uri.encode(term.also {
+    class Search(val term: String, val kind: SearchKind) : PlayerPage("/search/" + (if (kind == SearchKind.All || kind.mixedFallback) "" else kind.path + "/") + Uri.encode(term.also {
         require(it.isNotBlank() && it != "." && it != ".." && it.length <= 90)
     })) {
         val mobilePath = "/search/" + (if (kind.mixedFallback) "all" else kind.path) + "/" + Uri.encode(term)

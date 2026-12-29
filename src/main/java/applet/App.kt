@@ -96,6 +96,7 @@ internal class App(
         search.honors = site::honors
         search.anonymous = { site.anonymous }
         search.nobody = site::nobody
+        search.place = { trail.tab to trail.top }
         site.adopted = { stranger ->
             search.adopt(stranger)
             if (stranger) {
@@ -234,7 +235,7 @@ internal class App(
     private var away = false
 
     /** Nothing starts, and nothing is heard, once the applet is no longer in front. */
-    fun leave() { away = true; sound.stop() }
+    fun leave() { away = true; search.away(); sound.stop() }
 
     fun returned() { away = false }
 

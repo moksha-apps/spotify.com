@@ -50,16 +50,22 @@ internal class Search(private val session: Session, private val catalog: Catalog
     /** The page itself says so right now. Every suggestion asks that anew before it goes out. */
     var nobody: suspend () -> Boolean = { false }
 
+    /** Where the person is. */
+    var place: () -> Any? = { null }
+    /** Goes up with every edit, choice, submit and leave. The same words typed again are another search. */
+    private var turn by mutableIntStateOf(0)
+
     private val term get() = query.trim()
     private val searchable get() = term.isNotEmpty() && term != "." && term != ".."
 
     fun type(value: String) {
+        if (value.take(90) != query) turn++
         query = value.take(90)
         if (suggesting || term != asked) drop()
         if (suggest && anonymous() && term.length >= 3) run(suggestions = true)
     }
 
-    fun clear() { type(""); asked = "" }
+    fun clear() { turn++; type(""); asked = "" }
 
     /** The account is gone, and with it everything it looked for. */
     fun end() {
@@ -78,6 +84,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
 
     fun choose(next: SearchKind) {
         if (kind == next) return
+        turn++
         kind = next
         if (asked.isNotEmpty()) submit()
     }
@@ -117,6 +124,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
 
     private fun run(suggestions: Boolean = false, mobile: Boolean = false) {
         if (!searchable) return
+        turn++
         val wanted = term
         val desktop = !mobile && (catalog.steady() || kind !in listOf(SearchKind.Albums, SearchKind.Songs))
         clearReturn()
@@ -142,7 +150,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
                 while (pass()?.let { it.owner == own.owner && it.seal == own.seal } == true && !(if (suggestions) nobody() else honors(own, false))) delay(200)
             }
             val page = PlayerPage.Search(wanted, kind)
-            val sent = catalog.once(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, { over(own, false) }) {
+            val sent = catalog.once(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, { over(own) }) {
                 honors(own, false).also { if (!it) halted = true } && (!suggestions || suggest && nobody())
             }
             // The page may have gone and lost its proof on the way. Its results count once the same person is back.
@@ -159,10 +167,8 @@ internal class Search(private val session: Session, private val catalog: Catalog
     private suspend fun proof(by: String?): Pass =
         checkNotNull(withTimeoutOrNull(45_000) { snapshotFlow { pass() }.filterNotNull().first() }?.takeIf { by == null || it.owner == by }) { "Not proven" }
 
-    /** Ends when [own] no longer holds, for the page that plays with [player]. */
-    private suspend fun over(own: Pass, player: Boolean) {
-        snapshotFlow { pass() }.first { it == null || it.owner != own.owner || it.seal != own.seal || player && it.player != own.player }
-    }
+    /** Ends when [own] no longer holds. */
+    private suspend fun over(own: Pass) { snapshotFlow { pass() }.first { it == null || it.owner != own.owner || it.seal != own.seal } }
 
     /** Something else took the page, or a new one took its place, before the answer came. */
     private fun cut(request: Any) {
@@ -229,11 +235,15 @@ internal class Search(private val session: Session, private val catalog: Catalog
 
     /** Leaving the app ends a search in progress. Coming back offers it again, and only the person sends it. */
     fun stop() {
+        away()
         forget()
         returning?.cancel()
         checking = false
         halt()
     }
+
+    /** The applet is no longer in front, so nothing that was asked for before moves Spotify's page after this. */
+    fun away() { turn++ }
 
     /** Ends a search that still waits for its answer and keeps the words. */
     fun halt() {
@@ -263,19 +273,25 @@ internal class Search(private val session: Session, private val catalog: Catalog
         missed = false
     }
 
-    /** Whether [page] is still what the person looks for. */
-    fun wants(page: PlayerPage.Search) = term == page.term && kind == page.kind
+    /** One press that asks for [page] on the page that plays. It ends with the words, the place and the screen it came from. */
+    inner class Visit(val page: PlayerPage.Search) {
+        private val mine = turn
+        private val from = place()
+        val own = pass()
+        val live get() = turn == mine && place() == from && term == page.term && kind == page.kind
+    }
 
     /**
-     * Opens the search on Spotify's own page and sends it a single time. Null when nobody can say whether it
-     * went. Without a proof that has held since [own] the search page opens blank.
+     * Opens Spotify's own search and gives the address it stands at, or null when [visit] is over or nothing opened.
+     * The words go along only for a guest, when the page that plays says so itself right before it loads. Somebody
+     * signed in types them there: that page moves in its own time, and nothing can tell it whose words they were.
      */
-    suspend fun open(page: PlayerPage.Search, stage: Stage, own: Pass?, allowed: suspend () -> Boolean): Boolean? = stage.alone {
-        if (page.keepPlayer) return@alone true
-        // Only a page that names somebody can move without loading anew.
-        if (own?.owner == null) return@alone stage.load(page.path, instead = "/search", allowed = allowed) || stage.replaced
-        val moved = stage.once(page.path, { over(own, true) }, allowed)
-        if (moved == false) stage.slide("/search") || stage.load("/search") || stage.replaced else moved
+    suspend fun open(visit: Visit, stage: Stage): String? = stage.alone {
+        val named = visit.own?.owner != null
+        if (named && stage.settled && stage.slide(BLANK) { visit.live }) return@alone BLANK
+        val there = if (visit.own == null || named) stage.load(BLANK) { visit.live }
+            else stage.load(visit.page.path, instead = { BLANK.takeIf { visit.live } }) { visit.live && honors(visit.own, true) && visit.live }
+        if (there) stage.at else BLANK.takeIf { stage.replaced }
     }
 
     fun siteOpened() {
@@ -324,3 +340,6 @@ internal class Search(private val session: Session, private val catalog: Catalog
         }
     }
 }
+
+/** Spotify's search page without any words. */
+internal const val BLANK = "/search"

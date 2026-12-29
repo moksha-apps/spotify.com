@@ -683,44 +683,40 @@ class MainActivity : ComponentActivity() {
         busy = true
         signing = login
         val owner = app.site.holder
-        val pass = app.site.pass
-        // What somebody looks for goes to this page only under the proof they asked with.
-        val fit: suspend () -> Boolean = { page !is PlayerPage.Search || app.search.wants(page) && pass != null && app.site.honors(pass, player = true) && app.search.wants(page) }
+        // Pressed for a search, this lasts as long as that search does.
+        val search = (page as? PlayerPage.Search)?.let { app.search.Visit(it) }
         scope.launch {
             try {
                 if (!app.sound.bring()) return@launch
                 if (!app.sound.quiet()) return@launch tell(app, "The sound isn’t off yet, so Spotify stayed closed. Try again.")
-                if (page is PlayerPage.Search && app.stage.settled) {
-                    // The words are not sent a second time by themselves, wherever the first time ended.
-                    val there = app.search.open(page, app.stage, pass, fit)
-                        ?: return@launch tell(app, "Spotify didn’t confirm the search", "Search again") { visit(page, title, detail) }
-                    check(there)
-                }
-                else if (page != null) app.stage.alone {
+                var goal = page?.path
+                if (search != null) {
+                    goal = app.search.open(search, app.stage)
+                    if (!search.live) return@launch tell(app, "The search changed, so Spotify stayed closed")
+                    checkNotNull(goal)
+                } else if (page != null) app.stage.alone {
                     // A new document asks Android again, once the person has it in front.
-                    // Before that it can't say whose it is, so the person types there what they look for.
-                    if (!app.stage.settled) return@alone check(app.stage.load(page.path, instead = "/search", allowed = fit) || app.stage.replaced)
+                    if (!app.stage.settled) return@alone check(app.stage.load(page.path) || app.stage.replaced)
                     // An open full player would cover the page being asked for.
                     try { withTimeoutOrNull(1000) { client.control("main", "playback", JSONObject().put("action", "Close"), ControlJson, ControlJson) } }
                     catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
-                    check(app.stage.slide(page.path, fit) || app.stage.load(page.path, allowed = fit) || app.stage.replaced)
+                    check(app.stage.slide(page.path) || app.stage.load(page.path) || app.stage.replaced)
                 } else app.stage.alone { }
                 if (session !== client || login && !signing) return@launch
-                if (page is PlayerPage.Search && !app.search.wants(page)) return@launch tell(app, "The search changed, so Spotify stayed closed")
                 // Moving the page takes a while, and the account can end meanwhile.
                 if (page != null && app.site.holder != owner) return@launch tell(app, "The account changed, so Spotify stayed closed")
                 // The page itself says where it stands and whose it is. When it can't, nothing here names an item.
                 // It is asked right before it shows, because Spotify can move it while the page beside it closes.
                 val sheet: suspend () -> WebsiteSheet = {
-                    val known = page == null || title == "Spotify" && detail.isEmpty() || app.stage.confirms(page.path, owner)
+                    val known = goal == null || title == "Spotify" && detail.isEmpty() || app.stage.confirms(goal, owner)
                     // The page is silent wherever Spotify put it, and only the right place gets its own name.
-                    WebsiteSheet(if (known) title else "Spotify", if (known) detail.ifEmpty { if (app.sound.able) "What plays on this page is silent" else "" }
+                    WebsiteSheet(if (known) title else "Spotify", if (known) detail.ifEmpty { if (search != null && goal == BLANK) "Type your search here" else if (app.sound.able) "What plays on this page is silent" else "" }
                         else if (owner == null) "" else "Check your account and the page first")
                 }
                 // The page can move again while this waits its turn, so both are looked at right before it shows.
                 val seat = app.stage.seat
                 var moved = false
-                val same = { (!login || signing) && (page == null || app.site.holder == owner && app.stage.seat == seat).also { moved = !it } }
+                val same = { (!login || signing) && search?.live != false && (page == null || app.site.holder == owner && app.stage.seat == seat).also { moved = !it } }
                 if (!front(client, app, sheet, same) && (!login || signing)) tell(app, if (moved) "Something changed, so Spotify stayed closed. Try again." else "Spotify didn’t open. Try again.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
