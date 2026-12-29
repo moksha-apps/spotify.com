@@ -30,6 +30,7 @@ import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
+import java.util.UUID
 
 private const val NOBODY = -1
 
@@ -61,6 +62,7 @@ class MainActivity : ComponentActivity() {
         override val activity get() = this@MainActivity
         override val visited get() = seen
         override val quiet get() = needsSoundCheck
+        override val settling get() = this@MainActivity.settling
         override val stops get() = when (minutesLeft) {
             0 -> ""
             END -> if (app?.player?.now?.episode == true) "after this episode" else "after this song"
@@ -495,6 +497,8 @@ class MainActivity : ComponentActivity() {
     private var needsSoundCheck by mutableStateOf(false)
     private var muted by mutableStateOf(false)
     private var soundEpoch = 0
+    private var settleJob: Job? = null
+    private var settling by mutableStateOf(false)
     private var soundDialog: AlertDialog? = null
 
     private val unplugged = object : BroadcastReceiver() {
@@ -510,13 +514,38 @@ class MainActivity : ComponentActivity() {
     private fun settleSound() {
         val client = session ?: return
         if (!resumed || !needsSoundCheck || prefs.getBoolean("mute-$active", false)) return
-        scope.launch {
-            quietJob?.join()
+        settleJob?.cancel()
+        settling = true
+        settleJob = scope.launch {
+            try {
+                quietJob?.join()
+                val idle = withTimeoutOrNull(6_000) { silent(client) } == true
+                if (session !== client) return@launch
+                if (!idle) return@launch explainMute()
+                restoreSound(client)?.join()
+                val app = app ?: return@launch
+                if (app.player.interrupted && !needsSoundCheck && !websiteVisible) app.over.say("Paused when you left")
+                app.player.interrupted = false
+            } finally { if (settleJob === coroutineContext[Job]) settling = false }
+        }
+    }
+
+    /**
+     * The page wakes slowly. It gets a moment to show the pause it was given on leaving, and is
+     * asked again only if it still plays while the applet covers it. Once the person is looking at Spotify's page, what plays there is up to them.
+     */
+    private suspend fun silent(client: Session): Boolean {
+        val attempt = UUID.randomUUID().toString()
+        val woke = SystemClock.elapsedRealtime()
+        while (true) {
             val idle = try { withTimeoutOrNull(2_500) { client.idle() } == true }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { false }
-            if (session !== client) return@launch
-            if (idle) restoreSound(client) else explainMute()
+            if (idle || !resumed || websiteVisible || session !== client) return idle
+            if (SystemClock.elapsedRealtime() - woke > 1_500) try { client.pauseLocalMedia(attempt) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { }
+            delay(400)
         }
     }
 
@@ -533,11 +562,11 @@ class MainActivity : ComponentActivity() {
             }.show()
     }
 
-    private fun restoreSound(client: Session) {
-        if (!resumed || session !== client || !needsSoundCheck) return
+    private fun restoreSound(client: Session): Job? {
+        if (!resumed || session !== client || !needsSoundCheck) return null
         quietJob?.cancel()
         val epoch = ++soundEpoch
-        scope.launch {
+        return scope.launch {
             val restored = try { client.setAudioMuted("main", false) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { false }
@@ -550,9 +579,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun pauseOutput() {
+    /** With [late], a press may still reach Spotify, so the page is held for a while instead of paused once. */
+    private fun pauseOutput(late: Boolean = false) {
         val client = session ?: return
-        if (!seen && app?.player?.now == null) return
+        // The clock is no longer read once the applet has left the front, so it alone cannot say that nothing plays.
+        if (!seen && !late && app?.player?.now == null && app?.stage?.heard != true) return
         quietJob?.cancel()
         val epoch = ++soundEpoch
         if (webView) {
@@ -566,12 +597,15 @@ class MainActivity : ComponentActivity() {
             if (session !== client || epoch != soundEpoch) return@launch
             muted = muted || silenced
             if (resumed && websiteVisible) explainMute()
-            val result = withTimeoutOrNull(1800) {
-                repeat(3) {
-                    if (session !== client) return@withTimeoutOrNull LocalPause.Unobserved
+            var last = LocalPause.Failed
+            var attempt = UUID.randomUUID().toString()
+            withTimeoutOrNull(if (late) 8_000 else 3_000) {
+                while (session === client) {
                     try {
-                        val outcome = client.pauseLocalMedia()
-                        if (outcome != LocalPause.Failed) return@withTimeoutOrNull outcome
+                        last = client.pauseLocalMedia(attempt)
+                        if (!late && last != LocalPause.Failed) return@withTimeoutOrNull
+                        // Whatever plays after a confirmed pause is a new start and needs its own press.
+                        if (last == LocalPause.Paused) attempt = UUID.randomUUID().toString()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -579,9 +613,8 @@ class MainActivity : ComponentActivity() {
                     }
                     delay(180)
                 }
-                LocalPause.Failed
             }
-            if (session === client && soundEpoch == epoch && result != LocalPause.Paused && !muted)
+            if (session === client && soundEpoch == epoch && last != LocalPause.Paused && !muted)
                 app?.over?.say("Couldn’t confirm the pause. Check it on Spotify.", "Open") { visit() }
         }
     }
@@ -589,6 +622,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        app?.returned()
         settleSound()
         app?.search?.resume()
     }
@@ -608,7 +642,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         app?.search?.stop()
         setTimer(0)
-        pauseOutput()
+        pauseOutput(late = app?.leave() == true)
         super.onStop()
     }
 

@@ -15,6 +15,8 @@ internal interface Host {
     /** Spotify's own page has been shown at least once, so it can be left open for a person's own steps. */
     val visited: Boolean
     val quiet: Boolean
+    /** The applet is back in front and still making sure that nothing plays before sound returns. */
+    val settling: Boolean
     /** When the sleep timer stops playback, such as "in 12 min", or nothing while it is off. */
     val stops: String
     /** The profiles that can be opened. */
@@ -149,13 +151,26 @@ internal class App(
 
     private fun due(wish: Wish) = site.holder == wish.owner
 
+    private var away = false
+
+    /** Nothing starts once the applet is out of sight. True when a press may still be on its way to Spotify. */
+    fun leave(): Boolean {
+        away = true
+        val pressing = start?.isActive == true
+        start?.cancel()
+        return pressing
+    }
+
+    fun returned() { away = false }
+
     private fun begin(wish: Wish) {
-        if (!due(wish)) return
+        if (away || !due(wish)) return
         val (path, item) = wish.path to wish.item
         start?.cancel()
         start = scope.launch {
             starting = item ?: path
             try {
+                snapshotFlow { host.settling }.first { !it }
                 when (stage.start(path, item, wish.owner)) {
                     Start.Playing -> Unit
                     Start.Alone -> over.say("Only this one plays. Spotify hasn’t loaded its place in the list.")

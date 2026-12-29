@@ -1,7 +1,7 @@
 import { locator } from './actions.ts';
 
 const origin = 'https://open.spotify.com';
-type Request = { action?: string; generation?: string; expected?: string; previousRate?: string; path?: string; item?: string };
+type Request = { action?: string; generation?: string; expected?: string; previousRate?: string; path?: string; item?: string; attempt?: string };
 
 type StartRequest = Request & { submissionId?: string; attemptId?: string; target?: string };
 
@@ -39,7 +39,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const before = previous;
     previous = undefined;
     if (document.location.origin !== origin) return {};
-    if (request.action === 'stopLocal') return pauseLocal(document);
+    if (request.action === 'stopLocal') return pauseLocal(document, request.attempt);
     if (request.action === 'idle') return { idle: idle(document) };
     if (document.hidden || document.defaultView?.navigator.onLine === false) return {};
     const owner = currentOwner(document);
@@ -76,7 +76,11 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
   // element where the page has one. The phone layout keeps its sound out of the
   // document, so there the toggle is pressed, once, and only while Spotify names
   // no other device. Never pause a remote session.
-  function pauseLocal(doc: Document) {
+  // Its label can take a moment to follow. Pressing again would start the music,
+  // so one attempt presses once and after that only looks.
+  let stopping: string | undefined;
+
+  function pauseLocal(doc: Document, attempt?: string) {
     previous = undefined;
     const unknown = { paused: false, observed: 0 };
     if (doc.location.origin !== origin) return unknown;
@@ -89,7 +93,10 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     if (!doc.hidden && !owner) return unknown;
     if (owner && (!belongsTo(clock.item, owner) || !belongsTo(clock.local ?? clock.root, owner))) return unknown;
     if (!clock.local) {
-      if (clock.label === 'Pause') clock.toggle.click();
+      if (clock.label === 'Pause' && (!attempt || attempt !== stopping)) {
+        stopping = attempt;
+        clock.toggle.click();
+      }
       return { paused: clock.toggle.getAttribute('aria-label') === 'Play', observed: 1 };
     }
     if (!clock.local.paused) {

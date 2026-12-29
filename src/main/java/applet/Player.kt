@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import org.json.JSONObject
+import java.util.UUID
 
 internal object ControlJson : Codec<JSONObject> {
     override fun encode(value: JSONObject) = value.toString()
@@ -22,8 +23,9 @@ private suspend fun Session.transport(input: JSONObject): JSONObject =
 
 internal enum class LocalPause { Paused, Unobserved, Failed }
 
-internal suspend fun Session.pauseLocalMedia(): LocalPause {
-    val reply = transport(JSONObject().put("action", "stopLocal"))
+/** One [attempt] presses Spotify's pause button at most once, however often it is asked. */
+internal suspend fun Session.pauseLocalMedia(attempt: String = UUID.randomUUID().toString()): LocalPause {
+    val reply = transport(JSONObject().put("action", "stopLocal").put("attempt", attempt))
     return when {
         reply.optInt("observed") == 0 -> LocalPause.Unobserved
         reply.optBoolean("paused") -> LocalPause.Paused
@@ -108,6 +110,8 @@ internal class Player(private val client: Session) {
     var unseen: suspend (suspend () -> Unit) -> Unit = {}
     /** Whether Spotify's page has proven the account the applet shows. */
     var ours: () -> Boolean = { true }
+    /** Something was playing when the applet last left the front. */
+    var interrupted = false
     private var opened = 0L
     /** What the page last named as playing, whoever it belongs to. */
     val item get() = confirmed?.item
@@ -159,6 +163,7 @@ internal class Player(private val client: Session) {
         requests = inbox
         try { poll(inbox) } finally {
             requests = null
+            interrupted = confirmed?.playing == true
             show(null)
             asked = null
             inbox.close()
