@@ -105,8 +105,8 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
         }
     }
 
-    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false, name: String? = null, again: Boolean = false): Boolean {
-        if (working) return false
+    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false, name: String? = null, again: Boolean = false, by: String? = null): Boolean {
+        if (working || (option != null && (by == null || by != owner))) return false
         var confirmed = false
         working = true
         val expected = owner
@@ -220,6 +220,9 @@ internal class Actions(
 
     val unresolved get() = changes.owner != null && changes.blocked && !changes.working && changes.message.isNotBlank()
 
+    /** Whether the account that asked for a change is still the one signed in. */
+    private fun mine(who: String?) = who != null && who == site.holder && (changes.owner == null || changes.owner == who)
+
     fun of(path: String) = options.filter { it.path == path }
 
     /** True or false when Spotify shows it, null when it shows neither. */
@@ -321,13 +324,14 @@ internal class Actions(
 
     /** Shows the new state at once and puts the old one back if Spotify does not confirm it. */
     fun toggle(path: String, was: Boolean) {
-        if (path in guesses) return
+        val who = site.holder
+        if (path in guesses || !mine(who)) return
         guesses[path] = !was
         scope.launch {
             try {
                 hold {
                     val option = find(path, if (was) unsaves - KEPT else saves)
-                    if (option == null) over.say("Spotify didn’t offer this here") else apply(option)
+                    if (!mine(who)) Unit else if (option == null) over.say("Spotify didn’t offer this here") else apply(option, who)
                 }
             } finally {
                 guesses.remove(path)
@@ -338,46 +342,55 @@ internal class Actions(
 
     /** Presses one named control on [path], going there first when needed. */
     fun press(path: String, label: String) {
+        val who = site.holder
         scope.launch {
-            try { hold { find(path, setOf(label))?.let { choose(it) } ?: over.say("Spotify didn’t offer this here") } }
+            try { hold {
+                val option = find(path, setOf(label))
+                if (!mine(who)) Unit else if (option == null) over.say("Spotify didn’t offer this here") else choose(option)
+            } }
             finally { leave() }
         }
     }
 
     fun choose(option: Option) {
         val ask = question(option)
+        val who = site.holder
         if (ask == null) {
             // Taken now, so the sheet that is closing leaves Spotify's menu open for this.
             holds++
-            scope.launch { try { apply(option) } finally { holds--; leave() } }
+            scope.launch { try { apply(option, who) } finally { holds--; leave() } }
         }
         else over.ask(ask.first, ask.second, ask.third, danger = option.label in setOf("Clear queue", "Remove as collaborator")) {
-            scope.launch { apply(option); leave() }
+            scope.launch { apply(option, who); leave() }
         }
     }
 
-    private suspend fun apply(option: Option, name: String? = null, again: Boolean = false): Boolean {
+    /** Makes one change for [who], the account it was chosen under. Under any other it is dropped. */
+    private suspend fun apply(option: Option, who: String?, name: String? = null, again: Boolean = false): Boolean {
+        if (!mine(who)) return false
         if (changes.working || changes.blocked) {
             if (changes.blocked && !changes.working) review() else over.say("Still checking the last change")
             return false
         }
         val now = hold { find(option.path, setOf(option.label), option.list) }
+        if (!mine(who)) return false
         if (now == null) { over.say("Spotify changed this page. Try again."); return false }
-        val done = hold { changes.reconcile(now, name = name, again = again) }
+        val done = hold { changes.reconcile(now, name = name, again = again, by = who) }
+        if (!mine(who)) return false
         if (done && now.list.isNotEmpty() && !again && ask(null)?.optString("answer") == "already") {
             over.ask("Already in ${now.list}", "“${now.title}” is in this playlist. Adding it again makes a second copy.", "Add anyway", "Don’t add") {
-                scope.launch { apply(now, again = true); leave() }
+                scope.launch { apply(now, who, again = true); leave() }
             }
             return false
         }
         val last = changes.undo?.takeIf { done && it.path == option.path }
         if (done && option.label == "Add to queue") over.say(changes.message, "View", queue)
-        else if (last == null) over.say(changes.message, if (done || !changes.review) "" else "Check") { review() }
+        else if (last == null) over.say(changes.message.ifBlank { "Spotify changed this page. Try again." }, if (done || !changes.review) "" else "Check") { review() }
         else over.say(changes.message, "Undo") {
             scope.launch {
                 hold {
                     val back = find(last.path, setOf(last.inverse))
-                    if (back == null) over.say("Spotify no longer offers the undo") else apply(back)
+                    if (!mine(who)) Unit else if (back == null) over.say("Spotify no longer offers the undo") else apply(back, who)
                 }
                 leave()
             }
@@ -388,7 +401,7 @@ internal class Actions(
     /** Runs one change over the chosen rows and stops at the first one Spotify does not confirm. */
     fun batch(label: String, paths: List<String>, done: () -> Unit) {
         if (chosen.second > 0 || paths.size !in 1..20) return
-        val account = changes.owner
+        val account = changes.owner ?: return
         val epoch = changes.epoch
         stopping = false
         chosen = 0 to paths.size
@@ -397,10 +410,11 @@ internal class Actions(
             try {
                 for (path in paths) {
                     val option = of(path).firstOrNull { it.label == label } ?: break
-                    if (stopping || account != changes.owner || epoch != changes.epoch || !changes.reconcile(option)) break
+                    if (stopping || account != changes.owner || epoch != changes.epoch || !changes.reconcile(option, by = account)) break
                     count++
                     chosen = count to paths.size
                 }
+                if (!mine(account)) return@launch
                 changes.undo = null
                 val rest = if (changes.blocked) " " + changes.message else ""
                 over.say("${said[label] ?: label} · $count of ${paths.size}$rest")
@@ -424,6 +438,7 @@ internal class Actions(
 
     /** Spotify only offers a name change while its own edit form is open. */
     fun rename(option: Option) = over.open(if ("display" in option.label) "Change your name" else "Rename playlist") {
+        val who = remember { site.holder }
         var draft by remember { mutableStateOf(option.title) }
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { focus.requestFocus() }
@@ -437,7 +452,7 @@ internal class Actions(
                 else -> "Anyone who can see this can see the new name."
             })
             Button(if (option.draft) "Fill in name" else "Save", Modifier.fillMaxWidth(), Look.Primary,
-                enabled = clean && next != option.title) { over.close(); scope.launch { apply(option, next) } }
+                enabled = clean && next != option.title) { over.close(); scope.launch { apply(option, who, next) } }
         }
     }
 }

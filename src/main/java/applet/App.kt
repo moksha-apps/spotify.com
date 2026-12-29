@@ -38,6 +38,9 @@ internal interface Host {
     fun switchTo(profile: Int, add: Boolean = false)
 }
 
+/** Something [owner] asked to hear. It waits for that account only, never for whoever comes next. */
+internal class Wish(val owner: String, val path: String, val item: String?)
+
 /** Everything the screens share. One is made for each open session. */
 internal class App(
     val host: Host, val site: Site, val stage: Stage, val catalog: Catalog, val search: Search, val actions: Actions,
@@ -138,35 +141,44 @@ internal class App(
     fun play(path: String, item: String? = null) {
         if (!member) return needAccount("Log in to listen", "Spotify plays music for signed-in listeners. You can still look around.")
         if (sounding(item ?: path)) return player.send("Pause")
-        begin(path, item)
+        begin(Wish(site.holder ?: return, path, item))
     }
 
-    private fun begin(path: String, item: String?) {
+    private fun due(wish: Wish) = site.holder == wish.owner
+
+    private fun begin(wish: Wish) {
+        if (!due(wish)) return
+        val (path, item) = wish.path to wish.item
         start?.cancel()
         start = scope.launch {
             starting = item ?: path
             try {
-                when (stage.start(path, item)) {
+                when (stage.start(path, item, wish.owner)) {
                     Start.Playing -> Unit
                     Start.Alone -> over.say("Only this one plays. Spotify hasn’t loaded its place in the list.")
-                    Start.Ask -> permit = path to item
-                    Start.Silent -> silent(path, item)
-                    Start.Unproven -> if (!site.clash) over.say("Spotify hasn’t confirmed your account for playing yet", "Try again") { begin(path, item) }
-                    Start.Refused -> over.say("Spotify didn’t start it", "Open Spotify") { visit(item ?: path) }
+                    Start.Ask -> if (due(wish)) permit = wish
+                    Start.Silent -> if (due(wish)) silent(wish)
+                    Start.Unproven -> if (!site.clash && due(wish)) over.say("Spotify hasn’t confirmed your account for playing yet", "Try again") { begin(wish) }
+                    Start.Refused -> if (due(wish)) over.say("Spotify didn’t start it", "Open Spotify") { visit(item ?: path) }
                 }
             } finally { starting = null }
         }
     }
 
     /** Spotify took the press and nothing sounded. What helps depends on whether Android asked. */
-    private fun silent(path: String, item: String?) {
+    private fun silent(wish: Wish) {
+        val (path, item) = wish.path to wish.item
         val devices = { deviceSheet(over, player, playerActions()) }
         when {
             stage.heard -> over.say("Spotify didn’t start it", "Open Spotify") { visit(item ?: path) }
             stage.answers > 0 -> over.ask("Nothing played",
                 "Protected audio wasn’t allowed, or it isn’t working on this phone. Your lists still work. Asking again reloads Spotify’s page.",
                 "Ask again", "Pick a device", other = devices) {
-                scope.launch { if (stage.load("/")) permit = path to item else over.say("Spotify isn’t ready yet. Try again.") }
+                scope.launch {
+                    if (!due(wish)) return@launch
+                    val loaded = stage.load("/")
+                    if (due(wish)) { if (loaded) permit = wish else over.say("Spotify isn’t ready yet. Try again.") }
+                }
             }
             else -> over.ask("Android didn’t ask", "Without its answer nothing can play here. Only restarting this applet brings the question back. You stay logged in.",
                 "Restart", "Pick a device", other = devices) { host.restart() }
@@ -174,20 +186,25 @@ internal class App(
     }
 
     /** What waits for protected audio to be allowed, while the applet explains it. */
-    var permit by mutableStateOf<Pair<String, String?>?>(null); private set
+    var permit by mutableStateOf<Wish?>(null); private set
 
     fun refuse() {
-        val (path, item) = permit ?: return
+        val wish = permit ?: return
         permit = null
-        off(path, item)
+        off(wish)
     }
 
-    private fun off(path: String, item: String?) = over.say("Playback is off", "Turn on") { permit = path to item }
+    private fun off(wish: Wish) = over.say("Playback is off", "Turn on") { if (due(wish)) permit = wish }
 
     fun allow() {
-        val (path, item) = permit ?: return
+        val wish = permit ?: return
         permit = null
-        host.permit { answer -> if (answer == Permit.Refused) off(path, item) else begin(path, item) }
+        if (!due(wish)) return
+        host.permit { answer ->
+            // The person had Spotify's page in front, where the account can change.
+            if (!due(wish)) over.say("The account changed. Press play again.")
+            else if (answer == Permit.Refused) off(wish) else begin(wish)
+        }
     }
 
     fun needAccount(title: String, note: String) = over.ask(title, note, "Log in", "Not now") { host.login() }

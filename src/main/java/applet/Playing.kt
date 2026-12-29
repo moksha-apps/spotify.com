@@ -187,30 +187,29 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         }
     }
 
-    /** Presses play on Spotify's page for [path], or for one [item] on it. */
-    suspend fun start(path: String, item: String?): Start {
+    /** Presses play on Spotify's page for [path], or for one [item] on it, as [member] asked. */
+    suspend fun start(path: String, item: String?, member: String): Start {
         if (!settled) return Start.Ask
-        val member = site.holder ?: return Start.Refused
+        if (site.holder != member) return Start.Refused
         if (owner != member) withTimeoutOrNull(25_000) { snapshotFlow { owner }.first { it == member } } ?: return Start.Unproven
         if (at != path && !alone { slide(path) }) {
             if (!load(path)) return Start.Refused
             if (!settled) return Start.Ask
         }
-        press(path, item)?.let { return it }
+        press(path, item, member)?.let { return it }
         // Spotify draws only part of a long list. The song's own page still plays it.
         if (item == null || !Regex("/(track|episode)/[A-Za-z0-9]{22}").matches(item) || !alone { slide(item) }) return Start.Refused
-        val alone = press(item, null) ?: return Start.Refused
+        val alone = press(item, null, member) ?: return Start.Refused
         return if (alone == Start.Playing) Start.Alone else alone
     }
 
     /** Null when Spotify shows no button for it. */
-    private suspend fun press(path: String, item: String?): Start? = alone {
+    private suspend fun press(path: String, item: String?, member: String): Start? = alone {
         val request = JSONObject().put("action", "Ready").put("path", path)
         if (item != null) request.put("item", item)
         repeat(12) {
             // Someone else's page must never play for this account.
-            val member = owner
-            if (member == null || member != site.holder) return@alone Start.Refused
+            if (owner != member || site.holder != member) return@alone Start.Refused
             val reply = control(request)
             if (reply?.optBoolean("already") == true) { heard = true; return@alone Start.Playing }
             if (reply?.optBoolean("covered") == true) control(JSONObject().put("action", "Close"))
