@@ -70,7 +70,7 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
     fun shows(vararg words: String) = term.isBlank() || words.any { it.contains(term.trim(), true) }
     Field(term, "Find a setting", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it }
     val account = topics.filter { shows(it.first, it.third) }
-    val hidden = shows("Private session", "Privacy") && app.hidden != null
+    val hidden = shows("Private session", "Privacy") && app.hidden != null && app.site.owner != null
     val look = shows("Appearance", "Theme", "Dark", "Text size", "Compact library", "Reduce motion", "Display")
     val sound = shows("Sound", "Mute", "Audio", "Sleep timer")
     val phone = shows("Storage", "Covers", "Moksha Settings", "Browser", "About", "Version")

@@ -110,11 +110,16 @@ private fun greeting(): String = when (java.util.Calendar.getInstance().get(java
 /** One Home shelf in full. */
 @Composable internal fun ShelfScreen(app: App, place: Place) {
     val rows = app.site.page("/").rows.orEmpty().filter { it.section == place.title }
+    val unproven = app.member && app.site.owner == null
     Column(Modifier.fillMaxSize()) {
-        PageHeader(place.title.ifEmpty { "On Spotify" }, { app.back() })
+        // A shelf can be named after the person, so its name goes out of sight with their account.
+        PageHeader(place.title.takeUnless { it.isEmpty() || unproven } ?: "On Spotify", { app.back() })
         LazyColumn(Modifier.weight(1f), state = place.scroll) {
             items(app, rows, "List", null)
-            if (rows.isEmpty()) item { Empty("This shelf has changed", "Spotify replaced it. Go back to see what’s there now.") }
+            if (rows.isEmpty()) item {
+                if (unproven) Empty("Checking your account", "This shelf comes back once Spotify confirms who is signed in.")
+                else Empty("This shelf has changed", "Spotify replaced it. Go back to see what’s there now.")
+            }
         }
     }
 }

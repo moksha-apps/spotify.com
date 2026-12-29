@@ -116,7 +116,7 @@ private fun Trail.scene(depth: Int = stack.size) = Scene(tab, stack.getOrNull(de
         site.broken -> Banner("This page stopped updating.", Icon.Warning, "Retry") { site.reload() }
         site.notice == "cookies" -> Banner("Spotify is asking about cookies.", Icon.Info, "Answer") { app.host.website() }
         site.notice == "offer" -> Banner("Spotify is showing an offer.", Icon.Info, "See it") { app.host.website() }
-        app.hidden == true -> Banner("Private session. Nobody sees what you play.", Icon.Hidden, "End") { app.privacy(false) }
+        app.hidden == true && site.owner != null -> Banner("Private session. Nobody sees what you play.", Icon.Hidden, "End") { app.privacy(false) }
         else -> Banner(null)
     }
 }
