@@ -63,9 +63,17 @@ private val openToGuests = setOf("genre", "concerts")
             items(app, shown, if (playable) "List" else view.layout, path.takeIf { playable }, picked, dated = playable && view.order == "Recently added")
             if (rows == null) item("wait") { Waiting(app, path) }
             else if (all.isEmpty()) item("bare") {
-                Empty("Nothing in here yet", if (path == "/collection/episodes") "Episodes you save from their menu are kept here."
-                    else "Find a song or an episode, open its menu and add it to this playlist.", art = "chill",
-                    action = "Find something to add", second = "See it on Spotify", other = { app.visit(path) }) { app.choose(Tab.Search) }
+                val (head, note, find) = when {
+                    path == "/collection/tracks" -> Triple("Songs you like go here", "Open a song’s menu to like it.", "Find songs")
+                    path == "/collection/episodes" -> Triple("Save episodes for later", "Open an episode’s menu to save it.", "Find podcasts")
+                    place.kind == "folder" -> Triple("This folder is empty", "Move playlists here from their menu.", "Go to library")
+                    else -> Triple("Nothing in here yet", "Find a song or an episode, open its menu and add it to this playlist.", "Find something to add")
+                }
+                Empty(head, note, art = "chill", action = find, second = "See it on Spotify", other = { app.visit(path) }) { app.choose(if (place.kind == "folder") Tab.Library else Tab.Search) }
+            }
+            else if (shown.isEmpty() && view.term.isNotBlank() && place.kind == "playlist" && app.owns(path)) item("absent") {
+                Empty("Not in this playlist", "No loaded song has that name. You can look in all of Spotify and add it.", action = "Add songs",
+                    second = "Clear search", other = { view.term = "" }) { app.prepare(Item(title, "playlist", path, art = place.art), ADD) }
             }
             else if (shown.isEmpty()) item("none") {
                 Empty("Nothing matches", "No loaded item fits this search or filter.", action = "Clear filters") {
