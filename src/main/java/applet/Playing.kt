@@ -123,8 +123,12 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     private suspend fun stands(path: String) = where(path)?.optBoolean("there") == true
 
     /** Whether Spotify's page stands at [path] right now and proves that it is [member]'s, or nobody's for a guest. */
-    suspend fun confirms(path: String, member: String?) =
-        stands(path) && withTimeoutOrNull(2_000) { client.accountScope("main") } == member
+    suspend fun confirms(path: String, member: String?): Boolean {
+        val before = where(path)?.takeIf { it.optBoolean("there") }?.optString("page") ?: return false
+        if (withTimeoutOrNull(2_000) { client.accountScope("main") } != member) return false
+        // The same page both times, so the account and the place belong together.
+        return where(path)?.let { it.optBoolean("there") && it.optString("page") == before } == true
+    }
 
     /** Stays in the same document, so whatever is playing carries on. */
     suspend fun slide(path: String): Boolean {

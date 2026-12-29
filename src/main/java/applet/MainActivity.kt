@@ -407,15 +407,18 @@ class MainActivity : ComponentActivity() {
                 // Moving the page takes a while, and the account can end meanwhile.
                 if (page != null && app.site.holder != owner) return@launch app.over.say("The account changed, so Spotify stayed closed")
                 // The page itself says where it stands and whose it is. When it can't, nothing here names an item.
-                val known = page == null || title == "Spotify" && detail.isEmpty() || app.stage.confirms(page.path, owner)
-                val heading = if (known) title else "Spotify"
-                // The page is silent wherever Spotify put it, and only the right place gets its own name.
-                val note = if (known) detail.ifEmpty { if (app.sound.able) "What plays on this page is silent" else "" } else if (owner == null) "" else "Check your account and the page first"
+                // It is asked right before it shows, because Spotify can move it while the page beside it closes.
+                val sheet: suspend () -> WebsiteSheet = {
+                    val known = page == null || title == "Spotify" && detail.isEmpty() || app.stage.confirms(page.path, owner)
+                    // The page is silent wherever Spotify put it, and only the right place gets its own name.
+                    WebsiteSheet(if (known) title else "Spotify", if (known) detail.ifEmpty { if (app.sound.able) "What plays on this page is silent" else "" }
+                        else if (owner == null) "" else "Check your account and the page first")
+                }
                 // The page can move again while this waits its turn, so both are looked at right before it shows.
                 val seat = app.stage.seat
                 var moved = false
                 val same = { (page == null || app.site.holder == owner && app.stage.seat == seat).also { moved = !it } }
-                if (!front(client, app, heading, note, same)) app.over.say(if (moved) "Something changed, so Spotify stayed closed. Try again." else "Spotify didn’t open. Try again.")
+                if (!front(client, app, sheet, same)) app.over.say(if (moved) "Something changed, so Spotify stayed closed. Try again." else "Spotify didn’t open. Try again.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -431,14 +434,14 @@ class MainActivity : ComponentActivity() {
      * something, so the page beside it stays closed until the person is back, and the answer counts for
      * the player alone. Only the person closes the page.
      */
-    private suspend fun front(client: Session, app: App, title: String, detail: String = "", same: () -> Boolean = { true }): Boolean {
+    private suspend fun front(client: Session, app: App, sheet: suspend () -> WebsiteSheet, same: () -> Boolean = { true }): Boolean {
         if (websiteVisible) return true
-        if (!webView) return same() && client.showWebsite("main", WebsiteSheet(title, detail))
+        if (!webView) return sheet().let { same() && client.showWebsite("main", it) }
         val shown = CompletableDeferred<Boolean>()
         scope.launch {
             try {
                 app.catalog.rest {
-                    val open = same() && client.showWebsite("main", WebsiteSheet(title, detail))
+                    val open = sheet().let { same() && client.showWebsite("main", it) }
                     shown.complete(open)
                     if (open) awayFrom()
                 }
@@ -460,7 +463,7 @@ class MainActivity : ComponentActivity() {
         scope.launch {
             try {
                 if (!app.sound.quiet()) return@launch app.over.say("The sound isn’t off yet, so Spotify stayed closed. Try again.")
-                if (!front(client, app, "Allow protected audio", "Answer Android here, then close this page")) return@launch app.over.say("Spotify didn’t open. Try again.")
+                if (!front(client, app, { WebsiteSheet("Allow protected audio", "Answer Android here, then close this page") })) return@launch app.over.say("Spotify didn’t open. Try again.")
                 awayFrom()
                 if (session === client) done()
             } catch (cancelled: CancellationException) {
