@@ -61,7 +61,8 @@ private val openToGuests = setOf("genre", "concerts")
             items(app, shown, if (playable) "List" else view.layout, path.takeIf { playable }, picked)
             if (rows == null) item("wait") { Waiting(app, path) }
             else if (all.isEmpty()) item("bare") {
-                Empty("Nothing in here yet", "Find a song or an episode, open its menu and add it to this playlist.", art = "chill",
+                Empty("Nothing in here yet", if (path == "/collection/episodes") "Episodes you save from their menu are kept here."
+                    else "Find a song or an episode, open its menu and add it to this playlist.", art = "chill",
                     action = "Find something to add", second = "See it on Spotify", other = { app.visit(path) }) { app.choose(Tab.Search) }
             }
             else if (shown.isEmpty()) item("none") {

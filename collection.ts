@@ -100,6 +100,8 @@ export function visibleCollection(doc: Document, publicHome = false) {
   if (!topics && !queue && !library && !detail && !profile && !concerts && !['/', '/content-feed', '/recently-played', '/search'].includes(path)) return [];
   const main = doc.querySelector('main,[role="main"]');
   if (!main || !visible(main)) return [];
+  const saved = owner && !queue && path === '/collection/episodes' && main.querySelector('[data-testid="your-episodes-page"]');
+  if (saved) return savedEpisodes(saved, owner);
   const activity = concerts ? 'Concerts' : topics ? 'Browse' : profile ? (profile[2] === 'following' ? 'Following' :
     profile[2] === 'followers' ? 'Followers' : 'Profile') : path === '/recently-played' ? 'Recently played' :
     path === '/content-feed' ? 'What’s new' : '';
@@ -188,9 +190,45 @@ export function visibleCollection(doc: Document, publicHome = false) {
   return entries;
 }
 
-// A playlist without songs draws no list at all, only its name and a place to search.
+// The desktop layout names each saved episode on its row and links only the podcast it is from.
+function savedEpisodes(page: Element, owner: string) {
+  const heading = clean(page.querySelector('[data-testid="entity-header"] h1')?.textContent);
+  const entries: { key: string; value: Record<string, string | boolean> }[] = [];
+  let budget = 36000;
+  for (const node of page.querySelectorAll('[role="row"] [id^="listrow-title-"]')) {
+    const id = /spotify:episode:([A-Za-z0-9]{22})$/.exec(node.id)?.[1];
+    // The title itself is hidden from screen readers, because the row repeats it.
+    const row = node.closest('[role="row"]');
+    const title = clean(node.textContent);
+    if (!id || !row || !title || !visible(row) || entries.some(entry => entry.key === '/episode/' + id + ':0')) continue;
+    const show = Array.from(row.querySelectorAll<HTMLAnchorElement>('[id^="listrow-subtitle-"] a[href]'))
+      .find(a => a.origin === origin && route.exec(a.pathname)?.[1] === 'show');
+    const length = row.querySelector('[data-testid="episode-progress-not-played"]');
+    const art = /^https:\/\/i\.scdn\.co\/image\/([a-f0-9]{40})$/.exec(row.querySelector<HTMLImageElement>('img')?.src ?? '')?.[1] ?? '';
+    const value = { title, destination: '/episode/' + id, kind: 'episode', artist: clean(show?.textContent), art,
+      venue: clean(length?.previousElementSibling?.textContent), time: clean(length?.textContent), activity: '', heading, queueGroup: '',
+      byline: '', cover: '', details: '', creatorLink: '', albumLink: '', album: '', owned: false, current: false,
+      profile: entries.length ? '' : '/user/' + owner, section: 'Your Library', source: 'library', duration: '', date: '',
+      explicit: !!row.querySelector('[aria-label="Explicit"]'), unavailable: row.matches('[aria-disabled="true"]') };
+    budget -= JSON.stringify(value).length * 3;
+    if (budget < 0 || entries.length === 100) break;
+    entries.push({ key: '/episode/' + id + ':0', value });
+  }
+  return entries;
+}
+
+// A playlist without songs, or Your Episodes without episodes, draws no list at all, only its name and a place to search.
 // Spotify's own address on the page tells it apart from one that is still opening.
 export function emptyPlaylist(doc: Document) {
+  const saved = /^\/(?:intl-[a-z-]+\/)?collection\/episodes\/?$/.test(doc.location.pathname) &&
+    doc.querySelector('[data-testid="your-episodes-page"]');
+  if (saved) {
+    // Spotify offers this link in place of the rows, and never beside them.
+    const offer = saved.querySelector('a[href="/genre/podcasts-web"]');
+    const heading = clean(saved.querySelector('[data-testid="entity-header"] h1')?.textContent);
+    return offer && visible(offer) && heading && !saved.querySelector('[role="row"],[id^="listrow-title-"]')
+      ? { empty: true, heading, byline: '' } : undefined;
+  }
   const id = /^\/(?:intl-[a-z-]+\/)?playlist\/([A-Za-z0-9]{22})\/?$/.exec(doc.location.pathname)?.[1];
   const page = id && doc.querySelector('[data-testid="playlist-page"][data-test-uri="spotify:playlist:' + id + '"]');
   if (!page || !visible(page) || Array.from(page.querySelectorAll('[data-testid="playlist-tracklist"],[data-testid="track-row"],[data-testid="tracklist-row"]'))
