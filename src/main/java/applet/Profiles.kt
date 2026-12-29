@@ -10,8 +10,8 @@ import java.security.SecureRandom
 internal class Profiles(val ready: List<Int>, val open: Int?, val next: Int?, val unread: Boolean) {
     /** Nothing was ever noted, so the first profile may be made. */
     val fresh get() = open == 0 && ready.isEmpty()
-    /** Something is stored and none of it can be read. Any note written now could take its place. */
-    val lost get() = unread && ready.isEmpty()
+    /** Something is stored and it leads to no sign-in, even if only a setting is left. Any note written now could take its place. */
+    val lost get() = !fresh && ready.isEmpty()
 
     companion object {
         private val slot = Regex("slot-(0|[1-9]\\d{0,5})")

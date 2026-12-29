@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
         // The first read of a settings file waits for the disk.
         scope.launch {
-            val traces = withContext(Dispatchers.IO) { webView; traces() }
+            val traces = withContext(Dispatchers.IO) { webView; traces().also { keepEarly() } }
             begin(savedInstanceState, traces)
         }
     }
@@ -136,6 +136,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun begin(saved: Bundle?, traces: Boolean) {
         val notes = try { withContext(Dispatchers.IO) { prefs.all } } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
         profiles = Profiles.read(notes.orEmpty(), traces || notes == null)
+        if (profiles.open != null && !profiles.fresh && !profiles.unread) withContext(Dispatchers.IO) { dropEarly() }
         welcome = FirstVisit.pending(notes?.get("welcome") as? Boolean, !profiles.fresh)
         theme = Theme.entries.firstOrNull { it.name == notes?.get("appearance") } ?: Theme.Moksha
         scale = notes?.get("textScale") as? Float ?: 1f
@@ -516,8 +517,36 @@ class MainActivity : ComponentActivity() {
 
     private fun keepNotes() {
         val folder = File(kept, System.currentTimeMillis().toString())
+        copyNotes(folder, notebooks)
+        check(!early.exists() || early.renameTo(File(folder, early.name)))
+    }
+
+    /** Notes as they were before Android first read them, while it isn't known yet whether they can be read. */
+    private val early by lazy { File(kept, "before-reading") }
+
+    /**
+     * When a write was cut short, Android puts the older copy in place of the newer file as it reads them. Both are
+     * copied first if that works. Copies that are still there come from a start that never got this far, so they stay.
+     * Without an older copy, reading changes nothing. A read that anything else does before this one isn't covered.
+     */
+    private fun keepEarly() {
+        val names = notebooks.filter { it.startsWith("profiles.xml") }
+        if (early.exists() || !File(File(applicationInfo.dataDir, "shared_prefs"), "profiles.xml.bak").exists()) return
+        val part = File(kept, "part")
+        // Only a whole copy gets the name that counts.
+        try { part.deleteRecursively(); copyNotes(part, names); check(part.renameTo(early)) }
+        catch (_: Exception) { part.deleteRecursively(); kept.delete() }
+    }
+
+    private fun dropEarly() {
+        early.deleteRecursively()
+        // Goes only when nothing else was kept.
+        kept.delete()
+    }
+
+    private fun copyNotes(folder: File, names: List<String>) {
         check(folder.mkdirs())
-        for (name in notebooks) {
+        for (name in names) {
             val file = File(File(applicationInfo.dataDir, "shared_prefs"), name)
             if (!file.exists()) continue
             FileOutputStream(File(folder, name)).use { copy -> file.inputStream().use { it.copyTo(copy) }; copy.fd.sync() }
