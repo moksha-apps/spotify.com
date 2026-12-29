@@ -412,9 +412,9 @@ class MainActivity : ComponentActivity() {
                 // Moving the page takes a while, and the account can end meanwhile.
                 if (page != null && app.site.holder != owner) return@launch app.over.say("The account changed, so Spotify stayed closed")
                 // The page itself says where it stands and whose it is. When it can't, nothing here names an item.
-                val known = page == null || detail.isEmpty() || app.stage.confirms(page.path, owner)
+                val known = page == null || title == "Spotify" && detail.isEmpty() || app.stage.confirms(page.path, owner)
                 val heading = if (known) title else "Spotify"
-                val note = if (known) detail else "Check your account and the page first"
+                val note = if (known) detail else if (owner == null) "" else "Check your account and the page first"
                 // The page can move again while this waits its turn, so both are looked at right before it shows.
                 val seat = app.stage.seat
                 var moved = false

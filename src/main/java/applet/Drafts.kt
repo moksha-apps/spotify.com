@@ -64,7 +64,7 @@ internal fun App.handOff(title: String, steps: List<String>, path: String, place
         Column(Modifier.padding(horizontal = Gutter).padding(top = 14.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
             Button("Open Spotify", Modifier.fillMaxWidth(), icon = Icon.Out) {
                 over.close()
-                if (site.holder == who) visit(path, place, check(item)) else over.say("The account changed, so nothing was opened")
+                if (site.owner == who) visit(path, place, check(item)) else over.say("Spotify hasn’t confirmed your account again yet, so nothing was opened")
             }
             Text("Opening it can pause what’s playing.", style = small())
         }
@@ -296,11 +296,13 @@ internal fun App.prepare(list: Item, screen: String) {
             Button("Next", enabled = !hidden, height = 44.dp) {
                 app.handOff(if (count == 1) "Add 1 song" else "Add $count songs", listOf("Copy a name below and look for it with the search on the playlist’s page.",
                     "Choose Add beside the right one. Repeat for the rest."), draft.path, draft.title,
-                    draft.picks.map { pick ->
+                    draft.picks.flatMap { pick ->
                         // Two different songs can share a name and a singer. The album and the length tell them apart.
                         val twin = draft.picks.any { it !== pick && it.title.equals(pick.title, true) }
-                        Copy(listOf(pick.title, pick.creator, if (twin) pick.album else "").filter { it.isNotEmpty() }.joinToString(" "),
-                            if (twin) listOf(pick.album, pick.duration, "Another pick has this name").filter { it.isNotEmpty() }.joinToString(" · ") else "")
+                        listOfNotNull(Copy(listOf(pick.title, pick.creator, if (twin) pick.album else "").filter { it.isNotEmpty() }.joinToString(" "),
+                            if (twin) listOf(pick.album, pick.duration, "Another pick has this name").filter { it.isNotEmpty() }.joinToString(" · ") else ""),
+                            // Even those can match. The address belongs to this one alone.
+                            address(pick.path)?.takeIf { twin }?.let { Copy(it, "The address of exactly this one") })
                     })
             }
         }

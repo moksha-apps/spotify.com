@@ -116,9 +116,9 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     /** Whether the document in place right now is the one for [path]. */
     private suspend fun stands(path: String) = where(path)?.optBoolean("there") == true
 
-    /** Whether Spotify's page stands at [path] right now and proves that it is [member]'s. */
+    /** Whether Spotify's page stands at [path] right now and proves that it is [member]'s, or nobody's for a guest. */
     suspend fun confirms(path: String, member: String?) =
-        member != null && stands(path) && withTimeoutOrNull(2_000) { client.accountScope("main") } == member
+        stands(path) && withTimeoutOrNull(2_000) { client.accountScope("main") } == member
 
     /** Stays in the same document, so whatever is playing carries on. */
     suspend fun slide(path: String): Boolean {

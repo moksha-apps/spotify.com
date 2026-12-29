@@ -80,8 +80,9 @@ internal class App(
             if (!menu) actions.forget()
             over.drop(sheet = !menu)
             cover = null
-            // A search moves Spotify's page too, and must not cost what was picked for it. It stays covered until the proof is back.
-            if (gone || site.checking || !site.moving) { draft = null; plans.clear() }
+            // What was prepared outlasts a visit to Spotify, since that visit is what it was prepared for. It stays
+            // covered until the same account is proven again, and goes when another one is or nobody is.
+            if (gone) { draft = null; plans.clear() }
             // Whoever comes next must not hear what the one before them asked for.
             // What already plays has its own proof on its own page, so moving through the lists costs it nothing.
             if (gone || site.checking) sound.stop() else if (!site.moving) sound.cancel()

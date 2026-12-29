@@ -35,6 +35,9 @@ internal fun App.share(path: String, title: String) = over.open("Share “$title
         MenuRow("Copy embed code", icon = Icon.Code, note = "For a blog or website", line = false) { app.copy(embed(path), "Embed code copied") }
 }
 
+/** Where this item stands on Spotify, for items that can be named by an address. */
+internal fun address(path: String) = (SITE + path).takeIf { shareable(path) }
+
 internal fun App.copyLink(path: String) = copy(SITE + path, "Link copied")
 
 internal fun App.copy(text: String, done: String) {
