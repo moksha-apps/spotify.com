@@ -188,11 +188,14 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
                 }
             }
             if (artist.albums.isNotEmpty() && place.every) {
+                val sorts = releases(artist.albums)
+                val sort = place.release.takeIf { it in sorts }
+                if (sorts.size > 1) item("sorts") { Tabs(listOf("All") + sorts, sort ?: "All") { place.release = if (it == "All") "" else it } }
                 item("how") {
                     val releases = remember(artist) { artist.albums.map { it.item() } }
                     SortBar(app, releases, look)
                 }
-                items(app, arrange(artist.albums.map { it.item() }, look), look.layout, null)
+                items(app, arrange(artist.albums.filter { sort == null || releaseSort(it) == sort }.map { it.item() }, look), look.layout, null)
                 item("more") { Link("Full discography on Spotify", Modifier.padding(horizontal = Gutter)) { app.visit(path) } }
             }
             if (artist.bio.isNotBlank()) item("bio") {
@@ -221,6 +224,13 @@ private fun LazyListScope.shelf(app: App, title: String, rows: List<Hit>) {
         }
     }
 }
+
+/** Spotify's cards name the kind of each release in their small print. One that doesn't is listed under All only. */
+private fun releaseSort(hit: Hit): String? = hit.note.split(" · ").firstNotNullOfOrNull {
+    when (it.trim().lowercase()) { "album" -> "Albums"; "single", "ep" -> "Singles and EPs"; "compilation" -> "Compilations"; else -> null }
+}
+
+private fun releases(rows: List<Hit>) = rows.mapNotNull(::releaseSort).toSet().let { found -> listOf("Albums", "Singles and EPs", "Compilations").filter { it in found } }
 
 internal fun Hit.item() = Item(title, type, path, art = art, creator = byline, release = note)
 

@@ -319,5 +319,7 @@ internal fun deviceSheet(over: Overlay, player: Player, actions: PlayerActions) 
     MenuRow(if (output == Output.Here) "This phone" else output.title, icon = if (output == Output.Here) Icon.Phone else Icon.Speaker,
         note = output.detail, trailing = { if (output.allowsClock && player.sounding) Playing(true, colors.accent) })
     if (player.devices.hint.isNotEmpty()) Text(player.devices.hint, Modifier.padding(Gutter), small())
+    Text("To play somewhere else, open Spotify on a speaker, TV or computer signed in to the same account. Then choose it on Spotify’s page.",
+        Modifier.padding(Gutter), small())
     MenuRow("Choose a device on Spotify’s page", icon = Icon.Out, line = false) { over.close(); actions.site() }
 }

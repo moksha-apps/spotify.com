@@ -10,6 +10,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+private const val UNPLAYED = "Oldest first, unplayed"
+
 /** A podcast, an audiobook or an author. Spotify uses one kind of page for all three. */
 @Composable internal fun ShowScreen(app: App, place: Place) {
     Loads(app, place)
@@ -28,6 +30,10 @@ import kotlinx.coroutines.launch
         if (view.searching) Field(view.term, if (author) "Find a book" else if (place.book) "Find a chapter" else "Find an episode",
             Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { view.term = it }
         if (place.failed && show == null && live.isEmpty()) return@Column Failed(app, place, if (place.book) "This book didn’t load" else "This show didn’t load")
+        // Spotify gives the full length only of episodes nobody has started. The choice is offered when that tells some apart.
+        val fresh = remember(show) { show?.episodes.orEmpty().filter { it.duration.isNotEmpty() }.mapTo(HashSet()) { "/episode/" + it.id } }
+        val known = app.member && !place.book && fresh.isNotEmpty() && fresh.size < show?.episodes.orEmpty().size
+        LaunchedEffect(known, show) { if (show != null && !known && view.order == UNPLAYED) view.order = "Oldest first" }
         val rows = remember(show, live, view.term, view.kind, view.order) {
             // Rows that say what each episode is about are worth more than the plain ones of the same page.
             val told = show?.episodes?.any { it.summary.isNotEmpty() } == true
@@ -35,7 +41,8 @@ import kotlinx.coroutines.launch
                 book?.rows?.map { Item(it.title, it.path.split('/')[1], it.path, section = if (author) "Audiobooks" else "", chapter = !author, art = place.art) }
                     ?: show?.episodes.orEmpty().map { Item(it.title, "episode", "/episode/" + it.id, art = place.art, creator = it.meta, byline = it.summary) }
             }
-            arrange(all, view).let { if (view.order == "Oldest first") it.reversed() else it }
+            arrange(all, view).let { if (view.order.startsWith("Oldest first")) it.reversed() else it }
+                .let { if (view.order == UNPLAYED) it.filter { row -> row.path in fresh } else it }
         }
         LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
             item("head") {
@@ -57,7 +64,7 @@ import kotlinx.coroutines.launch
                         else PlayButton(false, "Play ${place.title}", waiting = app.loading(place.path)) { app.play(place.path) }
                     }
                     if (next != null) Text("${next.title} · ${next.progress} heard", Modifier.padding(horizontal = Gutter, vertical = 4.dp), small())
-                    if (!show?.rating.isNullOrBlank()) Row(Modifier.padding(horizontal = Gutter, vertical = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    if (!show?.rating.isNullOrBlank()) Row(Modifier.press("Rate this") { app.rate(place) }.heightIn(min = 48.dp).padding(horizontal = Gutter), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                         Glyph(Icon.StarFull, colors.accent, size = 18.dp); Text(show.rating, style = small(colors.ink))
                     }
                     if (!show?.description.isNullOrBlank()) Column(Modifier.padding(horizontal = Gutter, vertical = 6.dp)) { More(show.description, 3) }
@@ -74,7 +81,7 @@ import kotlinx.coroutines.launch
                 FlowRow(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 8.dp), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
                     Title(if (author) "Audiobooks" else if (place.book) "Chapters" else "Episodes", size = 18)
                     if (!author) Chip(view.order.ifEmpty { SITE_ORDER }, false, icon = Icon.Sort, trailing = Icon.Down) {
-                        app.over.pick("Sort by", listOf(SITE_ORDER, "Oldest first", "Alphabetical"), view.order.ifEmpty { SITE_ORDER }) { view.order = it }
+                        app.over.pick("Sort by", listOfNotNull(SITE_ORDER, "Oldest first", UNPLAYED.takeIf { known }, "Alphabetical"), view.order.ifEmpty { SITE_ORDER }) { view.order = it }
                     }
                 }
             }
