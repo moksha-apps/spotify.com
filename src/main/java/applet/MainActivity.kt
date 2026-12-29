@@ -833,7 +833,8 @@ class MainActivity : ComponentActivity() {
         hands.touch()
         app?.run {
             returned()
-            if (player.interrupted && !sound.allowed && !sound.stopping && !websiteVisible) over.say("Paused when you left")
+            if (player.interrupted && !sound.allowed && !sound.stopping && !websiteVisible)
+                over.say(if (sound.unresolved) "Muted when you left. Spotify still shows it playing." else "Paused when you left")
             player.interrupted = false
         }
     }

@@ -119,6 +119,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
         val note = when {
             player.starting -> "Press pause to stop it"
             player.stopping -> "Stopping…"
+            player.unresolved -> "Silent here, still playing on Spotify"
             player.uncertain || player.unknown -> "Check the last change in Spotify"
             actions.quiet -> "This applet is muted"
             player.unsettled && !player.open -> "Spotify may still start the last song"
@@ -358,6 +359,8 @@ internal class PlayerDoor(scope: CoroutineScope) {
         actions.quiet -> "This applet is muted. Unmute it, then press play." to "Unmute"
         player.stopping -> return Text("Stopping. Spotify hasn’t confirmed it yet.", Modifier.fillMaxWidth().padding(top = 16.dp)
             .semantics { liveRegion = LiveRegionMode.Polite }, small(Night.muted))
+        player.unresolved -> "This applet is silent, but Spotify still shows this as playing. It may be on another device. Pause it in Spotify." to "See original"
+        player.off -> "Playing is off in this version. You can see what Spotify shows, but not control it here." to "See original"
         player.unsettled && !player.open && !player.starting -> "Spotify may still start the last song, without sound. Its own page shows whether it did." to "See original"
         player.uncertain -> "Spotify hasn’t confirmed the last change. Check it on the original page." to "See original"
         now != null && !now.playing && !now.resume && !player.pending && !player.starting -> "Paused. Start it again on the original page." to "See original"

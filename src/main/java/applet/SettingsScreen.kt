@@ -112,7 +112,7 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
         sleepSheet(over, app.playerActions())
     }
     if (mute) SwitchRow("Mute this applet", app.sound.chosen,
-        note(here, if (!app.sound.chosen) "Pauses this phone and keeps its sound off" else if (app.sound.silent) "Muted until you turn this off" else "Turning the sound off"),
+        note(here, if (!app.sound.chosen) "Keeps this applet’s sound off" else if (app.sound.silent) "Muted until you turn this off" else "Turning the sound off"),
         Icon.Volume) { app.sound.choose(it) }
     if (!finding) Group(there)
     if (hidden) {

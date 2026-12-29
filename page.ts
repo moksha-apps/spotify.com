@@ -369,7 +369,7 @@ function results(body: Element, returning = false) {
 }
 
 const actions = actionReader(currentOwner, supported);
-const { playback, pauseLocal, startPlan, startEvidence } = playerReader(currentOwner, output);
+const { playback, pauseLocal, startPlan, startEvidence } = playerReader(currentOwner, output, false);
 
 // Rows carry the address they were read from, so a list never appears under
 // another page's name. The route changes first and the list follows, so rows that

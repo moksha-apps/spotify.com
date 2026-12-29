@@ -302,6 +302,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
      */
     suspend fun start(path: String, item: String?, member: String, press: Sound.Press, clean: Boolean): Start {
         val live = { press.live && site.holder == member }
+        if (!PLAYABLE) return Start.Refused
         // This page never shows the queue. Playing the song by itself would replace that queue.
         if (path == "/queue") return Start.Refused
         val moved = clean || live() && alone { load(path, press) }
@@ -324,6 +325,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
 
     /** Presses Play in Spotify's own player, for the song [state] was read from. */
     suspend fun resume(state: TransportState, member: String, press: Sound.Press): Start {
+        if (!PLAYABLE) return Start.Refused
         if (!agree(member)) return Start.Unproven
         val end = alone {
             if (!ours(member, press)) return@alone Heard(Start.Unproven)
@@ -436,7 +438,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
             Submission("main", "startPlaying", target, UUID.randomUUID().toString(), UUID.randomUUID().toString(),
                 client.actionRevision("main", "startPlaying", target))
         } catch (_: Exception) { return@withContext Sent.No }
-        if (!ours(member, press) || !press.arm()) return@withContext Sent.No
+        if (!PLAYABLE || !ours(member, press) || !press.arm()) return@withContext Sent.No
         if (!press.live) { press.unsent(); return@withContext Sent.No }
         val status = try {
             val input = JSONObject().put("path", path).put("turn", press.turn)

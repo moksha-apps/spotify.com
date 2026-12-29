@@ -218,8 +218,9 @@ internal class App(
     fun sounding(path: String) = player.sounding && site.track != null && path == "/track/" + site.track
 
     fun play(path: String, item: String? = null) {
-        if (!member) return needAccount("Log in to listen", "Spotify plays for people with an account, and a free one is enough. You can still look around.")
         if (loading(item ?: path) || (sounding(item ?: path) && !sound.pending)) return player.pause()
+        if (!PLAYABLE) return over.say(OFF)
+        if (!member) return needAccount("Log in to listen", "Spotify plays for people with an account, and a free one is enough. You can still look around.")
         begin(Wish(site.holder ?: return, path, item))
     }
 
@@ -238,6 +239,7 @@ internal class App(
     /** Sound needs a browser that can also turn it off, and the person's word when they had muted it. */
     private fun ready(owner: String, again: () -> Unit): Boolean {
         if (away || site.holder != owner) return false
+        if (!PLAYABLE) { over.say(OFF); return false }
         if (!sound.able) {
             over.ask("This browser can’t play here", "It can’t keep Spotify’s page silent, so nothing starts from this applet. Choose Android System WebView in Moksha Settings.",
                 "Open Spotify", "Close") { host.website() }
@@ -259,7 +261,7 @@ internal class App(
     val missed get() = stuck?.let { val path = it.item ?: it.path; if (path.startsWith("/track/")) "song" else if (path.startsWith("/episode/")) "episode" else "" }.orEmpty()
 
     /** Asks again for what didn't start, while the same account is here. */
-    val again: (() -> Unit)? get() = stuck?.takeIf { due(it) && !sound.pending }?.let { { begin(it) } }
+    val again: (() -> Unit)? get() = stuck?.takeIf { PLAYABLE && due(it) && !sound.pending }?.let { { begin(it) } }
 
     private fun begin(wish: Wish) {
         if (!ready(wish.owner) { begin(wish) }) return
@@ -333,12 +335,12 @@ internal class App(
         off(wish)
     }
 
-    private fun off(wish: Wish) = over.say("Playback is off", "Turn on") { if (due(wish)) permit = wish }
+    private fun off(wish: Wish) = over.say("Playback is off", "Turn on") { if (PLAYABLE && due(wish)) permit = wish }
 
     fun allow() {
         val wish = permit ?: return
         permit = null
-        if (!due(wish)) return
+        if (!PLAYABLE || !due(wish)) return
         host.permit { scope.launch {
             // The person had Spotify's page in front, where the account can change.
             snapshotFlow { site.checking }.first { !it }
@@ -366,12 +368,15 @@ internal class App(
             actions.of(path).any { it.label == "Make public" || it.label == "Make private" })
 }
 
+/** What pressing play says while [PLAYABLE] is false. */
+private const val OFF = "Playing is off in this version, so nothing was started"
+
 private val destinations = setOf("/", "/search", "/collection", "/content-feed", "/recently-played", "/settings", "/concerts", "/queue")
 internal fun pageFor(path: String): PlayerPage = if (path in destinations) PlayerPage.Destination(path) else PlayerPage.Entry(path)
 
 internal val LocalApp = staticCompositionLocalOf<App> { error("No session") }
 
-internal fun App.playerActions(raise: () -> Unit = {}, lower: () -> Unit = {}): PlayerActions = PlayerActions(host.stops, host::timer, sound.chosen && sound.silent, { sound.choose(false) },
+internal fun App.playerActions(raise: () -> Unit = {}, lower: () -> Unit = {}): PlayerActions = PlayerActions(host.stops, host::timer, PLAYABLE && sound.chosen && sound.silent, { sound.choose(false) },
     site = { host.website() }, queue = { lower(); open("/queue", "Queue") }, again = again, missed = missed, from = ::source, sleep = host.sleep,
     notes = { now -> lower(); open("/episode/${now.item}", now.title) },
     about = { now ->

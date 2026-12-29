@@ -1,15 +1,19 @@
 import { locator } from './actions.ts';
 
 const origin = 'https://open.spotify.com';
-type Request = { action?: string; generation?: string; expected?: string; previousRate?: string; path?: string; item?: string; attempt?: string; turn?: number };
+type Request = { action?: string; generation?: string; expected?: string; previousRate?: string; path?: string; item?: string; turn?: number };
 
 type StartRequest = Request & { submissionId?: string; attemptId?: string; target?: string };
 
 type OutputReader = typeof import('./output');
 const route = (path: string) => path.replace(/^\/intl-[a-z-]+(?=\/|$)/, '').replace(/\/$/, '') || '/';
 
+// What can be asked for while playing from the applet is off. None of it starts or changes what plays.
+const harmless = ['where', 'stopLocal', 'sounding', 'idle', 'Ready', 'Open', 'Close'];
+
+/** With [on] false every command that could start or change what plays is refused here, whoever sends it. */
 export function playerReader(currentOwner: (doc: Document) => string | false | null,
-    { visible, belongsTo, outputState }: OutputReader) {
+    { visible, belongsTo, outputState }: OutputReader, on = true) {
   // The opaque handle is valid only while the same player and local clock
   // remain observable. A transfer away and back retires the old controls.
   let previous: { root: Element; item: string; owner: string; media?: HTMLMediaElement; generation: string } | undefined;
@@ -86,6 +90,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
 
   function playback(request: Request, document: Document) {
     if (document.location.origin !== origin) { previous = undefined; return {}; }
+    if (!on && request.action && !harmless.includes(request.action)) return {};
     if (request.action === 'arm') {
       if (request.turn === undefined || request.turn <= floor) return {};
       armed = floor = request.turn;
@@ -102,9 +107,12 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
       const sounding = !idle(document);
       const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
       const { output } = readOutput(document, media, '');
-      const end = pauseLocal(document, request.attempt);
+      const end = pauseLocal(document);
       follow(document);
-      return { ...end, sounding, page, remote: ['remote', 'connect', 'cast'].includes(output), ...(landed && { landed: landed.turn }) };
+      const remote = ['remote', 'connect', 'cast'].includes(output);
+      // It looks as if something plays, and nothing on this page could be paused for it.
+      const unresolved = sounding && !remote && !end.paused && media.every(item => item.paused || item.ended);
+      return { ...end, sounding, page, remote, ...(unresolved && { unresolved }), ...(landed && { landed: landed.turn }) };
     }
     if (!current(request.turn)) return {};
     if (request.action === 'sounding') return { sounding: !idle(document) };
@@ -140,21 +148,14 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     if (request.action === 'Play' && request.turn !== undefined && 'dispatched' in controls)
       landed = { turn: request.turn, request: { path: route(item.pathname) } };
     if (local && request.action === 'Pause' && 'dispatched' in controls) stoppedAt.set(local, local.currentTime);
-    if (!local && request.action === 'Pause' && 'dispatched' in controls) toggledAt = Date.now();
     return request.action ? controls : { ...output, ...controls };
   }
 
   // Safety pause on backgrounding or timer expiry acts on the local media
-  // element where the page has one. The phone layout keeps its sound out of the
-  // document, so there the toggle is pressed, once, and only while Spotify names
-  // no other device. Never pause a remote session.
-  // Its label can take a moment to follow. Pressing again would start the music,
-  // so one attempt presses once and after that only looks.
-  let stopping: string | undefined;
-  // Two callers can ask for the same pause. Until the label follows, the second one only looks.
-  let toggledAt = 0;
-
-  function pauseLocal(doc: Document, attempt?: string) {
+  // element and on nothing else. The phone layout keeps its sound out of the
+  // document. There Spotify's own button could pause another device or start the
+  // music again, so it is only read. Muting the page is up to the applet.
+  function pauseLocal(doc: Document) {
     previous = undefined;
     const unknown = { paused: false, observed: 0 };
     if (doc.location.origin !== origin) return unknown;
@@ -166,15 +167,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const owner = currentOwner(doc);
     if (!doc.hidden && !owner) return unknown;
     if (owner && (!belongsTo(clock.item, owner) || !belongsTo(clock.local ?? clock.root, owner))) return unknown;
-    if (!clock.local) {
-      if (clock.label === 'Play') toggledAt = 0;
-      else if ((!attempt || attempt !== stopping) && Date.now() - toggledAt > 1200) {
-        stopping = attempt;
-        toggledAt = Date.now();
-        clock.toggle.click();
-      }
-      return { paused: clock.toggle.getAttribute('aria-label') === 'Play', observed: 1 };
-    }
+    if (!clock.local) return { paused: clock.label === 'Play', observed: 1 };
     if (!clock.local.paused) {
       clock.local.pause();
       stoppedAt.set(clock.local, clock.local.currentTime);
@@ -191,7 +184,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const owner = currentOwner(doc);
     const href = doc.location.href;
     const button = startButton(args, doc, visible);
-    if (!owner || !button || !current(args.turn) || !args.submissionId || !args.attemptId || !args.target) throw Error('Nothing to play here');
+    if (!on || !owner || !button || !current(args.turn) || !args.submissionId || !args.attemptId || !args.target) throw Error('Nothing to play here');
     const same = () => doc.location.href === href && currentOwner(doc) === owner;
     const wanted = /^\/(?:track|episode)\/[A-Za-z0-9]{22}$/.exec(args.item ?? args.path ?? '')?.[0];
     const named = () => Array.from(doc.querySelectorAll<HTMLAnchorElement>('[data-testid="npv-metadata-container"] a[href]'))
@@ -207,7 +200,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     return {
       steps: [{ op: 'click', input: 'trusted', target: { css: locator(button) } }],
       guard(element: Element | null) {
-        if (!same() || !current(args.turn) || element !== button || startButton(args, doc, visible) !== button) return false;
+        if (!on || !same() || !current(args.turn) || element !== button || startButton(args, doc, visible) !== button) return false;
         pressed = { args, accepted };
         shield(doc, args, button);
         return true;

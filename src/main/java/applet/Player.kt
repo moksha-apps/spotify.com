@@ -21,22 +21,26 @@ internal object ControlJson : Codec<JSONObject> {
 private suspend fun Session.transport(input: JSONObject): JSONObject =
     control("main", "playback", input, ControlJson, ControlJson)
 
-/** Quiet: the page has no player that this phone would hear. */
-internal enum class LocalPause { Paused, Quiet, Failed }
+/**
+ * Quiet: the page has no player that this phone would hear. Unresolved: Spotify looks as if it plays, and there is
+ * nothing here to pause. It may be another device, so only the person can end that.
+ */
+internal enum class LocalPause { Paused, Quiet, Unresolved, Failed }
 
 /** What a pause left behind on [page]. [landed] numbers a press that reached it and is not over yet. */
 internal class Halt(val end: LocalPause, val page: String, val landed: Int?)
 
 /**
- * One [attempt] presses Spotify's pause button at most once, however often it is asked. From then on the
- * page also refuses every press numbered [turn] or lower.
+ * Pauses the audio the page itself holds. It never presses a button of Spotify's. From then on the page also
+ * refuses every press numbered [turn] or lower.
  */
-internal suspend fun Session.pauseLocalMedia(attempt: String, turn: Int): Halt {
-    val reply = transport(JSONObject().put("action", "stopLocal").put("attempt", attempt).put("turn", turn))
+internal suspend fun Session.pauseLocalMedia(turn: Int): Halt {
+    val reply = transport(JSONObject().put("action", "stopLocal").put("turn", turn))
     val end = when {
         !reply.has("paused") -> LocalPause.Failed
         reply.optBoolean("paused") -> LocalPause.Paused
         reply.optInt("observed") == 0 && (!reply.optBoolean("sounding") || reply.optBoolean("remote")) -> LocalPause.Quiet
+        reply.optBoolean("unresolved") -> LocalPause.Unresolved
         else -> LocalPause.Failed
     }
     return Halt(end, reply.optString("page"), reply.optInt("landed").takeIf { reply.has("landed") })
@@ -140,6 +144,10 @@ internal class Player(private val client: Session, private val sound: Sound) {
     val starting get() = sound.pending
     /** Pause was asked for, and Spotify's page has not confirmed it. */
     val stopping get() = sound.stopping && !sound.pending
+    /** The page is silent here, and Spotify still looks as if it plays. */
+    val unresolved get() = sound.unresolved && confirmed?.playing != false
+    /** Playing from the applet is turned off. */
+    val off get() = !PLAYABLE
     /** Something plays that the applet cannot name, because its page has not said whose it is. */
     val unnamed get() = now == null && (sound.allowed || confirmed?.playing == true)
     /** An earlier press may still reach Spotify. */
@@ -169,6 +177,7 @@ internal class Player(private val client: Session, private val sound: Sound) {
     fun can(action: String): Boolean {
         // Pausing never waits for an answer to anything else.
         if (action == "Pause") return starting || sound.stopping || sound.allowed || confirmed?.playing == true
+        if (!PLAYABLE) return false
         val state = confirmed?.takeIf { ours() } ?: return false
         if (pending || uncertain || starting || sound.stopping) return false
         if (action == "Play") return !state.playing && state.resume
@@ -197,7 +206,7 @@ internal class Player(private val client: Session, private val sound: Sound) {
     }
 
     /** Presses Play once on the exact player [state] was read from. False when it certainly did not happen. */
-    suspend fun press(state: TransportState, turn: Int) = client.transport(command("Play", state).put("turn", turn)).optBoolean("dispatched")
+    suspend fun press(state: TransportState, turn: Int) = PLAYABLE && client.transport(command("Play", state).put("turn", turn)).optBoolean("dispatched")
 
     /** Reads the player at once. Null when it cannot say. */
     suspend fun look(): TransportState? {
@@ -247,7 +256,7 @@ internal class Player(private val client: Session, private val sound: Sound) {
             try {
                 if (request != null) {
                     val (action, expected) = request
-                    fun stands() = sound.allowed && expected.turn == sound.turn
+                    fun stands() = PLAYABLE && sound.allowed && expected.turn == sound.turn
                     if (!stands() || !proven() || !stands()) { if (asked === request) asked = null; continue }
                     rejected = false
                     unknown = false
