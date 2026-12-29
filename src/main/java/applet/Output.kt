@@ -19,7 +19,9 @@ internal enum class Output(val code: String, val title: String, val detail: Stri
     }
 }
 
-internal data class DeviceControls(val output: Output = Output.Unspecified, val picker: Boolean = false, val volume: Boolean = false) {
+internal data class DeviceControls(val output: Output = Output.Unspecified, val picker: Boolean = false, val volume: Boolean = false,
+    /** Spotify shows only its small bar, so what plays can't be read here. */
+    val folded: Boolean = false) {
     val hint get() = when {
         picker && volume -> "Use Spotify’s device menu to switch output and its volume slider to adjust sound."
         picker -> "Use Spotify’s device menu to choose the output."

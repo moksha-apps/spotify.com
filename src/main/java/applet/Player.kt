@@ -1,6 +1,5 @@
 package applet
 
-import android.os.SystemClock
 import androidx.compose.runtime.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -118,8 +117,6 @@ internal class Player(private val client: Session, private val sound: Sound) {
     var unknown by mutableStateOf(false); private set
     /** Tells the person what a shuffle or repeat press did, once the site agrees. */
     var said: (text: String, action: String, act: () -> Unit) -> Unit = { _, _, _ -> }
-    /** Runs a step on Spotify's page while it is covered and nothing else is moving it. */
-    var unseen: suspend (suspend () -> Unit) -> Unit = {}
     /** Whether Spotify's page has proven the account the applet shows. */
     var ours: () -> Boolean = { true }
     /** Asks Spotify's page once more whose it is, right before anything is sent to it. */
@@ -133,11 +130,8 @@ internal class Player(private val client: Session, private val sound: Sound) {
 
     init { sound.quieted = { wake.trySend(Unit) } }
 
-    private var opened = 0L
     /** What the page last named as playing, whoever it belongs to. */
     val item get() = confirmed?.item
-    /** Spotify shows only its small bar, which has no clock. */
-    var folded = false; private set
 
     val pending get() = asked != null
     /** A press of Play is on its way, and Pause can still take it back. */
@@ -324,13 +318,8 @@ internal class Player(private val client: Session, private val sound: Sound) {
         val turn = sound.turn
         val result = withTimeoutOrNull(2500) { client.transport(JSONObject()) } ?: return null
         val output = Output.from(result.optString("output"))
-        // The phone layout keeps its clock in the full player, so that one is opened behind the applet.
-        folded = result.optBoolean("folded")
-        if (folded && SystemClock.elapsedRealtime() - opened > 4000) {
-            opened = SystemClock.elapsedRealtime()
-            unseen { client.transport(JSONObject().put("action", "Open")) }
-        }
-        val controls = DeviceControls(output, result.optBoolean("picker"), result.optBoolean("volume"))
+        // The phone layout keeps its clock in the full player, and only the person opens that one.
+        val controls = DeviceControls(output, result.optBoolean("picker"), result.optBoolean("volume"), result.optBoolean("folded"))
         if (!output.allowsClock || !result.has("generation")) return controls to null
         return controls to TransportState(
             result.getString("generation"), result.getString("item"), result.getString("label"),

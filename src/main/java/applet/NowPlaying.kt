@@ -109,7 +109,9 @@ internal class PlayerDoor(scope: CoroutineScope) {
     val now = player.now
     val withheld = player.withheld
     val elsewhere = now == null && !withheld && player.devices.output != Output.Unspecified
-    if (now == null && !elsewhere && !visited && !player.unknown && !player.starting && !player.stopping && !player.open && !player.unsettled && !withheld) return
+    // Spotify's small bar says too little to read, so this says only where to look.
+    val folded = now == null && !withheld && !elsewhere && player.devices.folded
+    if (now == null && !elsewhere && !folded && !visited && !player.unknown && !player.starting && !player.stopping && !player.open && !player.unsettled && !withheld) return
     Column(Modifier.fillMaxWidth().background(Night.page)) {
         val moved = animateFloatAsState(if (now == null) 0f else now.at / now.length.toFloat(),
             if (reducedMotion()) snap() else tween(if (now?.playing == true) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
@@ -125,6 +127,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
             player.unsettled && !player.open -> "Spotify may still start the last song"
             withheld -> "Waiting for Spotify to confirm your account"
             now == null && player.open -> "Press pause to stop it"
+            folded -> "Not available here. Open it on Spotify."
             now == null -> player.devices.output.detail
             actions.stops.isNotEmpty() -> "Stops ${actions.stops}"
             now.byline.isNotEmpty() -> now.byline

@@ -225,8 +225,6 @@ class MainActivity : ComponentActivity() {
         val stage = Stage(client, scope, player, sound, webView)
         val site = Site(client, scope, catalog, stage)
         stage.site = site
-        // Opening the full player also moves the page, which would lose a question still to come.
-        player.unseen = { step -> stage.spare { if (stage.settled && !stage.visible) step() } }
         player.ours = { site.agreed }
         player.proven = { site.agreed && client.accountScope("main").let { it != null && it == site.owner } }
         val actions = Actions(client, receipts, site, over, scope)

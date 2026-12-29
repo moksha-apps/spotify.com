@@ -9,7 +9,7 @@ type OutputReader = typeof import('./output');
 const route = (path: string) => path.replace(/^\/intl-[a-z-]+(?=\/|$)/, '').replace(/\/$/, '') || '/';
 
 // What can be asked for while playing from the applet is off. None of it starts or changes what plays.
-const harmless = ['where', 'stopLocal', 'sounding', 'idle', 'Ready', 'Open', 'Close'];
+const harmless = ['where', 'stopLocal', 'sounding', 'idle', 'Ready', 'Close'];
 
 /** With [on] false every command that could start or change what plays is refused here, whoever sends it. */
 export function playerReader(currentOwner: (doc: Document) => string | false | null,
@@ -127,7 +127,6 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
       const already = !request.item && !!startButton(request, document, visible, /^Pause\b/);
       return { ready: !!startButton(request, document, visible), covered: full, already };
     }
-    if (request.action === 'Open') return openPlayer(document, visible);
     if (request.action === 'Close') return closePlayer(document, visible);
     const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
     const output = readOutput(document, media, owner);
@@ -233,18 +232,12 @@ function idle(doc: Document) {
       .some(button => button.getAttribute('aria-label') === 'Pause');
 }
 
-// The phone layout shows the clock only in its full player, which a tap on its
-// small bar opens. It then stays open while the page beneath it changes.
+// The phone layout shows the clock only in its full player. While just the small bar
+// stands there, what plays can't be read, and only the person opens the player.
 function miniBar(doc: Document, visible: OutputReader['visible']) {
   if (Array.from(doc.querySelectorAll('[data-testid="npv-container"]')).some(visible)) return;
   const bars = Array.from(doc.querySelectorAll('[data-testid="floating-now-playing-bar"]')).filter(visible);
-  return bars.length === 1 ? bars[0].querySelector<HTMLElement>('img') : undefined;
-}
-
-function openPlayer(doc: Document, visible: OutputReader['visible']) {
-  const bar = miniBar(doc, visible);
-  bar?.click();
-  return bar ? { dispatched: true } : {};
+  return bars.length === 1;
 }
 
 function closePlayer(doc: Document, visible: OutputReader['visible']) {

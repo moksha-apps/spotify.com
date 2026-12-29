@@ -53,12 +53,6 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     /** Moves on this page never overlap. */
     suspend fun <T> alone(work: suspend () -> T): T = turn.withLock { work() }
 
-    /** Skips [work] when something else has the page, so whoever waits for the player never waits for itself. */
-    suspend fun spare(work: suspend () -> Unit) {
-        if (!turn.tryLock()) return
-        try { work() } finally { turn.unlock() }
-    }
-
     /** The person has had the page in front and closed it. What they answered there is for the next press to find out. */
     fun settle() { settled = true }
 
@@ -383,8 +377,6 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
                 val before = first
                 if (now == null || !now.playing) {
                     first = null
-                    // The clock lives in Spotify's full player, which stays closed while its page is pressed.
-                    if (player.folded) control(JSONObject().put("action", "Open"))
                 } else if (wanted != null && now.item != wanted) {
                     first = null
                     if (++other >= 3) return@withTimeoutOrNull Start.Other
