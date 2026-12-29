@@ -125,7 +125,7 @@ private const val UNPLAYED = "Oldest first, unplayed"
             IconButton(Icon.More, "More for ${item.title}", tint = colors.muted) { app.menu(item, place.path) }
             Spacer(Modifier.weight(1f))
             IconButton(if (playing) Icon.Pause else Icon.Play, "${if (playing) "Pause" else "Play"} ${item.title}", tint = colors.accent) {
-                if (playing) app.player.send("Pause") else app.play(place.path, item.path)
+                if (playing) app.player.pause() else app.play(place.path, item.path)
             }
         }
     }
@@ -171,7 +171,7 @@ private const val UNPLAYED = "Oldest first, unplayed"
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(if (playing) "Pause" else if (app.loading(place.path)) "Stop loading" else "Play",
                             icon = if (playing) Icon.Pause else if (app.loading(place.path)) Icon.Close else Icon.Play) {
-                            if (playing) app.player.send("Pause") else app.play(place.path)
+                            if (playing) app.player.pause() else app.play(place.path)
                         }
                         SaveButton(app, place.path, place.title, menu = more)
                         ShareButton("episode", place.id, place.title)
@@ -216,7 +216,8 @@ private const val UNPLAYED = "Oldest first, unplayed"
 
 /** Moves the player when this episode is on it. Otherwise Spotify's page opens at that moment. */
 private fun seek(app: App, place: Place, cue: Cue, playing: Boolean) {
-    if (playing && app.player.can("Seek:${cue.seconds}")) app.player.send("Seek:${cue.seconds}")
+    val now = app.player.now?.takeIf { it.episode && it.item == place.id }
+    if (playing && now != null && app.player.can("Seek:${cue.seconds}")) app.player.send("Seek:${cue.seconds}", now)
     else app.over.ask("Open at ${clock(cue.seconds)}?", "Spotify’s own page opens at this moment. It stops what’s playing now.", "Open") {
         app.host.website(PlayerPage.Chapter(place.id, cue.seconds), place.title)
     }

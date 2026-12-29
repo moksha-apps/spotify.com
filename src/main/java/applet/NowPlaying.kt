@@ -67,6 +67,8 @@ internal class PlayerDoor(scope: CoroutineScope) {
     var large by mutableStateOf(Rect.Zero)
     val shut by derivedStateOf { open.value == 0f }
     val full by derivedStateOf { open.value > .5f }
+    /** The player hides everything under it. */
+    val whole by derivedStateOf { open.value >= 1f }
     val between by derivedStateOf { open.value > 0f && open.value < 1f }
 
     fun raise() { goal = if (empty) 0f else 1f; open.to(goal) }
@@ -95,7 +97,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
     val now = player.now
     val withheld = player.withheld
     val elsewhere = now == null && !withheld && player.devices.output != Output.Unspecified
-    if (now == null && !elsewhere && !visited && !player.unknown && !player.starting && !withheld) return
+    if (now == null && !elsewhere && !visited && !player.unknown && !player.starting && !player.stopping && !withheld) return
     Column(Modifier.fillMaxWidth().background(Night.page)) {
         val moved = animateFloatAsState(if (now == null) 0f else now.at / now.length.toFloat(),
             if (reducedMotion()) snap() else tween(if (now?.playing == true) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
@@ -103,8 +105,9 @@ internal class PlayerDoor(scope: CoroutineScope) {
             drawRect(Night.line); drawRect(Night.accent, size = Size(size.width * moved.value, size.height))
         }
         val note = when {
-            player.uncertain || player.unknown -> "Check the last change in Spotify"
             player.starting -> "Press pause to stop it"
+            player.stopping -> "Stopping…"
+            player.uncertain || player.unknown -> "Check the last change in Spotify"
             actions.quiet -> "This applet is muted"
             withheld -> "Waiting for Spotify to confirm your account"
             now == null -> player.devices.output.detail
@@ -116,22 +119,25 @@ internal class PlayerDoor(scope: CoroutineScope) {
             .press(if (now == null) "Open the Spotify player" else "Open the player", sink = false) {
                 if (now == null) actions.site() else door.raise()
             }.heightIn(min = 61.dp).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (now != null) Box(Modifier.size(44.dp).onGloballyPositioned { if (door.shut) door.small = it.boundsInRoot() }
-                .graphicsLayer { alpha = if (door.shut) 1f else 0f }) { Cover(now.cover, 44.dp, name = now.title) }
+            if (now != null) Box(Modifier.size(44.dp).onGloballyPositioned { if (door.shut) door.small = it.boundsInRoot() }) {
+                if (door.shut) Cover(now.cover, 44.dp, name = now.title)
+            }
             else Glyph(if (elsewhere) Icon.Speaker else Icon.Note, Night.accent, Modifier.padding(horizontal = 10.dp))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                AnimatedContent(if (player.starting && now == null) "Starting" else now?.title?.ifBlank { "Now playing" }
+                // A title that has to go is gone at once. Only one song's name fades into the next.
+                key(now == null) { AnimatedContent(if (player.starting && now == null) "Starting" else now?.title?.ifBlank { "Now playing" }
                     ?: if (player.unnamed) "Something is playing" else if (withheld) "Spotify’s player" else player.devices.output.title,
                     transitionSpec = { Motion.swap() }, label = "title") {
                     Text(it, style = TextStyle(Night.text, 14.sp, FontWeight.Bold, lineHeight = 18.sp), maxLines = 1)
-                }
+                } }
                 Text(note, style = small(Night.muted), maxLines = 1)
             }
             when {
+                // Whatever else there is to say, what sounds or is about to can always be stopped here.
+                player.can("Pause") -> IconButton(Icon.Pause, "Pause", tint = Night.text) { player.pause() }
                 player.unknown -> IconButton(Icon.Close, "Dismiss", tint = Night.muted) { player.dismiss() }
-                player.starting || player.unnamed || now?.playing == true -> IconButton(Icon.Pause, "Pause", tint = Night.text, enabled = player.can("Pause")) { player.send("Pause") }
                 now != null && (now.resume || player.pending) -> IconButton(Icon.Play, "Play", tint = Night.text,
-                    enabled = player.can("Play")) { player.send("Play") }
+                    enabled = player.can("Play")) { player.send("Play", now) }
                 else -> IconButton(Icon.Out, "Open the Spotify player", tint = Night.text, action = actions.site)
             }
         }
@@ -142,7 +148,8 @@ internal class PlayerDoor(scope: CoroutineScope) {
 @Composable internal fun FullPlayer(player: Player, door: PlayerDoor, actions: PlayerActions) {
     val latest = player.now
     var kept by remember { mutableStateOf(latest) }
-    val withheld = player.withheld
+    val starting = player.starting && latest == null
+    val withheld = player.withheld || starting
     if (latest != null) kept = latest else if (withheld) kept = null
     val empty = latest == null && !withheld
     SideEffect { door.empty = latest == null }
@@ -155,7 +162,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
         Box(Modifier.fillMaxSize().graphicsLayer {
             if (still) alpha = door.open.value else translationY = size.height * (1f - door.open.value)
         }.inert { door.lowering }.background(Night.page).pointerInput(Unit) { detectTapGestures { } }
-            .semantics { paneTitle = "Player" }) { if (now == null) Withheld(player, door) else NightPage(player, now, door, actions) }
+            .semantics { paneTitle = "Player" }) { if (now == null) Withheld(player, door, starting) else NightPage(player, now, door, actions) }
         if (now == null) return@Box
         // While the page moves, one floating copy of the cover stands in for both.
         if (door.between && !still && door.small != Rect.Zero && door.large != Rect.Zero) {
@@ -170,22 +177,23 @@ internal class PlayerDoor(scope: CoroutineScope) {
     }
 }
 
-/** The open player while the two pages do not agree on the account. Pausing always works. */
-@Composable private fun Withheld(player: Player, door: PlayerDoor) = Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 4.dp),
+/** The open player while a press is on its way or the two pages do not agree on the account. Pausing always works. */
+@Composable private fun Withheld(player: Player, door: PlayerDoor, starting: Boolean) = Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally) {
     Row(Modifier.fillMaxWidth().pull(door).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(Icon.Down, "Close the player", tint = Night.text, action = door::lower)
     }
     Spacer(Modifier.weight(1f))
-    Text("Waiting for Spotify to confirm your account", Modifier.padding(horizontal = 24.dp).semantics { heading(); liveRegion = LiveRegionMode.Polite },
+    Text(if (starting) "Starting" else "Waiting for Spotify to confirm your account", Modifier.padding(horizontal = 24.dp).semantics { heading(); liveRegion = LiveRegionMode.Polite },
         TextStyle(Night.text, 18.sp, FontWeight.Bold, lineHeight = 24.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
-    Text("What plays shows again once it has.", Modifier.padding(top = 6.dp, bottom = 24.dp), small(Night.muted))
-    if (player.can("Pause")) PlayButton(true, "Pause", 72.dp, Night.accent, Night.onAccent) { player.send("Pause") }
+    Text(if (starting) "Press pause to stop it." else "What plays shows again once it has.", Modifier.padding(top = 6.dp, bottom = 24.dp), small(Night.muted))
+    if (player.can("Pause")) PlayButton(true, "Pause", 72.dp, Night.accent, Night.onAccent) { player.pause() }
     Spacer(Modifier.weight(1f))
 }
 
 @Composable private fun NightPage(player: Player, now: TransportState, door: PlayerDoor, actions: PlayerActions) {
     val over = LocalOverlay.current
+    val still = reducedMotion()
     var scrub by remember(now.generation) { mutableStateOf<Float?>(null) }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val short = maxHeight < 640.dp
@@ -206,7 +214,8 @@ internal class PlayerDoor(scope: CoroutineScope) {
                 if (door.open.value == 1f || door.large == Rect.Zero) door.large = it.boundsInRoot()
                     .let { at -> at.translate(0f, -(1f - door.open.value) * door.tall) }
             }, contentAlignment = Alignment.Center) {
-                Box(Modifier.graphicsLayer { alpha = if (door.between && door.small != Rect.Zero) 0f else if (scrub != null) .12f else 1f }) {
+                // While it moves, the floating copy stands in for this one.
+                if (still || !door.between || door.small == Rect.Zero || door.large == Rect.Zero) Box(Modifier.graphicsLayer { alpha = if (scrub != null) .12f else 1f }) {
                     AnimatedContent(now.cover to now.title, transitionSpec = { Motion.swap() }, label = "cover") { (art, name) ->
                         Cover(art, side, name = name, large = true)
                     }
@@ -236,7 +245,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
                     Glyph(Icon.Moon, Night.accent, size = 16.dp)
                     Text("Stops ${actions.stops}", style = mono(Night.accent))
                 }
-                Timeline(now, player.can("Seek"), scrub, { scrub = it }) { player.send("Seek:$it") }
+                Timeline(now, player.can("Seek"), scrub, { scrub = it }) { player.send("Seek:$it", now) }
                 Controls(player, now)
                 Trouble(player, actions)
             }
@@ -298,19 +307,19 @@ internal class PlayerDoor(scope: CoroutineScope) {
 @Composable private fun Controls(player: Player, now: TransportState) {
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         if (now.shuffle.isNotBlank()) IconButton(Icon.Shuffle, now.shuffle, tint = if (now.shuffled) Night.accent else Night.text,
-            enabled = player.can("Shuffle"), chosen = now.shuffled) { player.send("Shuffle") } else Spacer(Modifier.size(48.dp))
+            enabled = player.can("Shuffle"), chosen = now.shuffled) { player.send("Shuffle", now) } else Spacer(Modifier.size(48.dp))
         IconButton(if (now.rewind > 0) Icon.Rewind15 else Icon.Previous, if (now.rewind > 0) "Back ${now.rewind} seconds" else "Previous",
             tint = Night.text, size = 30.dp, target = 56.dp, enabled = player.can("Previous"),
-            seconds = now.rewind.takeIf { it > 0 }?.toString()) { player.send("Previous") }
-        val on = now.playing || player.starting
+            seconds = now.rewind.takeIf { it > 0 }?.toString()) { player.send("Previous", now) }
+        val on = player.can("Pause")
         PlayButton(on, if (on) "Pause" else "Play", 72.dp, Night.accent, Night.onAccent) {
-            player.send(if (on) "Pause" else "Play")
+            if (on) player.pause() else player.send("Play", now)
         }
         IconButton(if (now.forward > 0) Icon.Forward15 else Icon.Next, if (now.forward > 0) "Forward ${now.forward} seconds" else "Next",
             tint = Night.text, size = 30.dp, target = 56.dp, enabled = player.can("Next"),
-            seconds = now.forward.takeIf { it > 0 }?.toString()) { player.send("Next") }
+            seconds = now.forward.takeIf { it > 0 }?.toString()) { player.send("Next", now) }
         if (now.repeat.isNotBlank()) IconButton(if (now.repeats == 2) Icon.RepeatOne else Icon.Repeat, now.repeat,
-            tint = if (now.repeats > 0) Night.accent else Night.text, enabled = player.can("Repeat"), chosen = now.repeats > 0) { player.send("Repeat") }
+            tint = if (now.repeats > 0) Night.accent else Night.text, enabled = player.can("Repeat"), chosen = now.repeats > 0) { player.send("Repeat", now) }
         else Spacer(Modifier.size(48.dp))
     }
 }
@@ -328,6 +337,8 @@ internal class PlayerDoor(scope: CoroutineScope) {
     }
     val (text, action) = when {
         actions.quiet -> "This applet is muted. Unmute it, then press play." to "Unmute"
+        player.stopping -> return Text("Stopping. Spotify hasn’t confirmed it yet.", Modifier.fillMaxWidth().padding(top = 16.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }, small(Night.muted))
         player.uncertain -> "Spotify hasn’t confirmed the last change. Check it on the original page." to "See original"
         now != null && !now.playing && !now.resume && !player.pending && !player.starting -> "Paused. Start it again on the original page." to "See original"
         else -> return
@@ -344,7 +355,7 @@ internal fun speedSheet(over: Overlay, player: Player) = over.open("Speed") {
     val now = player.now
     if (now == null) Note("Nothing is playing.", Modifier.padding(Gutter))
     else for (speed in now.speeds.sortedBy { it.toDoubleOrNull() ?: 0.0 })
-        RadioRow("$speed×", speed == now.rate) { if (speed != now.rate) player.send("Speed:$speed"); over.close() }
+        RadioRow("$speed×", speed == now.rate) { if (speed != now.rate) player.send("Speed:$speed", now); over.close() }
 }
 
 internal fun sleepSheet(over: Overlay, actions: PlayerActions) = over.open("Stop playing in") {

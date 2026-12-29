@@ -155,12 +155,15 @@ class MainActivity : ComponentActivity() {
         val sound = Sound(client, scope, webView, prefs.getBoolean("mute-$own", false)) { prefs.edit().putBoolean("mute-$own", it).apply() }
         // Nothing is shown before the page is known to be silent.
         if (!sound.begin()) { loud = true; error("The page could not be silenced") }
-        sound.visible = { websiteVisible }
+        sound.withdraw = { soundDialog?.dismiss(); soundDialog = null }
         sound.lost = {
-            scope.launch {
-                // The person may be on Spotify's page, answering a question.
-                snapshotFlow { websiteVisible && resumed }.first { !it }
-                if (session === client && !sound.silent) { loud = true; giveUp(root, surface) }
+            if (session === client && closing?.isActive != true) closing = scope.launch {
+                if (websiteVisible) {
+                    // The person may be answering a question there, so the page stays and the phone goes quiet.
+                    cut()
+                    snapshotFlow { websiteVisible }.first { !it }
+                }
+                if (session === client && !sound.silent) { loud = true; giveUp(root, surface) } else uncut()
             }
         }
         window.setBackgroundDrawable(null)
@@ -205,7 +208,8 @@ class MainActivity : ComponentActivity() {
             offerSound(client, app)
             return
         }
-        soundDialog?.dismiss()
+        // What played there was heard on the person's word for that page alone.
+        app.sound.stop()
         app.search.siteClosed()
         app.stage.returned(signing)
         app.site.moved()
@@ -249,8 +253,10 @@ class MainActivity : ComponentActivity() {
         surface.disposeComposition()
         websiteVisible = false
         setTimer(0)
+        app?.sound?.close()
         app = null
         session?.close()
+        uncut()
         session = null
         busy = false
         failed = true
@@ -391,7 +397,8 @@ class MainActivity : ComponentActivity() {
         val owner = app.site.holder
         scope.launch {
             try {
-                if (page is PlayerPage.Search && app.stage.settled) app.search.open(page)
+                if (!app.sound.quiet()) return@launch app.over.say("The sound isn’t off yet, so Spotify stayed closed. Try again.")
+                if (page is PlayerPage.Search && app.stage.settled) check(app.search.open(page, app.stage))
                 else if (page != null) app.stage.alone {
                     // A new document asks Android again, once the person has it in front.
                     if (!app.stage.settled) return@alone check(app.stage.load(page.path))
@@ -403,10 +410,15 @@ class MainActivity : ComponentActivity() {
                 if (session !== client) return@launch
                 // Moving the page takes a while, and the account can end meanwhile.
                 if (page != null && app.site.holder != owner) return@launch app.over.say("The account changed, so Spotify stayed closed")
+                // The page itself says where it stands and whose it is. When it can't, nothing here names an item.
+                val known = page == null || detail.isEmpty() || app.stage.confirms(page.path, owner)
+                val heading = if (known) title else "Spotify"
+                val note = if (known) detail else "Check your account and the page first"
                 // The page can move again while this waits its turn, so both are looked at right before it shows.
+                val seat = app.stage.seat
                 var moved = false
-                val same = { (page == null || app.site.holder == owner && (page is PlayerPage.Search || app.stage.at == page.path)).also { moved = !it } }
-                if (!front(client, app, title, detail, same)) app.over.say(if (moved) "Something changed, so Spotify stayed closed. Try again." else "Spotify didn’t open. Try again.")
+                val same = { (page == null || app.site.holder == owner && app.stage.seat == seat).also { moved = !it } }
+                if (!front(client, app, heading, note, same)) app.over.say(if (moved) "Something changed, so Spotify stayed closed. Try again." else "Spotify didn’t open. Try again.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -450,6 +462,7 @@ class MainActivity : ComponentActivity() {
         busy = true
         scope.launch {
             try {
+                if (!app.sound.quiet()) return@launch app.over.say("The sound isn’t off yet, so Spotify stayed closed. Try again.")
                 if (!front(client, app, "Allow protected audio", "Answer Android here, then close this page")) return@launch app.over.say("Spotify didn’t open. Try again.")
                 awayFrom()
                 if (session === client) done()
@@ -517,28 +530,66 @@ class MainActivity : ComponentActivity() {
 
     private var soundDialog: AlertDialog? = null
 
+    /** Closes the page whose sound could not be turned off. */
+    private var closing: Job? = null
+    /** The phone's own media sound was turned off here, and is turned on again once the page is gone. */
+    private var hushed = false
+
+    private fun cut() {
+        val audio = getSystemService(AudioManager::class.java)
+        if (hushed || audio.isStreamMute(AudioManager.STREAM_MUSIC)) return
+        try { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0); hushed = true }
+        catch (_: SecurityException) { /* Do Not Disturb can keep the volume as it is. */ }
+    }
+
+    private fun uncut() {
+        if (!hushed) return
+        hushed = false
+        try { getSystemService(AudioManager::class.java).adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
+        catch (_: SecurityException) { }
+    }
+
     private val unplugged = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) app?.sound?.stop()
         }
     }
 
-    /** Spotify's own page is silent as well. When something plays there, the person says whether to hear it. */
+    /**
+     * Spotify's own page is silent as well. When something plays there, the person says whether to hear it.
+     * The offer and the answer are for that one document, account and song, and go when any of them does.
+     */
     private fun offerSound(client: Session, app: App) {
-        if (!app.sound.able) return
+        val sound = app.sound
+        if (!sound.able) return
         scope.launch {
+            var offered: Stamp? = null
+            var kept: Stamp? = null
             while (websiteVisible && session === client) {
                 delay(1500)
-                if (!resumed || app.sound.allowed) continue
-                val plays = try { withTimeoutOrNull(2_500) { client.sounding() } == true }
-                    catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
-                if (!plays || !resumed || !websiteVisible || app.sound.allowed) continue
+                if (!resumed) continue
+                val now = client.stamp()
+                if (sound.allowed) {
+                    // The person hears this page as this account. Another one needs their word again.
+                    if (now == null || now.page != offered?.page || now.who != offered.who) sound.stop()
+                    continue
+                }
+                if (soundDialog != null) {
+                    if (now != offered) { soundDialog?.dismiss(); soundDialog = null }
+                    continue
+                }
+                if (now == null || !now.sounding || now == kept || sound.pending || sound.stopping || sound.unsettled || !resumed || !websiteVisible) continue
+                offered = now
+                val turn = sound.turn
                 soundDialog = AlertDialog.Builder(this@MainActivity)
                     .setTitle("Turn the sound on?")
                     .setMessage("Spotify is playing without sound.")
-                    .setNegativeButton("Keep off", null)
-                    .setPositiveButton("Turn on") { _, _ -> if (session === client) app.sound.allow() }.show()
-                return@launch
+                    .setOnCancelListener { kept = now; soundDialog = null }
+                    .setNegativeButton("Keep off") { _, _ -> kept = now; soundDialog = null }
+                    .setPositiveButton("Turn on") { _, _ ->
+                        soundDialog = null
+                        if (sound.turn == turn) sound.allow({ websiteVisible && resumed && session === client }) { client.stamp() == now }
+                    }.show()
             }
         }
     }
@@ -548,7 +599,7 @@ class MainActivity : ComponentActivity() {
         resumed = true
         app?.run {
             returned()
-            if (player.interrupted && !sound.allowed && !websiteVisible) over.say("Paused when you left")
+            if (player.interrupted && !sound.allowed && !sound.stopping && !websiteVisible) over.say("Paused when you left")
             player.interrupted = false
         }
         app?.search?.resume()
@@ -557,8 +608,6 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         resumed = false
         app?.leave()
-        soundDialog?.dismiss()
-        soundDialog = null
         super.onPause()
     }
 
@@ -570,7 +619,6 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         app?.search?.stop()
         setTimer(0)
-        app?.sound?.stop()
         super.onStop()
     }
 
@@ -583,6 +631,7 @@ class MainActivity : ComponentActivity() {
         unregisterReceiver(unplugged)
         scope.cancel()
         session?.close()
+        uncut()
         super.onDestroy()
     }
 }

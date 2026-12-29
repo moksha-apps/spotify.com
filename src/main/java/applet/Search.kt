@@ -223,9 +223,9 @@ internal class Search(private val session: Session, private val catalog: Catalog
     }
 
     /** Opens the search on Spotify's own page. An acknowledgement alone cannot prove which results loaded. */
-    suspend fun open(page: PlayerPage.Search): Boolean {
+    suspend fun open(page: PlayerPage.Search, stage: Stage): Boolean {
         if (page.keepPlayer) return true
-        withTimeoutOrNull(2200) { session.openPath("main", page.path) }
+        withTimeoutOrNull(2200) { stage.alone { stage.slide(page.path) } }
         val found = withTimeoutOrNull(1400) {
             observeReturned().use { feed ->
                 feed.states.first { state ->
@@ -237,7 +237,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
             true
         } == true
         if (term != page.term || kind != page.kind) error("Search changed")
-        return found || session.loadPath("main", page.mobilePath)
+        return found || stage.alone { stage.load(page.mobilePath) }
     }
 
     fun siteOpened() {

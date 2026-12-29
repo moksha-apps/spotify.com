@@ -87,7 +87,7 @@ import androidx.compose.ui.unit.sp
                     }) {
                         val playing = selected != null && app.player.sounding
                         PlayButton(playing, if (playing) "Pause" else "Play ${place.title}", waiting = app.loading(place.path)) {
-                            if (playing) app.player.send("Pause") else app.play(place.path)
+                            if (playing) app.player.pause() else app.play(place.path)
                         }
                     }
                 }

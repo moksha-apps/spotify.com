@@ -70,6 +70,10 @@ internal class App(
         player.said = over::say
         player.resuming = ::resume
         sound.ended = { starting = null }
+        sound.visible = { stage.visible }
+        stage.spare = {
+            sure("Load Spotify’s page again?", "You had it open. Anything you left unfinished there is lost.", "Load it again", "Keep it")
+        }
         site.left = { gone ->
             // A menu that sent the page to its own item keeps its place, and shows nothing until the proof is back.
             val menu = !gone && !site.checking && site.moving && actions.subject != null
@@ -79,9 +83,9 @@ internal class App(
             // A search moves Spotify's page too, and must not cost what was picked for it. It stays covered until the proof is back.
             if (gone || site.checking || !site.moving) { draft = null; plans.clear() }
             // Whoever comes next must not hear what the one before them asked for.
-            if (gone || site.checking || !site.moving) sound.cancel()
+            // What already plays has its own proof on its own page, so moving through the lists costs it nothing.
+            if (gone || site.checking) sound.stop() else if (!site.moving) sound.cancel()
             if (gone) {
-                sound.stop()
                 permit = null
                 hidden = null
                 trail.clear()
@@ -160,21 +164,34 @@ internal class App(
         else risen++
     }
 
+    /** Asks, and waits for the answer. Closing the question is a no. */
+    private suspend fun sure(title: String, note: String, yes: String, no: String): Boolean {
+        var agreed = false
+        over.ask(title, note, yes, no) { agreed = true }
+        val question = over.question
+        try { snapshotFlow { over.question !== question }.first { it } }
+        finally { if (over.question === question) over.answer() }
+        return agreed
+    }
+
     fun loading(path: String) = starting == path
     fun sounding(path: String) = player.sounding && site.track != null && path == "/track/" + site.track
 
     fun play(path: String, item: String? = null) {
         if (!member) return needAccount("Log in to listen", "Spotify plays for people with an account, and a free one is enough. You can still look around.")
-        if (loading(item ?: path) || (sounding(item ?: path) && !sound.pending)) return player.send("Pause")
+        if (loading(item ?: path) || (sounding(item ?: path) && !sound.pending)) return player.pause()
         begin(Wish(site.holder ?: return, path, item))
     }
+
+    /** One song or episode, and not a list of them. */
+    private fun single(path: String) = path.startsWith("/track/") || path.startsWith("/episode/")
 
     private fun due(wish: Wish) = site.holder == wish.owner
 
     private var away = false
 
-    /** Nothing starts once the applet is out of sight. */
-    fun leave() { away = true; sound.cancel() }
+    /** Nothing starts, and nothing is heard, once the applet is no longer in front. */
+    fun leave() { away = true; sound.stop() }
 
     fun returned() { away = false }
 
@@ -205,7 +222,7 @@ internal class App(
         if (!ready(wish.owner) { begin(wish) }) return
         stuck = null
         val (path, item) = wish.path to wish.item
-        sound.play({ !away && due(wish) }) { press, clean ->
+        sound.play((item ?: path).takeIf(::single)?.substringAfterLast('/'), { !away && due(wish) }) { press, clean ->
             val end = stage.start(path, item, wish.owner, press, clean)
             if (press.live) finish(end, wish)
             end == Start.Playing || end == Start.Alone
@@ -219,7 +236,7 @@ internal class App(
         val wish = Wish(owner, (if (state.episode) "/episode/" else "/track/") + state.item, null)
         if (!ready(owner) { resume(state) }) return
         stuck = null
-        sound.play({ !away && due(wish) }) { press, clean ->
+        sound.play(state.item, { !away && due(wish) }) { press, clean ->
             val end = if (clean) stage.resume(state, owner, press) else stage.start(wish.path, null, owner, press, false)
             if (press.live) finish(end, wish)
             end == Start.Playing || end == Start.Alone
@@ -233,7 +250,7 @@ internal class App(
             Start.Playing -> silences = 0
             Start.Alone -> over.say("Only this one plays. Spotify hasn’t loaded its place in the list.")
             Start.Ask -> permit = wish
-            Start.Other -> over.say("Spotify started something else, so it was paused", "Open Spotify") { host.website() }
+            Start.Other -> over.say("Spotify started something else, so its sound stayed off", "Open Spotify") { host.website() }
             Start.Silent -> silent(wish)
             Start.Unproven -> if (!site.clash) over.say("Spotify hasn’t confirmed your account for playing yet", "Try again") { begin(wish) }
             Start.Refused -> over.say("Spotify didn’t start it", "Open Spotify") { visit(wish.item ?: wish.path) }
