@@ -246,12 +246,11 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         round++
     }
 
-    /** The page that plays has signed out. The lists follow it. */
-    fun signedOut() {
-        if (account != Account.Member) return
-        leave(Account.Expired)
-        catalog.renew()
-    }
+    /**
+     * The page that plays says nobody is signed in. What is private is covered, and a new page for the lists says
+     * whether that is so. Until then nothing the old one proved counts.
+     */
+    fun signedOut() { if (account == Account.Member && check == Check.None) moved() }
 
     /** Two accounts are open at once. Nothing shows or plays until the person settles it. */
     fun conflict() {

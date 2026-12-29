@@ -10,7 +10,9 @@ import computer.nirvana.moksha.sdk.FeedState
 import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -145,6 +147,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     /** The person had the page to themselves, so it can be anywhere now. */
     fun returned(login: Boolean) {
         visits++
+        told = false
         owner = null
         track = null
         used = true
@@ -164,6 +167,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     suspend fun run() = coroutineScope {
         snapshotFlow { sound.here }.first { it }
         launch { landing() }
+        launch { standing() }
         launch { albums() }
         var epoch: String? = null
         client.onSignal { event ->
@@ -223,7 +227,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         while (true) {
             val name = who()
             if (name != null) {
-                if (name == member) owner = name
+                if (name == member) { owner = name; told = false }
                 else if (site.holder == member) { owner = null; track = null; site.conflict() }
                 return
             }
@@ -232,7 +236,39 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         }
     }
 
-    /** What covers the page, and whether it has signed out. Guests also get their public rows from here. */
+    /** The page said that nobody is signed in, and both pages have been asked since. It counts again once it names an account. */
+    private var told = false
+
+    /** Whether the page says that nobody is signed in. Its rows change all the time and say nothing about that. */
+    private suspend fun standing() {
+        val query = Query("main", "signedOut", mapOf("feedKey" to "current"), "memory", emptyList(), "memory")
+        while (true) {
+            try {
+                client.observeObjects(query, Bounds(0, 1)).use { feed ->
+                    feed.states.mapNotNull { state ->
+                        if (state is FeedState.Closed || state is FeedState.Failed) throw IllegalStateException()
+                        (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value?.optBoolean("out")
+                    }.distinctUntilChanged().collectLatest { out ->
+                        if (!out) return@collectLatest
+                        // The page can draw its signed-out header for a moment while it loads.
+                        delay(2500)
+                        snapshotFlow { site.account == Account.Member && !site.checking }.first { it }
+                        if (told) return@collectLatest
+                        told = true
+                        apart()
+                        sound.lapse()
+                        site.signedOut()
+                        // This page is asked again too, from the beginning.
+                        visits++
+                        round++
+                    }
+                }
+            } catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
+            delay(3000)
+        }
+    }
+
+    /** What covers the page. Guests also get their public rows from here. */
     private suspend fun landing() {
         val query = Query("main", "guestHome", mapOf("feedKey" to "current"), "memory", emptyList(), "memory")
         while (true) {
@@ -245,11 +281,6 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
                         val said = top.optString("landing")
                         notice = said.takeIf { it == "cookies" || (it == "offer" && site.account != Account.Member) }.orEmpty()
                         if (site.account == Account.Guest) site.take(rows) { site.account == Account.Guest }
-                        else if (said == "guest" || said == "expired") {
-                            // The page can draw its signed-out header for a moment while it loads.
-                            delay(2500)
-                            site.signedOut()
-                        }
                     }
                 }
             } catch (stop: CancellationException) { throw stop } catch (_: Exception) { }

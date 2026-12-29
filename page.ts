@@ -5,7 +5,7 @@ import { actionReader, supported } from './actions';
 import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
 import { playerReader } from './playback';
 import * as output from './output';
-import { currentOwner, currentTrack, emptyPlaylist, landing, listPreview, visibleCollection } from './collection';
+import { currentOwner, currentTrack, emptyPlaylist, landing, listPreview, signedOut, visibleCollection } from './collection';
 import { sideLibrary } from './library';
 import { definePageModule, feed, value, list, startAgent } from '@moksha/page';
 
@@ -463,6 +463,34 @@ function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track' | 'side'
   });
 }
 
+// Says only whether nobody is signed in here. It comes apart from the rows, so rows that change can't hide or delay it.
+function standing() {
+  return feed({
+    keyed: true, max: 1,
+    load(_, signal, output) {
+      const doc = document;
+      let previous: boolean | undefined;
+      let timer: number | undefined;
+      function publish() {
+        timer = undefined;
+        if (signal.aborted) return;
+        const out = signedOut(doc);
+        if (out === previous) return;
+        previous = out;
+        output.publish([{ key: 'standing', value: { out } }], { complete: false });
+      }
+      const observer = new MutationObserver(() => { timer ??= window.setTimeout(publish, 450); });
+      observer.observe(doc, { subtree: true, childList: true, attributes: true,
+        attributeFilter: ['hidden', 'inert', 'aria-hidden', 'role', 'data-testid'] });
+      signal.addEventListener('abort', () => {
+        observer.disconnect();
+        window.clearTimeout(timer);
+      }, { once: true });
+      publish();
+    },
+  });
+}
+
 startAgent(definePageModule({
   start(page) {
     const doc = page.document;
@@ -495,6 +523,7 @@ startAgent(definePageModule({
     currentTrack: collectionFeed('track'),
     currentOwner: value(currentOwner),
     guestHome: collectionFeed('guest'),
+    signedOut: standing(),
     collection: collectionFeed('library'),
     library: collectionFeed('side'),
     returnedDetails: list({

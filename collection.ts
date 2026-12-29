@@ -9,16 +9,24 @@ export function guest(doc: Document) {
     Array.from(doc.querySelectorAll('[data-testid="login-button"]')).some(visible);
 }
 
+function expired(doc: Document) {
+  const alerts = doc.querySelectorAll('[role="alert"],[data-testid="session-expired"]');
+  return Array.from(alerts).some(el => visible(el) &&
+    /^(?:Your )?session (?:has )?expired[.!]?(?: Please (?:log|sign) in again[.!]?)?$/i.test(clean(el.textContent)));
+}
+
+// Whether the page says that nobody is signed in, whatever else it shows beside that.
+export function signedOut(doc: Document) {
+  return doc.location.origin === origin && (expired(doc) || guest(doc));
+}
+
 // Describe visible landing screens without copying offer or consent text.
 // A browser permission prompt is outside this document and cannot be inferred.
 export function landing(doc: Document) {
   if (doc.location.origin !== origin) return 'unavailable';
   if (Array.from(doc.querySelectorAll('#onetrust-banner-sdk,#onetrust-consent-sdk [role="dialog"]')).some(visible))
     return 'cookies';
-  const alerts = doc.querySelectorAll('[role="alert"],[data-testid="session-expired"]');
-  if (Array.from(alerts).some(el => visible(el) &&
-      /^(?:Your )?session (?:has )?expired[.!]?(?: Please (?:log|sign) in again[.!]?)?$/i.test(clean(el.textContent))))
-    return 'expired';
+  if (expired(doc)) return 'expired';
   const links = doc.querySelectorAll('button,a[href],[role="button"]');
   for (let i = 0; i < Math.min(links.length, 65); i++) {
     const label = clean(links[i].getAttribute('aria-label') || links[i].textContent);
