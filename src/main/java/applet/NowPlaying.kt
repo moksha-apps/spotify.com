@@ -347,7 +347,7 @@ internal fun speedSheet(over: Overlay, player: Player) = over.open("Speed") {
         RadioRow("$speed×", speed == now.rate) { if (speed != now.rate) player.send("Speed:$speed"); over.close() }
 }
 
-internal fun sleepSheet(over: Overlay, actions: PlayerActions) = over.open("Sleep timer") {
+internal fun sleepSheet(over: Overlay, actions: PlayerActions) = over.open("Stop playing in") {
     val now = LocalPlayer.current?.now
     fun set(minutes: Int, said: String) { actions.timer(minutes); over.close(); over.say(said, "Undo") { actions.timer(0) } }
     if (actions.stops.isNotEmpty()) MenuRow("Turn off", icon = Icon.Close, note = "Stops ${actions.stops}") { actions.timer(0); over.close() }

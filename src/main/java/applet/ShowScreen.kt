@@ -192,7 +192,10 @@ private const val UNPLAYED = "Oldest first, unplayed"
                 }
                 "Transcript" -> {
                     if (notes.transcript.isEmpty()) item("quiet") {
-                        Note("Spotify’s page showed no transcript for this episode. It may appear there once the episode is open and playing.", Modifier.padding(Gutter))
+                        Column(Modifier.padding(horizontal = 28.dp, vertical = 36.dp)) {
+                            Title("No transcript yet")
+                            Note("Spotify’s page showed none for this episode. One may appear there once the episode is open and playing.", Modifier.padding(top = 8.dp))
+                        }
                     } else {
                         item("find") { Field(term, "Find words in this transcript", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it } }
                         val found = notes.transcript.filter { it.label.contains(term.trim(), true) }

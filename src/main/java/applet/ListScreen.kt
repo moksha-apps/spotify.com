@@ -79,7 +79,7 @@ private val openToGuests = setOf("genre", "concerts")
                 Empty("Nothing matches", "No loaded item fits this search or filter.", action = "Clear filters") {
                     view.term = ""; view.kind = ""; view.place = ""; view.date = ""
                 }
-            } else item("foot") { ListFoot(app, path, all.size) }
+            } else item("foot") { ListFoot(app, path, shown.size, if (shown.size < all.size) "of ${all.size} loaded" else "loaded") }
         }
         if (picked.on) BatchBar(app, picked)
     }

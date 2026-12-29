@@ -63,8 +63,8 @@ private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "
         }
         item("note") {
             Column {
-                if (recent.isEmpty() && opened.isEmpty()) Text("Search for songs, artists, podcasts, books or people. Recent searches stay until you leave the applet.",
-                    Modifier.padding(Gutter), small())
+                if (recent.isEmpty() && opened.isEmpty()) Empty("Find what you love",
+                    "Search for songs, artists, podcasts, books and people. Recent searches stay until you leave the applet.", art = "podcast")
                 SwitchRow("Suggest while I type", search.suggest, "Sends each pause in your typing to Spotify.") { on ->
                     if (!on) search.suggest = false
                     else app.over.ask("Suggest while you type?", "Spotify receives what you’ve typed each time you pause, before you press Search.", "Turn on") { search.suggest = true }
