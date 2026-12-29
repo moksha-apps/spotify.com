@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -42,6 +43,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,7 +51,9 @@ import kotlinx.coroutines.delay
 
 internal class Message(val text: String, val action: String, val act: () -> Unit)
 internal class Question(
-    val title: String, val note: String, val yes: String, val no: String, val danger: Boolean, val other: () -> Unit, val act: () -> Unit,
+    val title: String, val note: String, val yes: String, val no: String, val danger: Boolean, val other: () -> Unit, val act: (String) -> Unit,
+    /** Asks for a name as well, starting from this one. */
+    val was: String? = null,
 )
 
 /**
@@ -80,8 +84,10 @@ internal class Overlay {
         drops++
     }
     fun ask(title: String, note: String, yes: String, no: String = "Cancel", danger: Boolean = false, other: () -> Unit = {}, act: () -> Unit) {
-        question = Question(title, note, yes, no, danger, other, act)
+        question = Question(title, note, yes, no, danger, other, { act() })
     }
+    /** Asks for one name and passes it on without the spaces around it. */
+    fun fill(title: String, was: String, note: String, yes: String, act: (String) -> Unit) { question = Question(title, note, yes, "Cancel", false, {}, act, was) }
     fun answer() { question = null }
     fun say(text: String, action: String = "", act: () -> Unit = {}) { message = Message(text, action, act) }
     fun hush() { message = null }
@@ -208,17 +214,30 @@ internal fun Modifier.taken(tell: (Boolean) -> Unit) = pointerInput(Unit) {
                 .widthIn(max = 342.dp).fillMaxWidth().background(colors.bar, colors.shape)
                 .pointerInput(Unit) { detectTapGestures { } }.semantics { paneTitle = asked.title }
                 .verticalScroll(rememberScrollState()).padding(20.dp)) {
-                Title(asked.title, size = 18)
-                Text(asked.note, Modifier.padding(top = 8.dp, bottom = 18.dp), body(colors.muted))
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp, Alignment.End), Arrangement.spacedBy(6.dp)) {
-                    if (asked.no.isNotEmpty()) Button(asked.no, look = Look.Quiet, height = 44.dp) { answer(asked.other) }
-                    Button(asked.yes, look = if (asked.danger) Look.Danger else Look.Primary, height = 44.dp) {
-                        answer(asked.act)
-                    }
-                }
+                QuestionBody(asked) { yes, name -> answer { if (yes) asked.act(name) else asked.other() } }
             }
         }
+    }
+}
+
+/** What is asked, the name to give when it asks for one, and the two answers. */
+@Composable internal fun QuestionBody(asked: Question, answer: (yes: Boolean, name: String) -> Unit) {
+    var draft by remember(asked) { mutableStateOf(asked.was.orEmpty()) }
+    val clean = draft.trim()
+    val ready = asked.was == null || clean.isNotEmpty() && clean != asked.was
+    fun agree() { if (ready) answer(true, clean) }
+    Title(asked.title, size = 18)
+    if (asked.was != null) {
+        val focus = remember(asked) { FocusRequester() }
+        LaunchedEffect(asked) { focus.requestFocus() }
+        Label("Name", Modifier.padding(top = 12.dp, bottom = 6.dp), colors.muted)
+        Field(draft, "Name", icon = null, focus = focus, keyboard = ImeAction.Done, submit = ::agree) { draft = it }
+    }
+    Text(asked.note, Modifier.padding(top = 8.dp, bottom = 18.dp), body(colors.muted))
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp, Alignment.End), Arrangement.spacedBy(6.dp)) {
+        if (asked.no.isNotEmpty()) Button(asked.no, look = Look.Quiet, height = 44.dp) { answer(false, "") }
+        Button(asked.yes, look = if (asked.danger) Look.Danger else Look.Primary, enabled = ready, height = 44.dp, action = ::agree)
     }
 }
 

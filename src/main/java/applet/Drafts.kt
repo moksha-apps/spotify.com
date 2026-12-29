@@ -91,8 +91,8 @@ private fun App.name(title: String, was: String, note: String, action: String, l
 }
 
 internal fun App.newPlaylist(copy: Boolean = false) {
-    if (!member) return needAccount("Log in to make a playlist", "Playlists and folders are kept in your Spotify library.")
-    name(if (copy) "Copy into a new playlist" else "New playlist", "", "Spotify makes the playlist. This only prepares its name.", "Next") { name ->
+    if (!member) return over.close().also { needAccount("Log in to make a playlist", "Playlists and folders are kept in your Spotify library.") }
+    name(if (copy) "Copy into a new playlist" else "New playlist", "", "You finish this on Spotify’s own page.", "Create") { name ->
         handOff("Make “$name”", listOfNotNull("Choose Create, then Playlist. Spotify makes the list at once.",
             "Open Name & details, put in the name and save.",
             "Open Liked Songs and add the songs you want to the new playlist.".takeIf { copy }), "/collection", "Your Library", listOf(Copy(name)))
@@ -104,13 +104,14 @@ internal fun App.changeName(was: String) = name("Change your name", was, "People
 }
 
 internal fun App.newFolder() {
+    over.close()
     if (!member) return needAccount("Log in to make a folder", "Playlists and folders are kept in your Spotify library.")
-    name("New folder", "", "Folders keep playlists together. Only you see them.", "Next") { name ->
+    over.fill("New folder", "", "You finish this on Spotify’s own page.", "Create") { name ->
         handOff("Make “$name”", listOf("Choose Create, then Folder.", "Give the new folder its name."), "/collection", "Your Library", listOf(Copy(name)))
     }
 }
 
-internal fun App.renameFolder(folder: Item) = name("Rename folder", folder.title, "Only you see folder names.", "Next") { name ->
+internal fun App.renameFolder(folder: Item) = over.fill("Rename folder", folder.title, "You finish this on Spotify’s own page.", "Save") { name ->
     handOff("Rename “${folder.title}”", listOf("Find the folder in Your Library and open its menu.") + twin(folder) + "Rename it.", "/collection", "Your Library",
         listOf(Copy(name)), folder.title, unseen = true)
 }
@@ -119,8 +120,14 @@ internal fun App.renameFolder(folder: Item) = name("Rename folder", folder.title
 private fun App.twin(folder: Item) = listOfNotNull("Another folder has this name. Look inside to find the right one.".takeIf {
     site.page("/collection").rows.orEmpty().count { it.kind == "folder" && it.title.equals(folder.title, true) } > 1 })
 
-internal fun App.deleteFolder(folder: Item) = handOff("Delete “${folder.title}”", listOf("Find the folder in Your Library and open its menu.") + twin(folder) +
-    "Read what Spotify says about the playlists inside, then delete the folder.", "/collection", "Your Library", item = folder.title, unseen = true)
+internal fun App.deleteFolder(folder: Item) {
+    val inside = Regex("""\b(\d+) playlists?\b""").find(folder.note)?.groupValues?.get(1)?.toInt()
+    over.ask("Delete “${folder.title}”?", when (inside) { null -> "Playlists may be inside."; 0 -> "No playlist is inside."; 1 -> "1 playlist is inside."; else -> "$inside playlists are inside." } +
+        " Spotify’s own page says what happens to them, and you finish it there.", "Delete folder", danger = true) {
+        handOff("Delete “${folder.title}”", listOf("Find the folder in Your Library and open its menu.") + twin(folder) +
+            "Read what Spotify says about the playlists inside, then delete the folder.", "/collection", "Your Library", item = folder.title, unseen = true)
+    }
+}
 
 internal fun App.deletePlaylist(list: Item) = handOff("Delete “${list.title}”", listOf("Open the playlist’s menu and choose Delete.",
     "Read what Spotify asks before you confirm. This applet can’t bring the playlist back."), list.path, list.title)
@@ -140,7 +147,7 @@ internal fun App.moveToFolder(list: Item) = over.open("Move to folder") {
         handOff("Move “${list.title}”", listOf("Open the playlist’s menu and choose Move to folder.") + steps, list.path, list.title, copy)
     if (folders.size > 6) Field(term, "Find a folder", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it }
     MenuRow("New folder", icon = Icon.Plus) {
-        name("New folder", "", "The playlist moves into it.", "Next") { next(listOf("Choose Create folder and give it its name."), listOf(Copy(it))) }
+        over.fill("New folder", "", "The playlist moves into it. You finish this on Spotify’s own page.", "Create") { next(listOf("Choose Create folder and give it its name."), listOf(Copy(it))) }
     }
     if (folders.isNotEmpty() && term.isBlank()) RadioRow("No folder", chosen == "") { chosen = "" }
     for (folder in folders) if (folder.title.contains(term.trim(), true)) RadioRow(folder.title, chosen == folder.path,
@@ -324,6 +331,9 @@ private fun App.pick(draft: Draft, item: Item) {
         }
     }
 }
+
+/** Spotify's own page of podcasts, the one its empty lists point to. */
+internal fun App.podcasts() = open("/genre/podcasts-web", "Podcasts")
 
 /** Finds people by name with Spotify's own search. */
 internal fun App.findPeople() {

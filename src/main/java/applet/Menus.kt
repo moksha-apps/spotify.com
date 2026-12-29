@@ -70,7 +70,7 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
         MenuRow("Delete", icon = Icon.Trash, danger = true, trailing = outside) { over.close(); deletePlaylist(item) }
     }
     if (member && item.kind == "folder") {
-        MenuRow("Rename", icon = Icon.Pencil, chevron = true) { renameFolder(item) }
+        MenuRow("Rename", icon = Icon.Pencil, chevron = true) { over.close(); renameFolder(item) }
         MenuRow("Delete folder", icon = Icon.Trash, danger = true, trailing = outside) { over.close(); deleteFolder(item) }
     }
     if (member && item.kind == "user" && site.profile.isNotEmpty()) if (item.path == site.profile) {
