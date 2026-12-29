@@ -72,9 +72,11 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
 @Composable internal fun SettingsScreen(app: App) = Page(app, "Settings") {
     val host = app.host
     val over = app.over
-    var term by remember { mutableStateOf("") }
+    var typed by remember(app.site.tenure) { mutableStateOf("") }
+    // What somebody looked for is theirs, so the whole list stands here until they are proven again.
+    val term = if (app.covered) "" else typed
     fun shows(vararg words: String) = term.isBlank() || words.any { it.contains(term.trim(), true) }
-    Field(term, "Find a setting", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it }
+    Field(term, "Find a setting", Modifier.padding(horizontal = Gutter, vertical = 10.dp), covered = app.covered) { typed = it }
     // While searching, each match stands alone and says where it belongs.
     val finding = term.isNotBlank()
     fun note(section: String, usual: String = "") = if (finding) section else usual

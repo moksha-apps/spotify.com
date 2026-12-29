@@ -143,7 +143,7 @@ internal fun App.moveToFolder(list: Item) = over.open("Move to folder") {
     var chosen by remember { mutableStateOf<String?>(null) }
     fun next(steps: List<String>, copy: List<Copy> = emptyList()) =
         handOff("Move “${list.title}”", listOf("Open the playlist’s menu and choose Move to folder.") + steps, list.path, list.title, copy)
-    if (folders.size > 6) Field(term, "Find a folder", Modifier.padding(horizontal = Gutter, vertical = 10.dp)) { term = it }
+    if (folders.size > 6) Field(term, "Find a folder", Modifier.padding(horizontal = Gutter, vertical = 10.dp), covered = covered) { term = it }
     MenuRow("New folder", icon = Icon.Plus) {
         over.fill("New folder", "", "The playlist moves into it. You finish this on Spotify’s own page.", "Create") { next(listOf("Choose Create folder and give it its name."), listOf(Copy(it))) }
     }
@@ -259,9 +259,9 @@ internal fun App.prepare(list: Item, screen: String) {
     val site = app.site
     val hidden = site.owner == null || site.lapsed
     val search = app.search
-    var term by remember { mutableStateOf("") }
-    var asked by remember { mutableStateOf("") }
-    DisposableEffect(Unit) {
+    var term by remember(site.tenure) { mutableStateOf("") }
+    var asked by remember(site.tenure) { mutableStateOf("") }
+    DisposableEffect(site.tenure) {
         val before = search.kind
         onDispose { if (asked.isNotEmpty()) { search.clear(); search.choose(before) } }
     }

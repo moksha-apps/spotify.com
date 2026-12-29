@@ -48,10 +48,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -357,10 +353,15 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     /** Takes the keyboard as soon as it can be typed in, then calls [settled]. */
     auto: Boolean = false, settled: () -> Unit = {},
     limit: Int = 100, keyboard: ImeAction = ImeAction.Search, submit: () -> Unit = {}, focused: (Boolean) -> Unit = {},
-    /** Keeps what was typed, and neither draws it nor reads it out. */
+    /** Takes the field away while the account isn't proven. What was typed stays with the caller, out of the keyboard's reach. */
     covered: Boolean = false,
     update: (String) -> Unit,
 ) {
+    if (covered) {
+        // The field goes, and the cursor and the keyboard with it. An opening that is still to come goes too.
+        if (auto) SideEffect(settled)
+        return Closed(hint, modifier, icon)
+    }
     var active by remember { mutableStateOf(false) }
     var met by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
@@ -380,7 +381,6 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
             .onFocusChanged { active = it.isFocused; if ((auto || busy) && active) met = true; focused(it.isFocused) }
             .semantics { contentDescription = hint }.padding(vertical = 12.dp),
             singleLine = true, textStyle = body(), cursorBrush = SolidColor(colors.accent),
-            visualTransformation = if (covered) Blank else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(imeAction = keyboard), keyboardActions = KeyboardActions { submit() },
             decorationBox = { field -> Box {
                 if (value.isEmpty()) Text(hint, style = body(colors.muted), maxLines = 1); field()
@@ -390,8 +390,14 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     }
 }
 
-/** A space for every letter, so typing goes on where it was. */
-private val Blank = VisualTransformation { TransformedText(AnnotatedString(" ".repeat(it.length)), OffsetMapping.Identity) }
+/** Stands in for a field while the account isn't proven. It takes no cursor, holds no text and offers nothing to press. */
+@Composable private fun Closed(hint: String, modifier: Modifier, icon: Icon?) =
+    Row(modifier.fillMaxWidth().heightIn(min = 46.dp).background(colors.bar, colors.shape).border(1.dp, colors.line, colors.shape)
+        .clearAndSetSemantics { contentDescription = hint; disabled() }
+        .padding(start = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (icon != null) Glyph(icon, colors.muted, size = 20.dp)
+        Text(hint, Modifier.padding(vertical = 12.dp), body(colors.muted), maxLines = 1)
+    }
 
 /**
  * Puts the cursor in a field and opens the keyboard, for the choice that led here. A field that is still arriving

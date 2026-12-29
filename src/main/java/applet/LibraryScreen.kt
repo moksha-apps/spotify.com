@@ -23,7 +23,7 @@ private val standing = listOf(
     Column(Modifier.fillMaxSize()) {
         if (view.searching) Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = Gutter, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(Icon.Back, "Leave search", action = view::unseek)
-            Field(view.term, "Find in your library", Modifier.weight(1f), auto = view.eager, settled = { view.eager = false }) { view.term = it }
+            Field(view.term, "Find in your library", Modifier.weight(1f), auto = view.eager, settled = { view.eager = false }, covered = app.covered) { view.term = it }
         } else RootHeader("Library") {
             if (app.member) {
                 IconButton(Icon.Search, "Search your library", action = view::seek)
