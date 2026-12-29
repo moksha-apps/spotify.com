@@ -43,6 +43,8 @@ private val elsewhere = mapOf(
     Column(Modifier.fillMaxSize()) {
         PageHeader(title, { app.back() })
         if (key == "language") Field(term, "Find a language", Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { term = it }
+        // What somebody means to change is theirs, and waits out of sight for them.
+        if (app.covered) return@Column Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { Waiting(app, SETTINGS) }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Text("Choose what you want here. Spotify’s own page shows what is set now.", Modifier.padding(horizontal = Gutter, vertical = 10.dp), small())
             for (pref in prefs) {

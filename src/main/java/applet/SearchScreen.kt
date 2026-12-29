@@ -32,9 +32,11 @@ private val topicPairs = topics.chunked(2)
         Row(Modifier.fillMaxWidth().padding(start = if (open) 4.dp else Gutter, end = Gutter, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (open) IconButton(Icon.Back, "Leave search", action = ::leave)
             Field(search.query, search.kind.hint, Modifier.weight(1f), auto = search.eager, settled = { search.eager = false }, limit = 90,
-                submit = { keys.clearFocus(true); search.submit() }, focused = { if (it) search.focused = true }, update = search::type)
+                submit = { keys.clearFocus(true); search.submit() }, focused = { if (it) search.focused = true }, covered = app.covered, update = search::type)
         }
         when {
+            // What was found says as much as what was looked for. Both come back with the proof.
+            search.asked.isNotEmpty() && app.covered -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { Waiting(app, "/search") { PersonBones() } }
             search.asked.isNotEmpty() -> Results(app)
             open -> Typing(app) { keys.clearFocus(true) }
             else -> {
@@ -59,7 +61,7 @@ private val topicPairs = topics.chunked(2)
 @Composable private fun ColumnScope.Typing(app: App, done: () -> Unit) {
     val search = app.search
     // What was looked for says something about the person, so it waits for the proof like their lists.
-    val hidden = app.member && app.site.owner == null
+    val hidden = app.covered
     val recent = if (hidden) emptyList() else search.recent
     val opened = if (hidden) emptyList() else search.opened
     LazyColumn(Modifier.weight(1f)) {

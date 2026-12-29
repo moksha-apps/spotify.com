@@ -86,8 +86,11 @@ internal object Motion {
     }
 }
 
-/** Rows glide to their new place when the list around them changes. */
-@Composable internal fun LazyItemScope.glide(): Modifier = if (Motion.still) Modifier else Modifier.animateItem(fadeInSpec = null)
+/**
+ * Rows glide to their new place when the list around them changes. One that goes is gone at once, because it may
+ * have gone with the proof of whose it is.
+ */
+@Composable internal fun LazyItemScope.glide(): Modifier = if (Motion.still) Modifier else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
 
 internal suspend fun LazyListState.reach(index: Int) = if (Motion.still) scrollToItem(index) else animateScrollToItem(index)
 internal suspend fun ScrollState.reach(to: Int) { if (Motion.still) scrollTo(to) else animateScrollTo(to) }

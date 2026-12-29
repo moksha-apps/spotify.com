@@ -91,6 +91,8 @@ internal class App(
     init {
         actions.queue = { open("/queue", "Queue") }
         actions.elsewhere = ::elsewhere
+        search.holder = { site.holder }
+        search.owner = { site.owner }
         site.needed = { trail.paths + listOfNotNull(actions.subject) }
         player.said = over::say
         player.resuming = ::resume
@@ -116,8 +118,7 @@ internal class App(
                 permit = null
                 hidden = null
                 trail.clear()
-                search.clear()
-                search.forget()
+                search.end()
             }
         }
     }
@@ -132,6 +133,8 @@ internal class App(
     }
 
     val member get() = site.account == Account.Member
+    /** Somebody is signed in and nothing proves right now that it is still them. What they typed or chose stays covered. */
+    val covered get() = member && site.owner == null
 
     fun open(path: String, title: String = "", art: String = "", byline: String = "") {
         search.focused = false

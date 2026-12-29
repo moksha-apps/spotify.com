@@ -46,6 +46,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -351,6 +355,8 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     /** Takes the keyboard as soon as it can be typed in, then calls [settled]. */
     auto: Boolean = false, settled: () -> Unit = {},
     limit: Int = 100, keyboard: ImeAction = ImeAction.Search, submit: () -> Unit = {}, focused: (Boolean) -> Unit = {},
+    /** Keeps what was typed, and neither draws it nor reads it out. */
+    covered: Boolean = false,
     update: (String) -> Unit,
 ) {
     var active by remember { mutableStateOf(false) }
@@ -365,6 +371,7 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
             .onFocusChanged { active = it.isFocused; focused(it.isFocused) }
             .semantics { contentDescription = hint }.padding(vertical = 12.dp),
             singleLine = true, textStyle = body(), cursorBrush = SolidColor(colors.accent),
+            visualTransformation = if (covered) Blank else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(imeAction = keyboard), keyboardActions = KeyboardActions { submit() },
             decorationBox = { field -> Box {
                 if (value.isEmpty()) Text(hint, style = body(colors.muted), maxLines = 1); field()
@@ -373,6 +380,9 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
         else Spacer(Modifier.width(4.dp))
     }
 }
+
+/** A space for every letter, so typing goes on where it was. */
+private val Blank = VisualTransformation { TransformedText(AnnotatedString(" ".repeat(it.length)), OffsetMapping.Identity) }
 
 /**
  * Puts the cursor in a field and opens the keyboard. A field that is still arriving, or lies under something, loses a

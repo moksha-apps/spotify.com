@@ -37,6 +37,11 @@ internal class Search(private val session: Session, private val catalog: Catalog
     private var interrupted = false
     private var visited: String? = null
     private var returning: Job? = null
+    /** Whose applet this is, and whose proof holds right now. Both are nobody's for a guest. */
+    var holder: () -> String? = { null }
+    var owner: () -> String? = { null }
+    /** Who asked for what is shown or on its way. */
+    private var asker: String? = null
 
     private val term get() = query.trim()
     private val searchable get() = term.isNotEmpty() && term != "." && term != ".."
@@ -48,6 +53,13 @@ internal class Search(private val session: Session, private val catalog: Catalog
     }
 
     fun clear() { type(""); asked = "" }
+
+    /** The account is gone, and with it everything it looked for. */
+    fun end() {
+        clearReturn()
+        clear()
+        forget()
+    }
 
     fun choose(next: SearchKind) {
         if (kind == next) return
@@ -76,6 +88,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
     private fun drop() {
         catalog.release()
         suggesting = false
+        interrupted = false
         asked = ""
         hits = emptyList()
         loading = false
@@ -86,15 +99,17 @@ internal class Search(private val session: Session, private val catalog: Catalog
     /** Spotify's other layout may answer when the first one did not. */
     fun retry() = run(mobile = failed && wide)
 
-    private fun run(suggestions: Boolean = false, mobile: Boolean = false) {
+    private fun run(suggestions: Boolean = false, mobile: Boolean = false, by: String? = holder()) {
         if (!searchable) return
         val wanted = term
         val desktop = !mobile && (catalog.steady() || kind !in listOf(SearchKind.Albums, SearchKind.Songs))
         clearReturn()
         interrupted = false
+        asker = by
         catalog.replace({
             if (suggestions) delay(600)
             catalog.mount(desktop)
+            due(by)
             val page = PlayerPage.Search(wanted, kind)
             catalog.load(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, desktop)
             read(wanted)
@@ -107,6 +122,13 @@ internal class Search(private val session: Session, private val catalog: Catalog
         none = false
         wide = desktop
         loading = true
+    }
+
+    /** What somebody looked for goes to Spotify only while their own proof holds. It waits for that, and never for another's. */
+    private suspend fun due(by: String?) {
+        if (by == null) return
+        val now = withTimeoutOrNull(45_000) { snapshotFlow { owner() ?: if (holder() == by) null else "" }.first { it != null } }
+        check(now == by) { "Not proven" }
     }
 
     private suspend fun read(wanted: String): Nothing = coroutineScope {
@@ -176,7 +198,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
         }
     }
 
-    fun resume() { if (interrupted) run() }
+    fun resume() { if (interrupted) run(by = asker) }
 
     fun requireSignIn() {
         if (loading) { loading = false; failed = true }

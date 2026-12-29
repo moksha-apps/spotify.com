@@ -271,7 +271,7 @@ internal fun App.prepare(list: Item, screen: String) {
     fun ask() { if (term.isNotBlank()) { asked = term.trim(); search.submit(asked, SearchKind.Songs) } }
     Column(Modifier.fillMaxSize().imePadding()) {
         PageHeader(if (hidden) "Add songs" else "Add to ${draft.title}", { app.back() }, cross = true)
-        Field(term, "Songs or episodes", Modifier.padding(horizontal = Gutter, vertical = 8.dp), limit = 80, submit = ::ask) { term = it; if (it.isEmpty()) asked = "" }
+        Field(term, "Songs or episodes", Modifier.padding(horizontal = Gutter, vertical = 8.dp), limit = 80, submit = ::ask, covered = hidden) { term = it; if (it.isEmpty()) asked = "" }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
             fun rows(name: String, list: List<Item>) = items(list, key = { name + it.path }, contentType = { "row" }) { item ->
                 val on = draft.picks.any { it.path == item.path }
@@ -280,13 +280,13 @@ internal fun App.prepare(list: Item, screen: String) {
                         IconButton(if (on) Icon.Check else Icon.Plus, if (on) "Take ${item.title} out" else "Pick ${item.title}", tint = colors.accent) { app.pick(draft, item) }
                     }) { app.pick(draft, item) }
             }
-            if (asked.isNotEmpty()) when {
+            if (hidden) item("hidden") { RowBones(6) }
+            else if (asked.isNotEmpty()) when {
                 search.loading && search.hits.isEmpty() -> item("wait") { RowBones(6) }
                 search.failed -> item("failed") { Empty("Search didn’t load", "Spotify’s results didn’t arrive. What you picked is still here.", action = "Try again") { search.retry() } }
                 search.none -> item("none") { Empty("Nothing for “$asked”", "Check the spelling, or try fewer words.") }
                 else -> rows("found", search.hits.map { it.item() }.filter { it.kind == "track" || it.kind == "episode" })
-            } else if (hidden) item("hidden") { RowBones(6) }
-            else {
+            } else {
                 val liked = known("/collection/tracks")
                 val recent = known("/recently-played")
                 if (recent.isNotEmpty()) { item("t-recent") { SectionTitle("Recently played") }; rows("recent", recent) }

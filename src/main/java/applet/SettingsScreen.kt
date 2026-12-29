@@ -153,8 +153,8 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
             }
         }
     })
-    MenuRow("Recent searches", icon = Icon.Clock, note = if (recent == 0) "None" else "$recent kept until you leave", trailing = {
-        Button("Clear", look = Look.Outline, enabled = recent > 0, height = 44.dp) {
+    MenuRow("Recent searches", icon = Icon.Clock, note = if (app.covered) "" else if (recent == 0) "None" else "$recent kept until you leave", trailing = {
+        Button("Clear", look = Look.Outline, enabled = recent > 0 && !app.covered, height = 44.dp) {
             app.forgetSearches { recent = 0 }
         }
     })
