@@ -64,6 +64,8 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         heard = false
         owner = null
         track = null
+        spoke = false
+        away = true
         round++
     }
 
@@ -99,7 +101,9 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         val since = System.currentTimeMillis()
         // Asking the person and the page took a while, and the press can be over.
         val goal = if (allowed()) path else instead() ?: return false
-        if (press?.live == false || !client.loadPath("main", goal)) return false
+        if (press?.live == false) return false
+        away = true
+        if (!client.loadPath("main", goal)) return false
         fresh("")
         // Asking to go somewhere is not being there. Only another document proves it.
         val page = withTimeoutOrNull(20_000) {
@@ -140,6 +144,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         seat++
         repeat(3) {
             if (!allowed()) return false
+            away = true
             val there = client.openPath("main", path)
             if (there) { at = path; if (owner == null) round++; return true }
             // Moving away can cost the page its proof just as this is asked.
@@ -155,6 +160,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         track = null
         used = true
         uses++
+        away = true
         if (login) return fresh("")
         seat++
         at = ""
@@ -173,12 +179,14 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         launch { landing() }
         launch { standing() }
         launch { albums() }
+        // A page that was out of sight has to name the account again, which is no objection by itself.
+        away = true
         var epoch: String? = null
         client.onSignal { event ->
             if (event is SessionSignal.Account && event.context == "main") {
                 // Also after its own moves, what this page reports counts as nobody's until it names the account again.
                 if (if (event.verified) epoch != null && event.epoch != epoch else epoch != null) proofs++
-                if (!event.verified) { apart(); sound.lapse() }
+                if (!event.verified) { apart(); sound.lapse(); if (!away && isActive) silent() }
                 else if (event.epoch != epoch) {
                     // A proof that comes without a loss before it has to name the same account.
                     val member = site.holder
@@ -204,15 +212,19 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     suspend fun who(): String? {
         if (!settled || visible || !sound.here) return null
         val visit = visits
-        if (named != visit) return alone {
+        var said: String? = null
+        val name = (if (named == visit) client.accountScope("main") else null) ?: alone {
             withContext(NonCancellable) {
-                if (withTimeoutOrNull(16_000) { client.ask("main", visit) } != "member" || visit != visits) null
+                // Asking walks the page to the profile and back.
+                away = true
+                said = withTimeoutOrNull(16_000) { client.ask("main", if (named == visit) 0 else visit) }
+                if (said != "member" || visit != visits) null
                 else client.accountScope("main")?.also { named = visit }
             }
         }
-        return client.accountScope("main") ?: alone {
-            withContext(NonCancellable) { if (withTimeoutOrNull(16_000) { client.ask("main") } == "member") client.accountScope("main") else null }
-        }
+        // A page that is slow, or that Moksha has yet to read again, has not said that it knows nobody.
+        if (name != null) { spoke = true; away = false } else if (visit == visits && said != null && said != "member") silent()
+        return name
     }
 
     private suspend fun name() = try { withTimeoutOrNull(3_000) { client.accountScope("main") } }
@@ -245,12 +257,25 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     }
 
     /** Whether the page says that nobody is signed in. Its rows change all the time and say nothing about that. */
-    private suspend fun standing() = client.standings("main", "signedOut") { state ->
-        val against = state == "guest" || state == "expired"
-        if (against) { apart(); sound.lapse() }
-        site.told("main", state)
-        // This page is asked again too, from the beginning.
-        if (against && site.tenant != null) { visits++; round++ }
+    private suspend fun standing() = client.standings("main", "signedOut") { site.told("main", it) }
+
+    /** This page spoke against the account. What it proved before counts no more, and it is asked again from the beginning. */
+    fun objected() {
+        apart()
+        sound.lapse()
+        if (site.tenant != null) { visits++; round++ }
+    }
+
+    /** This document has named the account by itself. */
+    private var spoke = false
+    /** The page was sent somewhere or was in the person's hands, which costs it its proof without saying anything. */
+    private var away = false
+
+    /** The page has named somebody and now names nobody, though nothing here moved it. */
+    private fun silent() {
+        if (!spoke || visible) return
+        spoke = false
+        site.objects("main")
     }
 
     /** Puts a new document in place for a person who asked for one and [agreed]. False when none came. */
@@ -479,19 +504,29 @@ internal suspend fun <T : Any> unless(over: suspend () -> Unit, work: suspend ()
     try { job.await() } catch (stop: CancellationException) { currentCoroutineContext().ensureActive(); null } finally { end.cancel() }
 }
 
-/** What the page says at this moment: "guest", "expired", "clear", or "unknown" while it is still loading. */
-internal suspend fun Session.standing(context: String): String =
-    control(context, "account", JSONObject().put("standing", true), ControlJson, ControlJson).optString("state")
+/**
+ * What a page says about its account: "guest", "expired", "clear", or "unknown" while it is still loading. [count]
+ * is how often the document [page] has said that nobody is signed in, and [kind] what it said the last time. The
+ * count never goes down, so a denial that was taken back at once is still in whatever is heard next.
+ */
+internal class Word(val state: String, val count: Int, val kind: String, val page: String) {
+    constructor(from: JSONObject) : this(from.optString("state"), from.optInt("count"), from.optString("kind"), from.optString("page"))
+    val against get() = state == "guest" || state == "expired"
+}
+
+/** What the page says at this moment. */
+internal suspend fun Session.standing(context: String): Word =
+    Word(control(context, "account", JSONObject().put("standing", true), ControlJson, ControlJson))
 
 /** Tells [heard] each time that changes, as soon as the page shows it. */
-internal suspend fun Session.standings(context: String, feed: String, heard: (String) -> Unit) {
+internal suspend fun Session.standings(context: String, feed: String, heard: (Word) -> Unit) {
     val query = Query(context, feed, mapOf("feedKey" to "current"), "memory", emptyList(), "memory")
     while (true) {
         try {
             observeObjects(query, Bounds(0, 1)).use { rows ->
                 rows.states.collect { state ->
                     if (state is FeedState.Closed || state is FeedState.Failed) throw IllegalStateException()
-                    (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value?.optString("state")?.takeIf { it.isNotEmpty() }?.let(heard)
+                    (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value?.let(::Word)?.takeIf { it.state.isNotEmpty() }?.let(heard)
                 }
             }
         } catch (stop: CancellationException) { throw stop } catch (_: Exception) { }

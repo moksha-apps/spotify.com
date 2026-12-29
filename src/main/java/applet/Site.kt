@@ -84,6 +84,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
      */
     private var denied by mutableStateOf(emptySet<String>())
     private var denials = 0
+    /** The last denial heard from each page, by its document and its number there. */
+    private val heard = HashMap<String, Pair<String, Int>>()
     private var dispute: Job? = null
     /** Everything has been covered for so long that the person gets a say. */
     var disputed by mutableStateOf(false); private set
@@ -306,8 +308,10 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     }
 
     /** What [page] says about its account right now, or null when it doesn't answer. */
-    private suspend fun word(page: String) = try { withTimeoutOrNull(2_000) { client.standing(page) } }
+    private suspend fun word(page: String): String? = try { withTimeoutOrNull(2_000) { client.standing(page) } }
         catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
+        // An answer can be the first to bring a denial that the page has already taken back.
+        ?.also { if (it.count > 0 && heard[page] != it.page to it.count) told(page, it) }?.state
 
     private suspend fun named(page: String = "browse") = try { client.accountScope(page) }
         catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
@@ -344,15 +348,23 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     /**
      * What a page says about its account by itself. One without it covers everything personal before anything else
      * happens. Taking it back is not enough while nobody is named: whoever is named next has to be named there too.
+     * A denial counts once, also when it was over before anybody heard of it.
      */
-    fun told(page: String, state: String) {
-        if (page == "browse") expired = state == "expired"
-        if (state == "guest" || state == "expired") {
-            denials++
-            if (page in denied) return
-            denied = denied + page
-            if (held != null) deny()
-        }
+    fun told(page: String, word: Word) {
+        if (page == "browse") expired = word.kind == "expired"
+        val now = word.page to word.count
+        val fresh = word.count > 0 && heard[page] != now
+        heard[page] = now
+        if (fresh || word.against) objects(page)
+    }
+
+    /** [page] speaks against whoever is signed in. Nothing but its own fresh answer takes that back. */
+    fun objects(page: String) {
+        denials++
+        if (page == "main") stage.objected()
+        if (page in denied) return
+        denied = denied + page
+        if (held != null) deny()
     }
 
     /**
@@ -365,7 +377,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             val before = denials
             if (word("browse") == "clear" && named() == member && denials == before) denied = denied - "browse"
         }
-        if (stage.here) word("main")?.let { if (it == "guest" || it == "expired") told("main", it) }
+        if (stage.here) word("main")?.let { if (it == "guest" || it == "expired") objects("main") }
         currentCoroutineContext().ensureActive()
     }
 
@@ -596,11 +608,11 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         catalog.mount(drawn = false)
         launch {
             var look: Job? = null
-            client.standings("browse", "signedOutLists") { state ->
-                told("browse", state)
+            client.standings("browse", "signedOutLists") { word ->
+                told("browse", word)
                 look?.cancel()
                 // The offer to log in is gone. That alone names nobody, but a name may follow it.
-                if (state == "clear" && held == null) look = launch { repeat(20) { if (guest && named() != null) return@launch reopen(); delay(500) } }
+                if (word.state == "clear" && held == null) look = launch { repeat(20) { if (guest && named() != null) return@launch reopen(); delay(500) } }
             }
         }
         client.onSignal { event ->

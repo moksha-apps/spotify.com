@@ -1,4 +1,4 @@
-import { accountNews, checkAccount, watchAccount } from './account.ts';
+import { accountNews, checkAccount, denials, onDenial, wasDenied, watchAccount } from './account.ts';
 import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './details';
 import { desktopArtist, desktopEpisode, desktopShow, moreEpisodes } from './desktop';
 import { actionReader, supported } from './actions';
@@ -463,6 +463,11 @@ function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track' | 'side'
   });
 }
 
+// Tells one document from the next, so a count that starts over is not taken for an old one.
+const ticket = crypto.randomUUID();
+/** What the page says about its account now, and every time it has said that nobody is signed in. */
+const word = (doc: Document) => { const state = standing(doc); return { state, page: ticket, ...denials(doc) }; };
+
 // Says only whether nobody is signed in here. It comes apart from the rows, so rows that change can't hide or delay it.
 function standingFeed() {
   return feed({
@@ -475,18 +480,21 @@ function standingFeed() {
       function publish() {
         timer = undefined;
         if (signal.aborted) return;
-        const state = standing(doc);
-        if (state !== previous) output.publish([{ key: 'standing', value: { state } }], { complete: false });
-        previous = state;
+        const value = word(doc);
+        const said = JSON.stringify(value);
+        if (said !== previous) { previous = said; output.publish([{ key: 'standing', value }], { complete: false }); }
         // Time alone can settle this, and nothing on the page announces that.
-        if (state === 'unknown') soon(250);
+        if (value.state === 'unknown') soon(250);
       }
+      // Its number stays when the page takes it back, so it can't be missed, only heard late. It is sent at once.
+      const ended = onDenial(() => queueMicrotask(() => { window.clearTimeout(timer); publish(); }));
       const observer = new MutationObserver(() => soon(150));
       observer.observe(doc, { subtree: true, childList: true, attributes: true,
         attributeFilter: ['hidden', 'inert', 'aria-hidden', 'role', 'data-testid', 'class', 'style'] });
       // A header can also come or go through a style sheet or its words alone, which nothing above notices.
       const check = window.setInterval(() => { if (!doc.hidden) soon(0); }, 1000);
       signal.addEventListener('abort', () => {
+        ended();
         observer.disconnect();
         window.clearInterval(check);
         window.clearTimeout(timer);
@@ -519,14 +527,16 @@ startAgent(definePageModule({
     doc.addEventListener('play', silenceHidden, true);
   },
   controls: { playback, account: async (input: { visit?: unknown; news?: unknown; standing?: unknown }, doc: Document) =>
-    ({ state: input?.standing === true ? standing(doc) : input?.news === true ? await accountNews(doc) : await checkAccount(doc, Number(input?.visit) || 0) }), itemMenu: actions.itemMenu, moreEpisodes },
+    input?.standing === true ? word(doc) : ({ state: input?.news === true ? await accountNews(doc) : await checkAccount(doc, Number(input?.visit) || 0) }), itemMenu: actions.itemMenu, moreEpisodes },
   commands: { changeItem: actions.plan, startPlaying: startPlan },
   readers: {
     changeResult: value(actions.evidence),
     startResult: value(startEvidence),
     itemActions: collectionFeed('actions'),
     currentTrack: collectionFeed('track'),
-    currentOwner: value(currentOwner),
+    // Moksha holds everything back while a page names nobody for a moment. After a denial that is no longer in doubt,
+    // so it is told that nobody is here until the account has been read again.
+    currentOwner: value((doc: Document) => currentOwner(doc) ?? (wasDenied(doc) ? false : null)),
     guestHome: collectionFeed('guest'),
     signedOut: standingFeed(),
     signedOutLists: standingFeed(),

@@ -22,8 +22,18 @@ const losses = new WeakMap<Document, number>();
 const lost = (doc: Document) => losses.get(doc) ?? 0;
 export const forgetOwner = (doc: Document) => { proofs.delete(doc); losses.set(doc, lost(doc) + 1); };
 // Documents that have said nobody is signed in. Whatever they went on showing since then is no evidence.
-const denied = new WeakSet<Document>();
+// They are counted, since the page can take one back before anybody has heard of it.
+type Denial = { count: number; kind: 'expired' | 'guest'; now: boolean };
+const denied = new WeakMap<Document, Denial>();
 export const wasDenied = (doc: Document) => denied.has(doc);
+/** How often this document has said so, and what it said the last time. */
+export const denials = (doc: Document) => ({ count: denied.get(doc)?.count ?? 0, kind: denied.get(doc)?.kind ?? '' });
+const alarms = new Set<() => void>();
+/** Runs [listen] each time a page says that nobody is signed in, before anything else on it can change. */
+export function onDenial(listen: () => void) {
+  alarms.add(listen);
+  return () => { alarms.delete(listen); };
+}
 
 const account = '[data-testid="user-widget"],[data-testid="user-widget-link"]';
 const words = (node: Element) => node.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -52,7 +62,12 @@ export function hydrating(doc: Document) {
 export function denial(doc: Document): 'expired' | 'guest' | '' {
   if (doc.location.origin !== origin) return '';
   const state = expired(doc) ? 'expired' : guest(doc) && (named.has(doc) || !hydrating(doc)) ? 'guest' : '';
-  if (state) { forgetOwner(doc); denied.add(doc); }
+  const last = denied.get(doc);
+  if (!state) { if (last) last.now = false; return state; }
+  forgetOwner(doc);
+  const known = last?.now && last.kind === state;
+  denied.set(doc, { count: (last?.count ?? 0) + (known ? 0 : 1), kind: state, now: true });
+  if (!known) for (const listen of [...alarms]) listen();
   return state;
 }
 
