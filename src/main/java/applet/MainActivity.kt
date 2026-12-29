@@ -162,9 +162,9 @@ class MainActivity : ComponentActivity() {
         busy = true
         try {
             open(root, surface, place)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (_: Exception) {
+            // Something inside can be cancelled by itself. Then Spotify didn't open, though nobody ended this.
+            currentCoroutineContext().ensureActive()
             if (!isDestroyed) giveUp(root, surface)
         }
     }
@@ -224,19 +224,22 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Opens Spotify's page that plays, once, for everyone who asks. The screens move into its layer, and it is
-     * silenced in the same step. One that can't be silenced closes everything.
+     * silenced in the same step. One that doesn't open or can't be silenced closes everything, and the person
+     * reads which of the two it was. An opening that is cancelled while the applet goes on has failed as well.
      *
      * The move can't be avoided. The SDK takes only a view without a parent, slides that same view down to show
      * the website, and gives focus to its own layer when a page opens. A stand-in would leave the screens lying
      * over the website, and the field would lose the cursor all the same. So this waits for a moment of rest.
      */
     private fun player(client: Session, root: FrameLayout, host: FrameLayout, surface: ComposeView, sound: Sound) = playing ?: scope.async {
+        var there = false
         val quiet = try {
             root.removeView(surface)
             client.mount("main", host, surface, theme.page.toArgb(), SiteOptions(protectedMedia = webView)) { }
+            there = true
             sound.begin()
-        } catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
-        if (!quiet && session === client) { loud = true; giveUp(root, surface) }
+        } catch (_: Exception) { currentCoroutineContext().ensureActive(); false }
+        if (!quiet && session === client) { loud = there; giveUp(root, surface) }
         quiet && session === client
     }.also { playing = it }
 
