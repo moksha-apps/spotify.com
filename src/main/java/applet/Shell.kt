@@ -142,6 +142,8 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
 @Composable private fun Notices(app: App) {
     val site = app.site
     when {
+        site.offline && app.trail.tab == Tab.Search && app.trail.stack.isEmpty() && app.search.asked.isNotEmpty() ->
+            Banner("You’re offline. Searching this phone only.", Icon.Offline, "Retry") { site.reload(); app.search.retry() }
         site.offline -> Banner("You’re offline. Showing what was here last.", Icon.Offline, "Retry") { site.reload() }
         site.clash -> Banner("Spotify has two different accounts open.", Icon.Person, "Log in") { app.host.login() }
         site.account == Account.Expired -> Banner("Spotify signed you out.", Icon.Person, "Log in") { app.host.login() }

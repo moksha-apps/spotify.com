@@ -87,6 +87,15 @@ internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent 
     LazyColumn(Modifier.weight(1f), state = search.scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
         val hits = search.hits
         when {
+            app.site.offline && hits.isEmpty() -> {
+                val kept = app.site.kept.filter { it.title.contains(search.asked, true) || it.creator.contains(search.asked, true) }.distinctBy { it.path }.take(20)
+                if (kept.isEmpty()) item("absent") {
+                    Empty("Nothing here matches “${search.asked}”", "Only what was loaded before you went offline can be searched now.", action = "Try again") { app.site.reload(); search.retry() }
+                } else {
+                    item("kept") { SectionTitle("Loaded on this phone") }
+                    items(app, kept, "List", null)
+                }
+            }
             search.loading && hits.isEmpty() -> item("wait") {
                 Column {
                     RowBones(6)
@@ -101,11 +110,6 @@ internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent 
                         else "Spotify’s results didn’t arrive. What’s playing keeps going.",
                         action = "Try again", second = "Search on Spotify",
                         other = { app.host.website(PlayerPage.Search(search.asked, search.kind), "Search") }) { search.retry() }
-                    val kept = if (app.site.offline) app.site.kept.filter { it.title.contains(search.asked, true) || it.creator.contains(search.asked, true) } else emptyList()
-                    if (kept.isNotEmpty()) {
-                        SectionTitle("From what was loaded here")
-                        for (item in kept.take(20)) ItemRow(app, item, null)
-                    }
                     if (search.available.isNotEmpty()) Text("Spotify shows these there: " + search.available.joinToString { it.label } + ".",
                         Modifier.padding(horizontal = 28.dp), small())
                 }
