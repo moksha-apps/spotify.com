@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -73,6 +74,20 @@ private fun question(option: Option): Triple<String, String, String>? = when (op
 private fun resource(path: String) = MessageDigest.getInstance("SHA-256")
     .digest(path.toByteArray()).joinToString("") { "%02x".format(it) }
 
+private val parts = listOf("context", "command", "target", "submissionId", "attemptId", "beforeRevision")
+private val targets = Regex("[0-9a-f]{64}")
+
+/** A stored receipt, or null when any part of it is not exactly what [Changes] writes. */
+private fun receipt(text: String): Submission? = try {
+    val reader = JSONTokener(text)
+    val row = reader.nextValue() as JSONObject
+    require(reader.nextClean() == '\u0000' && row.keys().asSequence().toSet() == parts.toSet() + "reviewed" && row.get("reviewed") is Boolean)
+    val (context, command, target, submission, attempt) = parts.map { row.get(it) as String }
+    require(context == "browse" && command == "changeItem" && targets.matches(target))
+    require(listOf(submission, attempt).all { UUID.fromString(it).toString() == it })
+    Submission(context, command, target, submission, attempt, row.get("beforeRevision") as String)
+} catch (_: Exception) { null }
+
 // Keep only the opaque receipt key. Neither the labels nor the Spotify links
 // need to survive closing the player. Serialize even across activity recreation.
 private val actionLock = Mutex()
@@ -112,7 +127,12 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
         }
     }
 
-    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false, by: String? = null): Boolean {
+    /**
+     * Sends [option], or looks up the change stored before it. A stored receipt goes away only while a person
+     * is [asking] and Spotify's result is final, or when they [acknowledge] that they looked for themselves.
+     * Opening the applet does neither, so it only reports.
+     */
+    suspend fun reconcile(option: Option? = null, acknowledge: Boolean = false, by: String? = null, asking: Boolean = acknowledge): Boolean {
         if (working || (option != null && (!option.on || by == null || by != owner))) return false
         var confirmed = false
         working = true
@@ -127,33 +147,33 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
                 val scope = session.accountScope("browse") ?: run { invalidate(); return false }
                 if (generation != epoch || (expected != null && scope != expected)) return false
                 owner = scope
-                val stored = withContext(Dispatchers.IO) { prefs.getString(scope, null)?.let { JSONObject(it) } }
+                // Anything kept under this name counts, even when it cannot be read as text.
+                val stored = withContext(Dispatchers.IO) { prefs.all[scope] }
                 requireOwner(scope, generation)
-                val key: Submission
+                val key: Submission?
                 val status: String?
-                val reviewed = stored?.optBoolean("reviewed") == true
                 if (stored != null) {
-                    key = Submission(stored.getString("context"), stored.getString("command"), stored.getString("target"),
-                        stored.getString("submissionId"), stored.getString("attemptId"), stored.getString("beforeRevision"))
-                    status = if (reviewed) "reviewed" else session.lookup(key)?.status
+                    key = (stored as? String)?.let(::receipt)
+                    status = key?.let { session.lookup(it)?.status }
                 } else if (maySend) {
                     checkNotNull(option)
                     undo = null
                     val target = resource(option.path)
                     val revision = session.actionRevision("browse", "changeItem", target)
                     requireOwner(scope, generation)
-                    key = Submission("browse", "changeItem", target, UUID.randomUUID().toString(),
+                    val sent = Submission("browse", "changeItem", target, UUID.randomUUID().toString(),
                         UUID.randomUUID().toString(), revision)
-                    save(scope, key)
+                    key = sent
+                    save(scope, sent)
                     requireOwner(scope, generation)
                     val args = JSONObject().put("token", option.token)
-                    val handle = session.perform(key, args, ControlJson)
+                    val handle = session.perform(sent, args, ControlJson)
                     status = try {
                         withContext(NonCancellable) { handle.await().status }
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) {
                         requireOwner(scope, generation)
-                        session.lookup(key)?.status
+                        session.lookup(sent)?.status
                     }
                 } else {
                     blocked = false
@@ -161,7 +181,12 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
                 }
                 requireOwner(scope, generation)
                 when (status) {
-                    null -> message = "No change recorded. Check Spotify before trying again."
+                    // Finding nothing proves nothing. The change may still have reached Spotify.
+                    null -> if (!mayReview) {
+                        message = "There is no record of how the last change ended. Look for it on Spotify’s page first. The applet won’t send it again."
+                        review = true
+                        return false
+                    } else message = "Reviewed. No further input sent."
                     "dispatched" -> { message = "Waiting for Spotify. Check again shortly."; return false }
                     "uncertain" -> if (!mayReview) {
                         message = "Spotify may have made this change. Look for it on Spotify’s page first. The applet won’t send it again."
@@ -176,11 +201,11 @@ internal class Changes(private val session: Session, private val prefs: SharedPr
                         if (stored == null && option != null && proven(option.inverse, option.path)) undo = option
                     }
                     "rejected", "cancelled" -> message = "Change refused or cancelled. Check the current item in Spotify."
-                    "reviewed" -> message = "Review complete."
                     else -> error("Unknown outcome")
                 }
-                if (status != null) {
-                    if (!reviewed) save(scope, key, true)
+                if (stored != null && !asking) return false
+                if (status != null && key != null) {
+                    save(scope, key, true)
                     requireOwner(scope, generation)
                     session.markReviewed(key)
                 }
@@ -437,7 +462,7 @@ internal class Actions(
                 scope.launch { changes.reconcile(acknowledge = true); if (!changes.blocked) over.close() }
             }
             if (changes.blocked) Button("Check again", Modifier.fillMaxWidth(), Look.Outline, busy = changes.working) {
-                scope.launch { changes.reconcile(); if (!changes.blocked) over.close() }
+                scope.launch { changes.reconcile(asking = true); if (!changes.blocked) over.close() }
             }
         }
     }
