@@ -35,6 +35,10 @@ internal class Sound(
 
     /** One stretch of sound. */
     internal class Hold(val turn: Int, val wanted: String?, val due: () -> Boolean) {
+        /** Until then Spotify's button may be pressed for it. It counts from the tap, whatever is waited for in between. */
+        val until = SystemClock.elapsedRealtime() + PRESSABLE
+        /** The document it is meant for, once that one has proven whose it is. */
+        var page = ""
         var phase by mutableStateOf(Phase.Asked)
         val over = CompletableDeferred<Unit>()
     }
@@ -88,7 +92,9 @@ internal class Sound(
     /** What one press may do, for as long as it stands. */
     inner class Press internal constructor(private val own: Hold) {
         val turn = own.turn
-        val live get() = hold === own && own.due()
+        val live get() = hold === own && own.due() && (own.phase != Phase.Asked || SystemClock.elapsedRealtime() < own.until)
+        /** Nothing has ended the press or taken its place, though its time may be up. */
+        val stands get() = hold === own && own.due()
         /** Completes when the press is over. */
         val over: Deferred<Unit> get() = own.over
 
@@ -98,11 +104,18 @@ internal class Sound(
         /** Makes sure that the page is silent and that nothing plays on it. */
         suspend fun ready() = live && mute() && calm() && live
 
-        /** Tells the page to accept this press, and notes it as sent. False when it certainly will not be. */
-        suspend fun arm(): Boolean {
-            if (!PLAYABLE || !live || !silent || loose != null) return false
-            val page = control(JSONObject().put("action", "arm").put("turn", turn))?.optString("page").orEmpty()
-            if (page.isEmpty() || !live) return false
+        /** Ties the press to the document [page]. Another document, or a loss of its proof, ends the press from now on. */
+        fun bind(page: String): Boolean { if (live) own.page = page; return live }
+
+        /**
+         * Tells the page to accept this press until its time is up, and notes it as sent. False when it certainly will
+         * not be. [clock] is a last look at the page, so that the page can hold the limit by its own clock.
+         */
+        suspend fun arm(clock: Sight): Boolean {
+            if (!PLAYABLE || !live || !silent || loose != null || clock.page != own.page) return false
+            val until = clock.now + (own.until - clock.got)
+            val page = control(JSONObject().put("action", "arm").put("turn", turn).put("page", own.page).put("until", until))?.optString("page").orEmpty()
+            if (page != own.page || !live) return false
             loose = Loose(turn, page)
             own.phase = Phase.Sent
             return true
@@ -193,8 +206,8 @@ internal class Sound(
     /** Ends a press that is not heard yet. Music that already plays goes on. */
     fun cancel() { if (pending) stop() }
 
-    /** The page that plays no longer proves whose it is. */
-    fun lapse() { if (allowed) stop() }
+    /** The page that plays no longer proves whose it is. A press that already relied on it ends too. */
+    fun lapse() { if (allowed || hold?.page?.isNotEmpty() == true) stop() }
 
     private fun end() {
         turn++
@@ -249,6 +262,7 @@ internal class Sound(
      */
     suspend fun replaced(page: String): Boolean {
         if (loose?.page != page) loose = null
+        if (hold?.page.let { !it.isNullOrEmpty() && it != page }) stop()
         unresolved = false
         return !able || (!allowed && (mute() || mute()))
     }

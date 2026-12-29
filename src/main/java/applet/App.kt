@@ -111,6 +111,9 @@ internal class App(
         sound.ended = { starting = null }
         sound.visible = { stage.visible }
         site.tell = over::say
+        // One that was under way when the applet last ended is still nobody's to repeat.
+        player.kept = { stage.attempts.left }
+        if (PLAYABLE) scope.launch { stage.attempts.kept() }
         stage.spare = { lasting ->
             sure("Load Spotify’s page again?", "You had it open. Anything you left unfinished there is lost.", "Load it again", "Keep it", lasting)
         }
@@ -275,59 +278,37 @@ internal class App(
         val list = list(path)
         sound.play((item ?: path).takeIf(::single)?.substringAfterLast('/'), { !away && due(wish) }) { press, clean ->
             val end = stage.start(path, item, wish.owner, press, clean)
-            if (press.live) { finish(end, wish); if (end == Start.Playing) from = list }
-            end == Start.Playing || end == Start.Alone
+            // The limit on the press is no reason to keep quiet about how it ended.
+            if (press.stands) { finish(end, wish); if (end == Start.Playing) from = list }
+            end == Start.Playing
         }
         if (sound.pending) starting = item ?: path
     }
 
-    /** Goes on with the song that is paused. When an earlier press may still be on its way, the song starts anew. */
+    /** Starts the song that is paused from the beginning. Going on where it stood would need another of Spotify's buttons. */
     private fun resume(state: TransportState) {
-        val owner = site.holder ?: return
-        val wish = Wish(owner, (if (state.episode) "/episode/" else "/track/") + state.item, null)
-        if (!ready(owner) { resume(state) }) return
-        stuck = null
-        sound.play(state.item, { !away && due(wish) }) { press, clean ->
-            if (!clean) from = null
-            val end = if (clean) stage.resume(state, owner, press) else stage.start(wish.path, null, owner, press, false)
-            if (press.live) finish(end, wish)
-            end == Start.Playing || end == Start.Alone
-        }
+        begin(Wish(site.holder ?: return, (if (state.episode) "/episode/" else "/track/") + state.item, null))
     }
 
     private fun finish(end: Start, wish: Wish) {
         starting = null
-        stuck = wish.takeIf { end != Start.Playing && end != Start.Alone && end != Start.Ask }
+        stuck = wish.takeIf { end != Start.Playing && end != Start.Unsure && end != Start.Ask }
         when (end) {
-            Start.Playing -> silences = 0
-            Start.Alone -> over.say("Only this one plays. Spotify hasn’t loaded its place in the list.")
+            Start.Playing -> Unit
             Start.Ask -> permit = wish
-            Start.Other -> over.say("Spotify started something else, so its sound stayed off", "Open Spotify") { host.website() }
-            Start.Silent -> silent(wish)
+            Start.Unsure -> unsure()
             Start.Unproven -> if (!site.clash) over.say("Spotify hasn’t confirmed your account for playing yet", "Try again") { begin(wish) }
             Start.Refused -> over.say("Spotify didn’t start it", "Open Spotify") { visit(wish.item ?: wish.path) }
             Start.Loud -> over.say("Spotify’s player isn’t ready, so the sound stayed off", "Try again") { begin(wish) }
         }
     }
 
-    /** How often a press was taken and nothing sounded, since something last played. */
-    private var silences = 0
-
-    /** Spotify took the press and nothing sounded. Nothing here can tell what Android was told, so it says only that. */
-    private fun silent(wish: Wish) {
-        val devices = { deviceSheet(over, player, playerActions()) }
-        if (stage.heard) over.say("Spotify didn’t start it", "Open Spotify") { visit(wish.item ?: wish.path) }
-        else if (silences++ == 0) over.ask("Nothing played",
-            "Android may not have allowed protected audio, or it may not work on this phone. Your lists still work. Loading Spotify’s page again lets Android ask again.",
-            "Load it again", "Pick a device", other = devices) {
-            scope.launch {
-                if (!due(wish) || away) return@launch
-                val loaded = stage.alone { stage.load("/") || stage.replaced }
-                if (due(wish) && !away) { if (loaded) permit = wish else over.say("Spotify isn’t ready yet. Try again.") }
-            }
+    /** Spotify may have taken a press. Nothing starts again before the person has looked, and nothing starts by that alone. */
+    private fun unsure() {
+        over.ask("Playback couldn’t be confirmed", "Check Spotify on your devices. The sound stayed off here, and nothing was tried again.",
+            "I checked", "Not now") {
+            scope.launch { stage.attempts.reviewed() }
         }
-        else over.ask("Still nothing played", "Restarting this applet is the last thing to try here. You stay logged in.",
-            "Restart", "Pick a device", other = devices) { host.restart() }
     }
 
     /** What waits for protected audio to be allowed, while the applet explains it. */

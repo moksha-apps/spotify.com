@@ -2,7 +2,8 @@ import { locator } from './actions.ts';
 import { sight } from './sight.ts';
 
 const origin = 'https://open.spotify.com';
-type Request = { action?: string; generation?: string; expected?: string; previousRate?: string; path?: string; item?: string; turn?: number };
+type Request = { action?: string; generation?: string; expected?: string; previousRate?: string; path?: string; item?: string; turn?: number;
+  page?: string; until?: number };
 
 type StartRequest = Request & { submissionId?: string; attemptId?: string; target?: string };
 
@@ -49,6 +50,9 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
   let floor = 0;
   let armed: number | undefined;
   const current = (turn?: number) => turn === undefined || turn === armed;
+  // A press of Play counts only up to this moment on the page's own clock, down to the click itself.
+  let until = 0;
+  const ripe = (turn?: number) => turn !== undefined && turn === armed && performance.now() < until;
 
   // A start that did reach the page. It is over once what it asked for was seen
   // to play and that same item then stands paused. Other items say nothing.
@@ -82,7 +86,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const last = (event: Event) => {
       if (!event.isTrusted || !event.composedPath().includes(button)) return;
       done();
-      if (armed === turn) landed = { turn, request: args };
+      if (ripe(turn)) landed = { turn, request: args };
       else { event.stopImmediatePropagation(); event.preventDefault(); }
     };
     const timer = setTimeout(done, 5000);
@@ -104,7 +108,11 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     if (document.location.origin !== origin) { previous = undefined; return {}; }
     if (!on && request.action && !harmless.includes(request.action)) return {};
     if (request.action === 'arm') {
-      if (request.turn === undefined || request.turn <= floor) return {};
+      // It is meant for this very document, and never for longer than half a minute.
+      if (request.turn === undefined || request.turn <= floor || request.page !== page) return {};
+      const left = (request.until ?? NaN) - performance.now();
+      if (!(left > 0 && left <= 30_000)) return {};
+      until = request.until!;
       armed = floor = request.turn;
       return { armed, page };
     }
@@ -196,7 +204,11 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const owner = currentOwner(doc);
     const href = doc.location.href;
     const button = startButton(args, doc, visible);
-    if (!on || !owner || !button || !current(args.turn) || !args.submissionId || !args.attemptId || !args.target) throw Error('Nothing to play here');
+    const fit = () => {
+      const seen = look(doc, args);
+      return 'aimed' in seen && seen.aimed && seen.action === 'Play' && seen.output === 'neutral' && seen.idle && !seen.doubt;
+    };
+    if (!on || !owner || !button || !ripe(args.turn) || !fit() || !args.submissionId || !args.attemptId || !args.target) throw Error('Nothing to play here');
     const same = () => doc.location.href === href && currentOwner(doc) === owner;
     const wanted = /^\/(?:track|episode)\/[A-Za-z0-9]{22}$/.exec(args.item ?? args.path ?? '')?.[0];
     const named = () => Array.from(doc.querySelectorAll<HTMLAnchorElement>('[data-testid="npv-metadata-container"] a[href]'))
@@ -212,7 +224,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     return {
       steps: [{ op: 'click', input: 'trusted', target: { css: locator(button) } }],
       guard(element: Element | null) {
-        if (!on || !same() || !current(args.turn) || element !== button || startButton(args, doc, visible) !== button) return false;
+        if (!on || !same() || !ripe(args.turn) || !fit() || element !== button || startButton(args, doc, visible) !== button) return false;
         pressed = { args, accepted };
         shield(doc, args, button);
         return true;

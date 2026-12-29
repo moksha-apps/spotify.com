@@ -43,6 +43,9 @@ import kotlinx.coroutines.CoroutineScope
 /** The sleep timer choice that waits for the song or episode instead of a clock. */
 internal const val END = -1
 
+/** A start that may have reached Spotify and was not seen to play here. */
+internal const val UNSURE = "Playback couldn’t be confirmed. Check Spotify on your devices."
+
 /** What the player needs from the activity around it. */
 internal class PlayerActions(
     val stops: String, val timer: (Int) -> Unit, val quiet: Boolean, val unmute: () -> Unit,
@@ -111,7 +114,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
     val elsewhere = now == null && !withheld && player.devices.output != Output.Unspecified
     // Spotify's small bar says too little to read, so this says only where to look.
     val folded = now == null && !withheld && !elsewhere && player.devices.folded
-    if (now == null && !elsewhere && !folded && !visited && !player.unknown && !player.starting && !player.stopping && !player.open && !player.unsettled && !withheld) return
+    if (now == null && !elsewhere && !folded && !visited && !player.unknown && !player.starting && !player.stopping && !player.open && !player.unsettled && !player.unsure && !withheld) return
     Column(Modifier.fillMaxWidth().background(Night.page)) {
         val moved = animateFloatAsState(if (now == null) 0f else now.at / now.length.toFloat(),
             if (reducedMotion()) snap() else tween(if (now?.playing == true) 1000 else Motion.STATE, easing = LinearEasing), label = "elapsed")
@@ -121,6 +124,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
         val note = when {
             player.starting -> "Press pause to stop it"
             player.stopping -> "Stopping…"
+            player.unsure -> UNSURE
             player.unresolved -> "Silent here, still playing on Spotify"
             player.uncertain || player.unknown -> "Check the last change in Spotify"
             actions.quiet -> "This applet is muted"
@@ -148,7 +152,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
                     transitionSpec = { Motion.swap() }, label = "title") {
                     Text(it, style = TextStyle(Night.text, 14.sp, FontWeight.Bold, lineHeight = 18.sp), maxLines = 1)
                 } }
-                Text(note, style = small(Night.muted), maxLines = 1)
+                Text(note, style = small(Night.muted), maxLines = if (note == UNSURE) 2 else 1)
             }
             when {
                 // Whatever else there is to say, what sounds or is about to can always be stopped here.
@@ -362,6 +366,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
         actions.quiet -> "This applet is muted. Unmute it, then press play." to "Unmute"
         player.stopping -> return Text("Stopping. Spotify hasn’t confirmed it yet.", Modifier.fillMaxWidth().padding(top = 16.dp)
             .semantics { liveRegion = LiveRegionMode.Polite }, small(Night.muted))
+        player.unsure -> UNSURE to "See original"
         player.unresolved -> "This applet is silent, but Spotify still shows this as playing. It may be on another device. Pause it in Spotify." to "See original"
         player.off -> "Playing is off in this version. You can see what Spotify shows, but not control it here." to "See original"
         player.unsettled && !player.open && !player.starting -> "Spotify may still start the last song, without sound. Its own page shows whether it did." to "See original"

@@ -123,6 +123,10 @@ internal class Player(private val client: Session, private val sound: Sound) {
     var proven: suspend () -> Boolean = { true }
     /** Play, which goes the same way as every other start. */
     var resuming: (TransportState) -> Unit = {}
+    /** A start is still kept as one that nobody saw the end of. */
+    var kept: () -> Boolean = { false }
+    /** A start may have reached Spotify, and nobody saw what came of it. */
+    val unsure get() = kept() && !starting
     /** Something was playing when the applet last left the front. */
     var interrupted = false
     /** A stop was just confirmed, so the player is read again at once. */
@@ -192,20 +196,11 @@ internal class Player(private val client: Session, private val sound: Sound) {
         if (action == "Pause") return pause()
         val state = confirmed ?: return
         if (drawn == null || drawn.turn != sound.turn || drawn.item != state.item || !can(action)) return
-        // Play looks the song up again by itself, once the page is quiet.
+        // Play is a new start of the same song, which looks it up again by itself.
         if (action != "Play" && drawn.generation != state.generation) return
         val request = action to state
         if (action == "Play") resuming(request.second)
         else if (requests?.trySend(request)?.isSuccess == true) asked = request
-    }
-
-    /** Presses Play once on the exact player [state] was read from. False when it certainly did not happen. */
-    suspend fun press(state: TransportState, turn: Int) = PLAYABLE && client.transport(command("Play", state).put("turn", turn)).optBoolean("dispatched")
-
-    /** Reads the player at once. Null when it cannot say. */
-    suspend fun look(): TransportState? {
-        show(try { read() } catch (e: CancellationException) { throw e } catch (_: Exception) { null })
-        return confirmed
     }
 
     fun dismiss() { unknown = false }
