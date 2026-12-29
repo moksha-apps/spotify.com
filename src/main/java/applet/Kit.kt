@@ -365,6 +365,8 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     var met by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     if (auto) Summon(focus, { active }, { met }, settled) else SideEffect { met = false }
+    val hands = LocalHands.current
+    if (active) DisposableEffect(hands) { hands.typing(true); onDispose { hands.typing(false) } }
     val edge by animateColorAsState(if (active) colors.accent else colors.line, Motion.state(), label = "field")
     Row(modifier.fillMaxWidth().heightIn(min = 46.dp).background(colors.bar, colors.shape).border(1.dp, edge, colors.shape)
         .padding(start = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {

@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
@@ -21,10 +22,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.unit.Density
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import computer.nirvana.moksha.client.SessionSignal
 import computer.nirvana.moksha.runtime.*
 import computer.nirvana.moksha.sdk.Session
@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
         player.ours = { site.agreed }
         player.proven = { site.agreed && client.accountScope("main").let { it != null && it == site.owner } }
         val actions = Actions(client, receipts, site, over, scope)
-        site.absent = { scope.launch { sound.bring() } }
+        site.absent = { scope.launch { snapshotFlow { hands.free }.first { it }; sound.bring() } }
         app = App(host, site, stage, catalog, Search(client, catalog, scope), actions, over, player, sound, scope).apply {
             place?.let(::restore)
             // Left while it was still opening. Coming back lifts this.
@@ -222,8 +222,12 @@ class MainActivity : ComponentActivity() {
     private var playing: Deferred<Boolean>? = null
 
     /**
-     * Opens Spotify's page that plays, once, for everyone who asks. The screens move into its layer, since
-     * that is what covers it, and it is silenced in the same step. One that can't be silenced closes everything.
+     * Opens Spotify's page that plays, once, for everyone who asks. The screens move into its layer, and it is
+     * silenced in the same step. One that can't be silenced closes everything.
+     *
+     * The move can't be avoided. The SDK takes only a view without a parent, slides that same view down to show
+     * the website, and gives focus to its own layer when a page opens. A stand-in would leave the screens lying
+     * over the website, and the field would lose the cursor all the same. So this waits for a moment of rest.
      */
     private fun player(client: Session, root: FrameLayout, host: FrameLayout, surface: ComposeView, sound: Sound) = playing ?: scope.async {
         val quiet = try {
@@ -236,26 +240,27 @@ class MainActivity : ComponentActivity() {
     }.also { playing = it }
 
     /**
-     * Waits until Home has its rows, or won't get any soon, and the person has let go of the screen for a
-     * moment. Opening the player's page takes the thread that draws, and it takes the keyboard's field.
+     * Waits until Home has its rows, or won't get any soon, and then for three seconds in which the person
+     * does nothing. Opening the player's page takes the thread that draws, and it takes the cursor from a field.
      */
     private suspend fun rested(site: Site) {
         snapshotFlow { site.account == Account.Member && site.page("/").let { it.rows != null || it.stuck } || site.broken || site.unsure || site.shut }.first { it }
-        while (true) {
-            snapshotFlow { resumed }.first { it }
-            val left = touched + 3_000 - SystemClock.elapsedRealtime()
-            val typing = ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
-            if (left <= 0 && !typing) return
-            delay(left.coerceAtLeast(500))
-        }
+        hands.idle(3_000) { resumed }
     }
 
-    /** When the person last touched anything here. */
-    private var touched = 0L
+    private val hands = Hands()
 
     override fun onUserInteraction() {
         super.onUserInteraction()
-        touched = SystemClock.elapsedRealtime()
+        hands.touch()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> hands.down = true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { hands.down = false; hands.touch() }
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     private fun heard(client: Session, signal: SessionSignal) {
@@ -348,8 +353,11 @@ class MainActivity : ComponentActivity() {
                 }
             }) {
                 val density = LocalDensity.current
-                CompositionLocalProvider(LocalArtwork provides remember { Artwork() }, LocalTheme provides theme,
-                    LocalDensity provides Density(density.density, density.fontScale * scale)) { WatchMotion(); Root() }
+                CompositionLocalProvider(LocalArtwork provides remember { Artwork() }, LocalTheme provides theme, LocalHands provides hands,
+                    LocalDensity provides Density(density.density, density.fontScale * scale)) {
+                    WatchMotion()
+                    Box(Modifier.nestedScroll(hands), propagateMinConstraints = true) { Root() }
+                }
             }
         }
     }
