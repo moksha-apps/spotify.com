@@ -225,22 +225,25 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         arrival?.job?.takeIf { it.isActive }?.cancel()
     }
 
-    suspend fun load(path: String, desktop: Boolean) {
+    /** [allowed] is asked right before anything is sent, each time. */
+    suspend fun load(path: String, desktop: Boolean, allowed: suspend () -> Boolean = { true }) {
         movedSince = true
-        if (steady() && slide(path)) return
+        if (steady() && slide(path, allowed)) return
+        check(allowed())
         movedAt = SystemClock.uptimeMillis()
         if (!session.loadPath("browse", written(path))) {
             stale = true
             mount(desktop)
-            check(session.loadPath("browse", written(path)))
+            check(allowed() && session.loadPath("browse", written(path)))
         }
         at = path
     }
 
     /** Stays in the same document, which keeps the page signed in and quick. */
-    private suspend fun slide(path: String): Boolean {
+    private suspend fun slide(path: String, allowed: suspend () -> Boolean): Boolean {
         repeat(2) {
             if (withTimeoutOrNull(3000) { while (session.accountScope("browse") == null) delay(150); true } == null) return false
+            check(allowed())
             movedAt = SystemClock.uptimeMillis()
             val there = session.openPath("browse", written(path))
             movedAt = SystemClock.uptimeMillis()

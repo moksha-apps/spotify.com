@@ -77,10 +77,10 @@ private val topicPairs = topics.chunked(2)
                 IconButton(Icon.Close, "Remove $term", tint = colors.muted, size = 18.dp) { search.forget(term) }
             }) { done(); search.submit(term) }
         }
-        if (search.query.isNotEmpty()) { if (app.site.guest) item("suggest") {
+        if (search.query.isNotEmpty()) { if (app.site.anonymous) item("suggest") {
             SwitchRow("Suggest while I type", search.suggest, "Sends each pause in your typing to Spotify.") { on ->
                 if (!on) search.suggest = false
-                else app.over.ask("Suggest while you type?", "Spotify receives what you’ve typed each time you pause, before you press Search.", "Turn on") { if (app.site.guest) search.suggest = true }
+                else app.over.ask("Suggest while you type?", "Spotify receives what you’ve typed each time you pause, before you press Search.", "Turn on") { if (app.site.anonymous) search.suggest = true }
             }
         } } else if (recent.isEmpty() && opened.isEmpty()) item("none") {
             Empty("Find what you love", "Search for songs, artists, podcasts, books and people.", Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), "podcast")

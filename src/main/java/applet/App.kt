@@ -93,7 +93,8 @@ internal class App(
         actions.elsewhere = ::elsewhere
         search.holder = { site.tenant }
         search.owner = { site.owner }
-        search.guest = { site.guest }
+        search.anonymous = { site.anonymous }
+        search.nobody = site::nobody
         site.adopted = { stranger ->
             search.adopt(stranger)
             if (stranger) {

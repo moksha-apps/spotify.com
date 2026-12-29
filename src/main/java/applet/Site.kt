@@ -94,6 +94,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     val tenant get() = held
     /** Spotify said that nobody is signed in. Until it has said anything, this is not known. */
     val guest get() = account == Account.Guest || account == Account.Expired
+    /** Nobody is signed in as far as anyone can tell. A sign-in that ran out, or two that disagree, says no such thing. */
+    val anonymous get() = account == Account.Guest && held == null && !clash
     /**
      * Spotify replaced the page that holds the lists with its error page. It does that once protected
      * audio is refused there, which happens after Android's question has been answered for the player.
@@ -247,6 +249,17 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             // is shown and what can be changed stay the same thing.
             if (rested) wanted?.let { wanted = null; want(it) }
         }
+    }
+
+    /** Whether the page that searches says right now that nobody is signed in, and no page names anyone. */
+    suspend fun nobody(): Boolean {
+        val before = round
+        val word = try {
+            withTimeoutOrNull(2_000) {
+                client.standing("browse").takeIf { client.accountScope("browse") == null && client.accountScope("main") == null }
+            }
+        } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
+        return word == "guest" && anonymous && !catalog.moving && round == before
     }
 
     private suspend fun named() = try { client.accountScope("browse") }

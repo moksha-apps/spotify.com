@@ -41,7 +41,9 @@ internal class Search(private val session: Session, private val catalog: Catalog
     var holder: () -> String? = { null }
     var owner: () -> String? = { null }
     /** Spotify said that nobody is signed in. Only then may what is typed go out before it is submitted. */
-    var guest: () -> Boolean = { false }
+    var anonymous: () -> Boolean = { false }
+    /** The page itself says so right now. Every suggestion asks that anew before it goes out. */
+    var nobody: suspend () -> Boolean = { false }
     /** Who asked for what is shown or on its way. */
     private var asker: String? = null
 
@@ -51,7 +53,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
     fun type(value: String) {
         query = value.take(90)
         if (suggesting || term != asked) drop()
-        if (suggest && guest() && term.length >= 3) run(suggestions = true)
+        if (suggest && anonymous() && term.length >= 3) run(suggestions = true)
     }
 
     fun clear() { type(""); asked = "" }
@@ -120,12 +122,13 @@ internal class Search(private val session: Session, private val catalog: Catalog
         catalog.replace({
             if (suggestions) delay(600)
             catalog.mount(desktop)
-            due(by, suggestions)
+            // A new page needs a moment before it can say whose it is.
+            if (suggestions) withTimeoutOrNull(5_000) { while (!nobody()) delay(200) } else due(by)
             val page = PlayerPage.Search(wanted, kind)
-            catalog.load(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, desktop)
+            catalog.load(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, desktop) { !suggestions || suggest && nobody() }
             read(wanted)
             // Nobody asked for a suggestion, so one that may not go out any more just ends.
-        }, { if (suggestions && !guest()) drop() else failed = true }) { loading = false }
+        }, { if (suggestions) drop() else failed = true }) { loading = false }
         suggesting = suggestions
         asked = wanted
         hits = emptyList()
@@ -137,8 +140,8 @@ internal class Search(private val session: Session, private val catalog: Catalog
     }
 
     /** What somebody looked for goes to Spotify only while their own proof holds. It waits for that, and never for another's. */
-    private suspend fun due(by: String?, suggestions: Boolean) {
-        if (by == null) return check(if (suggestions) guest() else holder() == null) { "Somebody is signed in now" }
+    private suspend fun due(by: String?) {
+        if (by == null) return check(holder() == null) { "Somebody is signed in now" }
         val now = withTimeoutOrNull(45_000) { snapshotFlow { owner() ?: if (holder() == by) null else "" }.first { it != null } }
         check(now == by) { "Not proven" }
     }
