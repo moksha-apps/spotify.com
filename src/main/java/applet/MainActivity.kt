@@ -30,8 +30,10 @@ import androidx.core.view.WindowInsetsCompat
 import computer.nirvana.moksha.client.SessionSignal
 import computer.nirvana.moksha.runtime.*
 import computer.nirvana.moksha.sdk.Session
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
@@ -55,6 +57,9 @@ class MainActivity : ComponentActivity() {
     /** Which sign-in to open is not known, so the person says. Nothing opens until then. */
     private var choosing by mutableStateOf(false)
     private var unsaved by mutableStateOf(false)
+    /** An older copy of the notes is there and couldn't be kept yet. Nothing opens until the person tries again and it is. */
+    private var uncopied by mutableIntStateOf(0)
+    private var again = CompletableDeferred<Unit>()
     private var busy by mutableStateOf(true)
     private var failed by mutableStateOf(false)
     /** The page was closed because its sound could not be turned off. */
@@ -124,7 +129,16 @@ class MainActivity : ComponentActivity() {
         }
         // The first read of a settings file waits for the disk.
         scope.launch {
-            val traces = withContext(Dispatchers.IO) { webView; traces().also { keepEarly() } }
+            val traces = withContext(Dispatchers.IO) { webView; traces() }
+            // Reading the notes is what changes the files, so nothing reads them before the copy is there.
+            while (!withContext(Dispatchers.IO) { keepEarly() }) {
+                if (root.childCount == 0) root.addView(foreground())
+                uncopied++
+                again = CompletableDeferred()
+                again.await()
+            }
+            uncopied = 0
+            root.removeAllViews()
             begin(savedInstanceState, traces)
         }
     }
@@ -143,7 +157,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun begin(saved: Bundle?, traces: Boolean) {
         val notes = try { withContext(Dispatchers.IO) { prefs.all } } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
         profiles = Profiles.read(notes.orEmpty(), traces || notes == null)
-        if (profiles.open != null && !profiles.fresh && !profiles.unread) withContext(Dispatchers.IO) { dropEarly(alike = true) }
+        if (profiles.open != null && !profiles.fresh && !profiles.unread) withContext(Dispatchers.IO) { dropEarly() }
         welcome = FirstVisit.pending(notes?.get("welcome") as? Boolean, !profiles.fresh)
         theme = Theme.entries.firstOrNull { it.name == notes?.get("appearance") } ?: Theme.Moksha
         scale = notes?.get("textScale") as? Float ?: 1f
@@ -403,6 +417,7 @@ class MainActivity : ComponentActivity() {
         if (ready != null) Work(ready)
         val step = FirstVisit.step(welcome && !choosing, !failed && !joining, joining)
         when {
+            uncopied > 0 -> NotesUncopied(uncopied > 1) { again.complete(Unit) }
             step != FirstVisit.Continue -> Welcome(step == FirstVisit.Choose && resumed, { enter(true) }, { enter(false) }, told) {
                 MokshaSettings.show(this)
             }
@@ -507,8 +522,6 @@ class MainActivity : ComponentActivity() {
                     if (index == null) undo.remove(Profiles.key(target))
                     undo.commit()
                 }
-                // The person has said which one they mean, and every one of them could be read.
-                if (ok && index != null && !profiles.unread) dropEarly()
                 ok
             }
             if (!saved) {
@@ -564,35 +577,62 @@ class MainActivity : ComponentActivity() {
 
     /**
      * When a write was cut short, Android puts the older copy in place of the newer file as it reads them. Both are
-     * copied first if that works, beside any copies that are still there. Copies that differ from each other stay
-     * until the person chooses a profile, since the newer file may name one that the older doesn't.
-     * Without an older copy, reading changes nothing. A read that anything else does before this one isn't covered.
+     * copied first, beside any copies that are still there. False when that isn't certain, and then nothing may
+     * read them. Copies that differ from each other stay for good, since the newer file may name a profile that
+     * the older doesn't. Without an older copy, reading changes nothing.
      */
-    private fun keepEarly() {
-        if (!stored("profiles.xml.bak").exists()) return
+    private fun keepEarly(): Boolean {
         val part = File(kept, "part")
-        try {
+        return try {
+            val folder = stored("profiles.xml").parentFile!!
+            val names = folder.list()
+            if (names == null) return !folder.exists()
+            if (paired[1] !in names) return true
             val before = earlies()
-            if (before.any { old -> paired.all { same(File(old, it), stored(it)) } }) return
+            if (before.any { old -> paired.all { same(File(old, it), stored(it)) } }) return true
             // Only a whole copy gets the name that counts.
             part.deleteRecursively()
             copyNotes(part, paired)
+            check(paired.all { same(File(part, it), stored(it)) })
             val number = before.maxOfOrNull { it.name.substringAfterLast('-').toIntOrNull() ?: 0 } ?: 0
             check(part.renameTo(File(kept, "before-reading-${number + 1}")))
-        } catch (_: Exception) { part.deleteRecursively(); kept.delete() }
+            true
+        } catch (_: Exception) {
+            try { part.deleteRecursively(); kept.delete() } catch (_: Exception) { }
+            false
+        }
     }
 
-    private fun same(one: File, other: File) =
-        if (one.exists() && other.exists()) one.readBytes().contentEquals(other.readBytes()) else one.exists() == other.exists()
+    /** Files that can't be read count as different. */
+    private fun same(one: File, other: File): Boolean = try {
+        if (!one.exists() || !other.exists()) one.exists() == other.exists()
+        else one.length() == other.length() && one.inputStream().use { left -> DataInputStream(other.inputStream()).use { right -> same(left, right) } }
+    } catch (_: Exception) { false }
 
-    /** With [alike], only copies that hold nothing the notes could have lost: no newer file, or one like the older. */
-    private fun dropEarly(alike: Boolean = false) {
-        for (old in earlies()) {
-            val (newer, older) = paired.map { File(old, it) }
-            if (!alike || !newer.exists() || same(newer, older)) old.deleteRecursively()
+    private fun same(left: InputStream, right: DataInputStream): Boolean {
+        val one = ByteArray(8192)
+        val other = ByteArray(8192)
+        while (true) {
+            val size = left.read(one)
+            if (size < 0) return right.read() < 0
+            right.readFully(other, 0, size)
+            for (at in 0 until size) if (one[at] != other[at]) return false
         }
-        // Goes only when nothing else was kept.
-        kept.delete()
+    }
+
+    /**
+     * Drops only copies that hold nothing the notes could have lost: no newer file, or one like the older.
+     * What can't be read or removed stays, and the applet opens all the same.
+     */
+    private fun dropEarly() {
+        try {
+            for (old in earlies()) {
+                val names = old.list() ?: continue
+                if (paired[1] in names && (paired[0] !in names || same(File(old, paired[0]), File(old, paired[1])))) old.deleteRecursively()
+            }
+            // Goes only when nothing else was kept.
+            kept.delete()
+        } catch (_: Exception) { }
     }
 
     private fun copyNotes(folder: File, names: List<String>) {

@@ -134,3 +134,18 @@ internal fun ProfilesLost(canRenew: Boolean, busy: Boolean, unsaved: Boolean, as
         }
     }
 }
+
+/** The notes about the sign-ins wait untouched, because they couldn't be copied first. */
+@Composable
+internal fun NotesUncopied(repeated: Boolean, retry: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(colors.page).safeDrawingPadding()) {
+        RootHeader("Spotify")
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter, vertical = 24.dp)) {
+            Title("Your profiles need a copy first")
+            Note((if (repeated) "That didn’t work again. " else "Saving your Spotify profiles was cut short last time. The applet copies its notes about them before it opens them, and that didn’t work. ") +
+                "Nothing was changed. Free up some space on this phone, then try again.",
+                Modifier.padding(top = 8.dp, bottom = 24.dp).semantics { liveRegion = LiveRegionMode.Polite })
+            Button("Try again", Modifier.fillMaxWidth(), action = retry)
+        }
+    }
+}
