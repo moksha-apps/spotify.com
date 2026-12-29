@@ -143,12 +143,10 @@ function conflicts(row: Element, path: string) {
   });
 }
 
-/** Whether the control itself, or the nearest element around it that names anything, names this item. */
+/** Whether the control itself, or the element that directly holds it, names this item. A name further out may be another item's. */
 function belongs(control: Element, scope: Element, path: string) {
   const uri = 'spotify:' + path.slice(1).replace('/', ':');
-  let e: Element | null | undefined = control;
-  while (e && !e.getAttribute('data-uri') && !e.getAttribute('data-test-uri')) e = e.parentElement;
-  const names = [e?.getAttribute('data-uri'), e?.getAttribute('data-test-uri')].filter(Boolean);
+  const names = [control, control.parentElement].flatMap(e => [e?.getAttribute('data-uri'), e?.getAttribute('data-test-uri')]).filter(Boolean);
   return names.length > 0 && names.every(name => name === uri) && !conflicts(scope, path);
 }
 

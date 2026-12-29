@@ -15,8 +15,8 @@ export async function until<T>(read: () => T | null | undefined | false, ms: num
   }
 }
 
-// Spotify sets aria-expanded on a button's first menu only, and this mark on every one.
-const claims = (opener: Element) => opener.getAttribute('data-context-menu-open') === 'true' || opener.getAttribute('aria-expanded') === 'true';
+// Spotify puts this mark on the button whose menu is open. aria-expanded says only that something opened, so it is no tie.
+const claims = (opener: Element) => opener.getAttribute('data-context-menu-open') === 'true';
 const anyMenu = (doc: Document) => Array.from(doc.querySelectorAll('#context-menu')).filter(drawn);
 export const alive = (popup: Popup) => claims(popup.opener) && drawn(popup.opener) &&
   drawn(popup.root);
