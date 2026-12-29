@@ -49,7 +49,8 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
             // Under the open player this keeps its place and takes no touch, key or spoken action.
             Column(Modifier.fillMaxSize().inert { door.whole }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
                 Notices(app)
-                if (app.site.checking) Asking(app, Modifier.weight(1f)) else Scenes(app, Modifier.weight(1f))
+                // A new account, or none, starts over. A screen that was still leaving goes with the lists it showed.
+                if (app.site.checking) Asking(app, Modifier.weight(1f)) else key(app.site.tenure) { Scenes(app, Modifier.weight(1f)) }
                 if (!door.full) key(app.over.drops) { MessageHost(app.over) }
                 if (!typing) Covered(door.whole) { Below(app, door) }
             }

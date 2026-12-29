@@ -19,7 +19,7 @@ private val openToGuests = setOf("genre", "concerts")
     val page = site.page(path)
     val rows = page.rows
     // Without its proof the account's own names and covers stay out of sight too.
-    val veiled = app.member && site.owner == null && place.kind !in openToGuests
+    val veiled = place.kind !in openToGuests && (if (app.member) site.owner == null else place.who != null)
     val first = rows?.firstOrNull()
     val title = first?.heading?.ifBlank { null } ?: page.name.ifBlank { null } ?:
         if (veiled && place.path !in shared) named(place.kind) else place.title.ifBlank { "On Spotify" }

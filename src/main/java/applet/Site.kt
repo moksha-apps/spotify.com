@@ -108,6 +108,10 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private var round by mutableIntStateOf(0)
     private var move: Job? = null
     private var doubt: Job? = null
+    /** Counts the accounts that have come and gone. Nothing on the screen outlasts one of them. */
+    var tenure by mutableIntStateOf(0); private set
+    /** Rows of the queue that were drawn before this visit to it. They may name what has already played. */
+    private var past = false
     /** Somebody was signed in since the applet opened. */
     private var known = false
     /** Runs when private content has to go: out of sight, or for good when true. */
@@ -217,6 +221,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private fun leave(next: Account = Account.Checking) {
         doubt?.cancel()
         move?.cancel()
+        tenure++
         left(true)
         pages.clear(); hidden.clear(); views.clear()
         offlineRows = emptyList(); person = ""
@@ -270,18 +275,20 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     /** Reads [path] next. Nothing loads for a page Spotify is already showing. */
     fun want(path: String, force: Boolean = false) {
-        if (shut || check != Check.None || account == Account.Checking || (path == wanted && !force && !page(path).stuck)) return
-        // What waits in the queue changes without its page being told, so every visit reads it anew.
-        val again = force || path == "/queue" && path != wanted && catalog.at == path
-        if (path == "/queue" && path != wanted) own(path).rows = null
+        if (shut || check != Check.None || account == Account.Checking || (path == wanted && !force && !page(path).stuck && path != "/queue")) return
+        // What waits in the queue changes while it is out of sight, so every visit reads it anew.
+        past = path == "/queue" && catalog.at == path
+        if (path == "/queue") own(path).rows = null
         wanted = path
         move?.cancel()
-        move = scope.launch { go(path, again) }
+        move = scope.launch { go(path, force) }
     }
 
     private suspend fun go(path: String, force: Boolean = false) {
         val page = own(path)
         page.stuck = false
+        // Leaving the queue's page and coming back makes Spotify draw it again, without costing the page its proof.
+        if (past) { if (catalog.travel("/", false)) past = false }
         val there = try {
             when {
                 account == Account.Checking -> return
@@ -290,7 +297,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 !force && catalog.at == path && page.rows != null -> true
                 // Home changes slowly. Coming back to it need not cost the page its proof, and the rows with it.
                 !force && path == "/" && page.rows != null && SystemClock.elapsedRealtime() - page.readAt < 600_000 -> true
-                else -> catalog.travel(path, force)
+                else -> catalog.travel(path, force || past).also { past = false }
             }
         } catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
         if (there) delay(9000)
@@ -439,6 +446,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         if (path.isEmpty()) return
         if (moves && account == Account.Member && !catalog.moving) catalog.at = path
         if (moves && path != "/queue") pages["/queue"]?.rows = null
+        if (past && path == "/queue") return
         if (top.optBoolean("empty")) {
             own(path).apply { this.rows = emptyList(); name = top.optString("heading"); byline = top.optString("byline"); readAt = SystemClock.elapsedRealtime(); stuck = false }
             return

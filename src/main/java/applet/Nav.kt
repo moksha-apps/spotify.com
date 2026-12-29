@@ -31,7 +31,9 @@ internal val spotifyId = Regex("[A-Za-z0-9]{22}")
 internal val shared = mapOf("/collection/tracks" to "Liked Songs", "/collection/episodes" to "Your Episodes")
 
 /** One opened screen. It keeps its scroll, filter and loaded details while it is in the stack. */
-internal class Place(val path: String, title: String = "", art: String = "", byline: String = "") {
+internal class Place(val path: String, title: String = "", art: String = "", byline: String = "",
+    /** Whose lists were open when this was. Its name is theirs, and shows to nobody else. */
+    val who: String? = null) {
     var title by mutableStateOf(title)
     var art by mutableStateOf(art)
     var byline by mutableStateOf(byline)

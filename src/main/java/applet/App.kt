@@ -108,7 +108,7 @@ internal class App(
 
     fun open(path: String, title: String = "", art: String = "", byline: String = "") {
         search.focused = false
-        trail.open(Place(path, title, art, byline))
+        trail.open(Place(path, title, art, byline, site.holder))
     }
 
     /** Opens a row, or plays it when it is something to hear. [from] is the list it sits in. */
