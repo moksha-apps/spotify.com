@@ -575,35 +575,40 @@ class MainActivity : ComponentActivity() {
     private fun keepNotes() {
         val folder = File(kept, System.currentTimeMillis().toString())
         copyNotes(folder, notebooks)
-        check(earlies().all { it.renameTo(File(folder, it.name)) })
+        check(notebooks.all { same(File(folder, it), stored(it)) })
+        check(pairs.keys.flatMap(::earlies).all { it.renameTo(File(folder, it.name)) })
     }
 
     /** Notes as they were before Android first read them. Each start that found others than these has its own copy. */
-    private fun earlies() = kept.listFiles().orEmpty().filter { it.isDirectory && it.name.startsWith("before-reading") }
-    private val paired = listOf("profiles.xml", "profiles.xml.bak")
+    private fun earlies(mark: String) = kept.listFiles().orEmpty().filter { it.isDirectory && it.name.startsWith(mark) }
+    /** Each file of notes with its older copy, by the name their copies get. */
+    private val pairs = mapOf("before-reading" to notebooks.take(2), "before-receipts" to notebooks.drop(2))
     private fun stored(name: String) = File(File(applicationInfo.dataDir, "shared_prefs"), name)
 
     /**
      * When a write was cut short, Android puts the older copy in place of the newer file as it reads them. Both are
      * copied first, beside any copies that are still there. False when that isn't certain, and then nothing may
-     * read them. Copies that differ from each other stay for good, since the newer file may name a profile that
-     * the older doesn't. Without an older copy, reading changes nothing.
+     * read them. Copies that differ from each other stay for good, since the newer file may name a profile, or a
+     * change that was never confirmed, that the older doesn't. Without an older copy, reading changes nothing.
+     * A second look follows at once, for a file that was just being written.
      */
-    private fun keepEarly(): Boolean {
+    private fun keepEarly() = pairs.all { (mark, names) -> keepEarly(mark, names) || keepEarly(mark, names) }
+
+    private fun keepEarly(mark: String, paired: List<String>): Boolean {
         val part = File(kept, "part")
         return try {
-            val folder = stored("profiles.xml").parentFile!!
+            val folder = stored(paired[0]).parentFile!!
             val names = folder.list()
             if (names == null) return !folder.exists()
             if (paired[1] !in names) return true
-            val before = earlies()
+            val before = earlies(mark)
             if (before.any { old -> paired.all { same(File(old, it), stored(it)) } }) return true
             // Only a whole copy gets the name that counts.
             part.deleteRecursively()
             copyNotes(part, paired)
             check(paired.all { same(File(part, it), stored(it)) })
             val number = before.maxOfOrNull { it.name.substringAfterLast('-').toIntOrNull() ?: 0 } ?: 0
-            check(part.renameTo(File(kept, "before-reading-${number + 1}")))
+            check(part.renameTo(File(kept, "$mark-${number + 1}")))
             true
         } catch (_: Exception) {
             try { part.deleteRecursively(); kept.delete() } catch (_: Exception) { }
@@ -636,7 +641,7 @@ class MainActivity : ComponentActivity() {
     private fun dropEarly(wanted: () -> Boolean) {
         val end = SystemClock.elapsedRealtime() + 1_000
         try {
-            for (old in earlies().shuffled().take(8)) {
+            for ((old, paired) in pairs.flatMap { (mark, names) -> earlies(mark).map { it to names } }.shuffled().take(8)) {
                 if (!wanted() || SystemClock.elapsedRealtime() > end) return
                 val names = old.list() ?: continue
                 if (names.sumOf { File(old, it).length() } > 1_000_000) continue

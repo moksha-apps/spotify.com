@@ -141,9 +141,9 @@ internal fun NotesUncopied(repeated: Boolean, retry: () -> Unit) {
     Column(Modifier.fillMaxSize().background(colors.page).safeDrawingPadding()) {
         RootHeader("Spotify")
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter, vertical = 24.dp)) {
-            Title("Your profiles need a copy first")
-            Note((if (repeated) "That didn’t work again. " else "Saving your Spotify profiles was cut short last time. The applet copies its notes about them before it opens them, and that didn’t work. ") +
-                "Nothing was changed. Free up some space on this phone, then try again.",
+            Title("The applet’s notes need a copy first")
+            Note((if (repeated) "That didn’t work again. " else "Saving the applet’s notes was cut short last time. It copies them before it opens them, and that didn’t work. ") +
+                "Nothing was changed. If this phone is short of space, free some up, then try again.",
                 Modifier.padding(top = 8.dp, bottom = 24.dp).semantics { liveRegion = LiveRegionMode.Polite })
             Button("Try again", Modifier.fillMaxWidth(), action = retry)
         }
