@@ -27,6 +27,9 @@ private val sheets = mapOf(
     "language" to ("Language" to listOf(Pref("Language", languages))),
 )
 
+/** Every setting that is chosen here first: its name, the screen it is on and that screen's title. */
+internal val prefNames = sheets.flatMap { (key, sheet) -> sheet.second.map { Triple(it.name, PREFS + key, sheet.first) } }
+
 /** What this applet has not seen on Spotify's page, so nobody hunts for it there in vain. */
 private val elsewhere = mapOf(
     "sound" to "Look in Spotify’s own app for the equalizer, the volume level and mobile data quality if its page doesn’t show them.",

@@ -82,6 +82,8 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
     fun note(section: String, usual: String = "") = if (finding) section else usual
     val here = "This applet"; val there = "On Spotify"; val phone = "On this phone"
     val account = topics.filter { shows(it.first, it.third) }
+    // One that has a screen of its own is found under that name already.
+    val single = if (finding) prefNames.filter { (name, _, section) -> name != section && shows(name) } else emptyList()
     val hidden = shows("Private session", "Privacy") && app.hidden != null && app.site.owner != null
     val theme = shows("Appearance", "Theme", "Dark", "Display")
     val text = shows("Text size", "Font", "Display")
@@ -118,6 +120,7 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
         val on = app.hidden == true
         SwitchRow("Private session", on, note(there, "Nobody sees what you play while it’s on"), Icon.Hidden) { app.privacy(!on) }
     }
+    for ((name, path, section) in single) MenuRow(name, icon = topics.first { it.first == section }.second, note = "$there · $section", chevron = true) { app.open(path, section) }
     if (account.isNotEmpty()) {
         for ((name, icon, about) in account) MenuRow(name, icon = icon, note = note(there, about), chevron = name in prepared,
             trailing = if (name in prepared) null else ({ Glyph(Icon.Out, colors.muted, size = 18.dp) })) {
@@ -135,7 +138,7 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
     if (about) MenuRow("About", icon = Icon.Info, note = note(phone), chevron = true) { app.open(ABOUT, "About") }
     if (moksha && !host.activity.usesWebView()) Text("This browser can’t play protected songs. Choose Android System WebView in Moksha Settings, then log in again.",
         Modifier.padding(Gutter), small())
-    if (account.isEmpty() && listOf(theme, text, compact, still, plays, sleep, mute, hidden, storage, moksha, about).none { it }) Text("No setting matches “${term.trim()}”.", Modifier.padding(Gutter), small())
+    if (account.isEmpty() && single.isEmpty() && listOf(theme, text, compact, still, plays, sleep, mute, hidden, storage, moksha, about).none { it }) Text("No setting matches “${term.trim()}”.", Modifier.padding(Gutter), small())
     if (app.member && term.isBlank()) MenuRow("Log out", icon = Icon.Leave, danger = true, line = false) {
         over.ask("Log out of Spotify?", "Spotify’s own menu does this. Open it, choose your picture, then Log out. What’s playing stops.", "Open Spotify") { app.visit("/", "Spotify") }
     }
