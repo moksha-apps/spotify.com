@@ -67,8 +67,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     /** The proof ended. What was read stays out of sight until the same account is proven again. */
     private var veiled by mutableStateOf(false)
     /**
-     * With the lists' own page closed for good, the page that plays can still prove the same account.
-     * What was read before stays readable then, and nothing on it can be changed.
+     * With the lists' own page closed for good, the page that plays can still prove the same account, as long as
+     * no page has objected to it. What was read before stays readable then, and nothing on it can be changed.
      */
     private val covered get() = checking || veiled && !(shut && held != null && stage.owner == held)
     /**
@@ -86,6 +86,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private var denials = 0
     /** The last denial heard from each page, by its document and its number there. */
     private val heard = HashMap<String, Pair<String, Int>>()
+    /** A page has spoken against the person who is signed in, or against whoever is named next. */
+    private var opposed = false
     private var dispute: Job? = null
     /** Everything has been covered for so long that the person gets a say. */
     var disputed by mutableStateOf(false); private set
@@ -260,18 +262,20 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         if (doubt?.isActive == true) return
         doubt = scope.launch {
             val rested = catalog.resting
+            var gone = false
             catalog.awake()
             val name = withTimeoutOrNull(if (rested) 45_000 else 20_000) {
                 var name = named()
                 var turn = 0
                 while (name == null) {
                     delay(150)
-                    if (++turn % 10 == 0 && failed()) { shut = true; break }
+                    if (++turn % 10 == 0 && failed()) { gone = true; break }
                     name = named()
                 }
                 name
             }
-            if (shut) { left(false); catalog.renew(); return@launch }
+            // The page that plays may stand in for the lists only while nothing has spoken against the person.
+            if (gone && !opposed) { shut = true; left(false); catalog.renew(); return@launch }
             // A page that cannot name its account any more is not asked again. The next one starts fresh.
             if (name == null) return@launch recheck()
             if (name != held) return@launch leave()
@@ -332,6 +336,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         pages.clear(); views.clear()
         offlineRows = emptyList(); person = ""
         shut = false
+        opposed = denied.isNotEmpty()
         held = null
         veiled = false
         lapsed = false
@@ -361,6 +366,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     /** [page] speaks against whoever is signed in. Nothing but its own fresh answer takes that back. */
     fun objects(page: String) {
         denials++
+        opposed = true
         if (page == "main") stage.objected()
         if (page in denied) return
         denied = denied + page
@@ -395,6 +401,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         wanted = null
         park()
         left(false)
+        // The page with the lists has to answer too, so a new one takes the place of one that was closed for good.
+        if (shut) recheck()
         settle()
     }
 
@@ -440,7 +448,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         val before = denials
         if (word(page) != "clear") return false
         val says = withTimeoutOrNull(2_000) { named(page) }
-        val lists = if (shut) says else withTimeoutOrNull(2_000) { named() }
+        // Neither page answers for the other.
+        val lists = withTimeoutOrNull(2_000) { named() }
         currentCoroutineContext().ensureActive()
         val member = held ?: return false
         if (lists != null && lists != member) { leave(); catalog.renew(); return false }
@@ -635,6 +644,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 weigh(member)
                 // Asking took a moment, in which nobody was here to notice a loss.
                 if (named() != member) { round++; awaitCancellation() }
+                opposed = denied.isNotEmpty()
             }
             held = member
             doubted = false
@@ -710,7 +720,9 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             if (state == "member") present()
             if (state == "member") named()?.let { return it }
             // Nobody asked for the page that plays here, so it opens like for a guest, once the person rests.
-            if (state == "broken") if (!stage.here) absent() else stage.who()?.let { name ->
+            if (state == "broken") if (!stage.here) absent() else if (!opposed) stage.who()?.let { name ->
+                word("main")
+                if (opposed) return@let
                 // The page that plays can still say whose it is.
                 if (held != null && held != name) leave()
                 check = Check.None
@@ -721,7 +733,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 shut = true
                 known = true
                 account = Account.Member
-                if (first) { adopt(); if (denied.isNotEmpty()) deny() }
+                if (first) adopt()
                 catalog.renew()
                 return null
             }
