@@ -3,7 +3,7 @@ package applet
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -157,14 +157,16 @@ internal val LocalArtwork = staticCompositionLocalOf<Artwork> { error("Missing p
     cachedOnly: Boolean = false, large: Boolean = false, shape: Shape = if (round) CircleShape else colors.shape,
 ) {
     val store = LocalArtwork.current
-    val bitmap by produceState(store.cached(id, large) ?: store.cached(id), store, id, large, cachedOnly) {
-        value = store.cached(id, large) ?: store.cached(id)
-        if (!cachedOnly && id.isNotEmpty() && store.cached(id, large) == null) value = store.load(id, large) ?: value
+    // Each address starts from its own picture, so the one before it is never taken for this one.
+    var bitmap by remember(store, id, large) { mutableStateOf(store.cached(id, large) ?: store.cached(id)) }
+    if (!cachedOnly && id.isNotEmpty()) LaunchedEffect(store, id, large) {
+        if (store.cached(id, large) == null) store.load(id, large)?.let { bitmap = it } else bitmap = store.cached(id, large)
     }
     val shown = remember { Shown(bitmap?.asImageBitmap()) }
     LaunchedEffect(bitmap) { shown.show(bitmap?.asImageBitmap()) }
     // A picture that was taken away is gone in this very frame, before the effect above runs.
     val none = bitmap == null
+    if (none) SideEffect { shown.clear() }
     val covered by remember(none) { derivedStateOf { !none && shown.covers } }
     val fog = colors.fog
     // Once the picture hides everything under it, only the picture is drawn.
@@ -180,25 +182,29 @@ internal val LocalArtwork = staticCompositionLocalOf<Artwork> { error("Missing p
 private class Shown(first: ImageBitmap?) {
     private var under by mutableStateOf<ImageBitmap?>(null)
     private var over by mutableStateOf(first)
-    private val amount = Animatable(1f)
+    private var amount by mutableFloatStateOf(1f)
     private var source = first?.asAndroidBitmap()
 
-    val covers get() = under?.hasAlpha == false || (over?.hasAlpha == false && amount.value == 1f)
+    val covers get() = under?.hasAlpha == false || (over?.hasAlpha == false && amount == 1f)
 
     suspend fun show(next: ImageBitmap?) {
-        if (next?.asAndroidBitmap() === source) { if (amount.value != 1f) amount.animateTo(1f, Motion.state()); under = null; return }
-        source = next?.asAndroidBitmap()
-        if (amount.value == 1f) under = over
-        amount.snapTo(0f)
-        over = next
-        if (next == null) { under = null; amount.snapTo(1f); return }
-        amount.animateTo(1f, Motion.state())
+        if (next == null) return clear()
+        // The change itself is one step. Only the fade can be cut short, and what comes next then replaces the newer picture.
+        if (next.asAndroidBitmap() !== source) {
+            source = next.asAndroidBitmap()
+            under = over
+            over = next
+            amount = 0f
+        }
+        if (amount != 1f) animate(amount, 1f, animationSpec = Motion.state()) { now, _ -> amount = now }
         under = null
     }
 
+    fun clear() { source = null; under = null; over = null; amount = 1f }
+
     fun DrawScope.draw() {
         under?.let { fill(it, 1f) }
-        over?.let { fill(it, amount.value) }
+        over?.let { fill(it, amount) }
     }
 }
 
