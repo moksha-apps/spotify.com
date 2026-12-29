@@ -114,43 +114,112 @@ async function until<T>(read: () => T | null | undefined | false, ms: number) {
   }
 }
 
+// Everything a person has done on a document, counted from its start.
+const inputs = new WeakMap<Document, { count: number; at: number }>();
+const input = (doc: Document) => inputs.get(doc) ?? { count: 0, at: 0 };
+function watchInput(doc: Document) {
+  for (const kind of ['pointerdown', 'touchstart', 'keydown', 'wheel'])
+    doc.addEventListener(kind, event => { if (event.isTrusted) inputs.set(doc, { count: input(doc).count + 1, at: Date.now() }); },
+      { capture: true, passive: true });
+}
+
+/** How the page stood when a look at its account began. Nothing is clicked once any of it is different. */
+type Look = { path: string; lost: number; input: number };
+const look = (doc: Document): Look => ({ path: doc.location.pathname, lost: lost(doc), input: input(doc).count });
+const untouched = (doc: Document, from: Look) => input(doc).count === from.input;
+const same = (doc: Document, from: Look) =>
+  untouched(doc, from) && doc.location.pathname === from.path && !denial(doc) && lost(doc) === from.lost;
+
+/** The one control that answers to [selector], if a person could see and press it and it sends no form. */
+function control(doc: Document, selector: string) {
+  const found = Array.from(doc.querySelectorAll<HTMLElement>(selector)).filter(seen);
+  if (found.length !== 1) return;
+  const button = found[0] as HTMLButtonElement;
+  if (button.disabled || button.getAttribute('aria-disabled') === 'true' || button.form && button.type !== 'button') return;
+  return button.parentElement?.closest('a[href],button,label,summary,[role="button"],[role="link"]') ? undefined : button;
+}
+
+const consent = '#onetrust-banner-sdk,#onetrust-consent-sdk';
+/** A menu or a question that stands open and isn't part of what [mine] selects. */
+const other = (doc: Document, mine: string) => Array.from(doc.querySelectorAll('[role="menu"],[role="dialog"],[role="alertdialog"]'))
+  .some(node => drawn(node) && !node.closest(consent + ',' + mine) && !node.querySelector(mine));
+
+/** Finds a control again and clicks it, or leaves everything alone when the page isn't as it was. */
+function press(doc: Document, from: Look, selector: string, mine: string, fits: (button: HTMLElement) => boolean = () => true) {
+  const button = control(doc, selector);
+  if (!button || !fits(button) || !same(doc, from) || other(doc, mine)) return;
+  button.click();
+  return button;
+}
+
+// The menu a look opened itself and had to leave, because the page changed before it could be closed. Without
+// [menu] it had yet to come when the look ended.
+let left: { menu?: Element; label: string; input: number } | undefined;
+/** Whether [menu] was opened by an earlier look, with no person's input since. */
+const mine = (doc: Document, menu?: Element) => !!menu && !!left && (left.menu ?? menu) === menu && left.input === input(doc).count;
+const labelled = (label: string) => (button: HTMLElement) => button.getAttribute('aria-label')?.trim() === label;
+
+/** Closes the account menu that a look opened. */
+async function close(doc: Document, from: Look, label: string, menu: Element) {
+  const open = () => menu.isConnected && drawn(menu);
+  const own = (button: HTMLElement) => labelled(label)(button) && button.getAttribute('aria-expanded') !== 'false';
+  if (open() && doc.querySelectorAll(menus).length === 1) press(doc, from, widgets, menus, own);
+  await until(() => !open(), 1000);
+  left = open() ? { menu, label, input: from.input } : undefined;
+}
+
+/** Closes a menu left from before, now that the page stands still. Once a person has touched the page it is theirs. */
+async function tidy(doc: Document) {
+  if (!left) return;
+  const { label, input: then } = left;
+  const menu = left.menu ?? Array.from(doc.querySelectorAll(menus)).find(drawn);
+  if (input(doc).count !== then || menu && !menu.isConnected) left = undefined;
+  else if (menu) await close(doc, look(doc), label, menu);
+}
+
 // Open the account menu once, unseen, and close it again. Spotify names the
 // account nowhere else on the page.
 async function prove(doc: Document) {
-  const before = widget(doc);
-  if (!before || before.button.getAttribute('aria-expanded') === 'true') return false;
-  const { button, label } = before;
-  const round = lost(doc);
+  const label = widget(doc)?.label;
+  if (!label || doc.querySelector(menus)) return false;
+  const from = look(doc);
+  const shut = (button: HTMLElement) => labelled(label)(button) && button.getAttribute('aria-expanded') !== 'true';
   const focused = doc.activeElement as HTMLElement | null;
   const cloak = doc.createElement('style');
   cloak.textContent = '[data-tippy-root]:has(' + menus + '),#context-menu:has(' + menus + ')' +
     '{opacity:0!important;pointer-events:none!important}';
   doc.head.append(cloak);
+  let menu: Element | undefined;
+  let button: HTMLElement | undefined;
   try {
-    button.click();
+    button = press(doc, from, widgets, menus, shut);
+    if (!button) return false;
     // Spotify draws the button before its own code listens to it, and that first press goes nowhere.
     let pressed = Date.now();
     const id = await until(() => {
-      if (Date.now() - pressed > 500 && button.isConnected && button.getAttribute('aria-expanded') === 'false' && !doc.querySelector(menus)) {
+      // Only a menu that came without any help from the person is this look's own.
+      if (!menu && untouched(doc, from)) menu = Array.from(doc.querySelectorAll(menus)).find(drawn);
+      if (Date.now() - pressed > 500 && !doc.querySelector(menus)) {
         pressed = Date.now();
-        button.click();
+        button = press(doc, from, widgets, menus, shut) ?? button;
       }
-      return profileIn(doc);
+      return menu && profileIn(doc);
     }, 2500);
     const after = widget(doc);
-    if (id && after?.button === button && after.label === label && !denial(doc) && lost(doc) === round) { proofs.set(doc, { id, label }); named.add(doc); tell(); }
+    if (id && after?.button === button && after.label === label && untouched(doc, from) && !denial(doc) && lost(doc) === from.lost) {
+      proofs.set(doc, { id, label }); named.add(doc); tell();
+    }
   } finally {
-    if (doc.querySelector(menus) && button.isConnected) button.click();
-    await until(() => !doc.querySelector(menus), 1000);
+    if (menu) await close(doc, from, label, menu);
+    else if (button) left = { label, input: from.input };
     cloak.remove();
-    if (focused?.isConnected && focused !== doc.body) focused.focus({ preventScroll: true });
+    if (untouched(doc, from) && focused?.isConnected && focused !== doc.body) focused.focus({ preventScroll: true });
   }
   return proofs.has(doc);
 }
 
-const gears = 'button[data-testid="gears-button"]';
 const settings = '#settings-menu';
-const consent = '#onetrust-banner-sdk,#onetrust-consent-sdk';
+const gears = 'button[data-testid="gears-button"]';
 const shown = (doc: Document, selector: string) => Array.from(doc.querySelectorAll<HTMLElement>(selector)).find(drawn);
 let checking: Promise<string> | undefined;
 let visits = 0;
@@ -176,41 +245,69 @@ async function phone(doc: Document) {
   const view = doc.defaultView;
   if (doc.location.origin !== origin || !view || widget(doc) || denial(doc) === 'expired') return 'unknown';
   if (shown(doc, '[data-testid="login-button"]')) return 'guest';
-  const round = lost(doc);
-  const start = doc.location.href;
+  const from = look(doc);
   const menu = () => shown(doc, settings);
+  // The moves that this look was seen to make, and the only ones it takes back.
+  const steps: { from: string; to: string }[] = [];
+  /** Clicks what leads to another address and follows it there. Any other address isn't this look's doing. */
+  const go = async (selector: string, there: (path: string) => boolean, guard = (click: () => void) => { click(); return true; }) => {
+    const start = from.path;
+    let gone: HTMLElement | undefined;
+    if (!guard(() => { gone = press(doc, from, selector, settings); }) || !gone) return false;
+    await until(() => doc.location.pathname !== start, 3000);
+    const to = doc.location.pathname;
+    if (to === start || !there(to) || !untouched(doc, from)) return false;
+    steps.push({ from: start, to });
+    from.path = to;
+    return true;
+  };
+  // A menu that already stands open is the person's.
+  if (menu() && !mine(doc, menu())) return 'unknown';
+  let opened = menu();
+  let asked = !!opened;
   try {
-    if (!shown(doc, gears)) {
-      const home = shown(doc, '[data-testid="bottom-tab-navigation"] a[href="/"]');
-      if (!home || doc.location.pathname === '/') return 'unknown';
+    if (!opened && !shown(doc, gears)) {
+      if (from.path === '/') return 'unknown';
       // Before Spotify's own code is ready the link would load a new document and stop the music.
-      let handled = false;
-      const hold = (event: Event) => { handled = event.defaultPrevented; event.preventDefault(); };
-      view.addEventListener('click', hold, { once: true });
-      home.click();
-      view.removeEventListener('click', hold);
-      if (!handled) return 'unknown';
+      const held = (click: () => void) => {
+        let handled = false;
+        const hold = (event: Event) => { handled = event.defaultPrevented; event.preventDefault(); };
+        view.addEventListener('click', hold, { once: true });
+        click();
+        view.removeEventListener('click', hold);
+        return handled;
+      };
+      if (!await go('[data-testid="bottom-tab-navigation"] a[href="/"]', path => path === '/', held)) return 'unknown';
     }
-    const button = await until(() => shown(doc, gears), 4000);
-    if (!button || doc.location.pathname.includes('/user/')) return 'unknown';
-    if (!menu()) button.click();
-    const item = (name: string) => shown(doc, settings + ' [data-testid="settings-menu-' + name + '"]');
+    if (!opened) {
+      const button = await until(() => control(doc, gears), 4000);
+      if (!button || from.path.includes('/user/') || !press(doc, from, gears, settings)) return 'unknown';
+      asked = true;
+      opened = await until(() => untouched(doc, from) ? menu() : undefined, 3000);
+      if (!opened) return 'unknown';
+    }
+    const item = (name: string) => settings + ' [data-testid="settings-menu-' + name + '"]';
     // A menu that offers no way to sign out belongs to nobody.
-    const profile = await until(() => item('logout') && item('profile'), 3000);
-    if (!profile) return menu() ? 'guest' : 'unknown';
-    profile.click();
-    const id = await until(() => /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})\/?$/.exec(doc.location.pathname)?.[1], 3000);
+    const profile = await until(() => shown(doc, item('logout')) && control(doc, item('profile')), 3000);
+    if (!profile) return same(doc, from) && menu() && !shown(doc, item('logout')) && !shown(doc, item('profile')) ? 'guest' : 'unknown';
+    const user = (path: string) => /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})\/?$/.exec(path)?.[1];
+    if (!await go(item('profile'), path => !!user(path))) return 'unknown';
+    const id = user(from.path);
     if (!id || id === '.' || id === '..' || widget(doc) || shown(doc, '[data-testid="login-button"]')) return 'unknown';
-    if (denial(doc) || lost(doc) !== round) return 'unknown';
+    if (!same(doc, from)) return 'unknown';
     proofs.set(doc, { id, label: '' });
     named.add(doc);
     return 'member';
   } finally {
-    if (menu()) shown(doc, settings + ' [data-testid="cancel-button"]')?.click();
-    for (let step = 0; step < 4 && doc.location.href !== start; step++) {
-      const from = doc.location.href;
+    if (opened && menu() === opened) {
+      press(doc, from, settings + ' [data-testid="cancel-button"]', settings);
+      await until(() => menu() !== opened, 1000);
+    }
+    left = asked && (!opened || menu() === opened) ? { menu: opened, label: '', input: from.input } : undefined;
+    for (const step of steps.reverse()) {
+      if (!untouched(doc, from) || doc.location.pathname !== step.to) break;
       view.history.back();
-      await until(() => doc.location.href !== from, 1500);
+      if (!await until(() => doc.location.pathname === step.from, 1500)) break;
     }
   }
 }
@@ -250,18 +347,16 @@ export function accountNews(doc: Document, ms = 4000): Promise<string> {
 
 /** Keeps the proof current: found as soon as Spotify draws the account, dropped as it leaves. */
 export function watchAccount(doc: Document) {
-  let touched = 0;
   let wait = 250;
   let next = 0;
   let checking = false;
-  for (const kind of ['pointerdown', 'keydown'])
-    doc.addEventListener(kind, event => { if (event.isTrusted) touched = Date.now(); }, true);
+  watchInput(doc);
   doc.addEventListener('click', event => {
     if (event.target instanceof Element && event.target.closest(signOut)) forgetOwner(doc);
   }, true);
   doc.defaultView?.addEventListener('pageshow', event => { if (event.persisted) forgetOwner(doc); });
   // Never open the menu over something the person is doing on the page.
-  const busy = () => doc.hidden || Date.now() - touched < 2000 ||
+  const busy = () => doc.hidden || Date.now() - input(doc).at < 2000 ||
     !!doc.activeElement?.matches('input,textarea,select,[contenteditable="true"]') ||
     Array.from(doc.querySelectorAll('[role="menu"],[role="dialog"],[role="alertdialog"]'))
       .some(node => drawn(node) && !node.closest(consent));
@@ -270,6 +365,7 @@ export function watchAccount(doc: Document) {
     checking = true;
     window.clearTimeout(next);
     try {
+      if (left?.label) await tidy(doc);
       const now = widget(doc);
       if (!now && proofs.get(doc)?.label) forgetOwner(doc);
       if (denial(doc) || !now) wait = 400;
