@@ -87,7 +87,8 @@ internal fun ProfileChooser(profiles: Profiles, busy: Boolean, unsaved: Boolean,
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
             Column(Modifier.padding(horizontal = Gutter, vertical = 24.dp)) {
                 Title("Choose a profile")
-                Note("The applet can’t tell which profile you used last. Each one keeps its own Spotify sign-in, and nothing opens until you choose.",
+                Note(if (profiles.ready.isEmpty()) "The applet can’t read the profiles kept on this phone. Nothing was changed, and nothing opens until you choose."
+                    else "The applet can’t tell which profile you used last. Each one keeps its own Spotify sign-in, and nothing opens until you choose.",
                     Modifier.padding(top = 8.dp))
             }
             for (index in profiles.ready)

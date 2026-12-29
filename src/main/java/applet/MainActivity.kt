@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Density
 import computer.nirvana.moksha.client.SessionSignal
 import computer.nirvana.moksha.runtime.*
 import computer.nirvana.moksha.sdk.Session
+import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
@@ -105,21 +106,27 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
         // The first read of a settings file waits for the disk.
         scope.launch {
-            withContext(Dispatchers.IO) { prefs.all; webView }
-            begin(root, savedInstanceState)
+            val traces = withContext(Dispatchers.IO) { webView; traces() }
+            begin(root, savedInstanceState, traces)
         }
     }
 
-    private suspend fun begin(root: FrameLayout, saved: Bundle?) {
-        profiles = Profiles.read(prefs.all)
-        val pending = if (prefs.contains("welcome")) prefs.getBoolean("welcome", false) else null
-        welcome = FirstVisit.pending(pending, !profiles.fresh)
-        if (welcome && pending == null) prefs.edit().putBoolean("welcome", true).apply()
-        theme = Theme.entries.firstOrNull { it.name == prefs.getString("appearance", null) } ?: Theme.Moksha
-        scale = prefs.getFloat("textScale", 1f)
-        shape = prefs.getString("layout", null)?.takeIf { it in layouts } ?: "List"
-        Motion.calm = prefs.getBoolean("still", false)
-        counted = prefs.getBoolean("plays", true)
+    /** Android reads a damaged file as an empty one, so the file itself says whether there was anything before. */
+    private fun traces(): Boolean {
+        val folder = File(applicationInfo.dataDir, "shared_prefs")
+        return listOf("profiles.xml", "profiles.xml.bak", "item-receipts.xml", "item-receipts.xml.bak").any { File(folder, it).exists() }
+    }
+
+    /** Nothing is written here. A note of the wrong kind counts as missing. */
+    private suspend fun begin(root: FrameLayout, saved: Bundle?, traces: Boolean) {
+        val notes = try { withContext(Dispatchers.IO) { prefs.all } } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
+        profiles = Profiles.read(notes.orEmpty(), traces || notes == null)
+        welcome = FirstVisit.pending(notes?.get("welcome") as? Boolean, !profiles.fresh)
+        theme = Theme.entries.firstOrNull { it.name == notes?.get("appearance") } ?: Theme.Moksha
+        scale = notes?.get("textScale") as? Float ?: 1f
+        shape = (notes?.get("layout") as? String)?.takeIf { it in layouts } ?: "List"
+        Motion.calm = notes?.get("still") as? Boolean ?: false
+        counted = notes?.get("plays") as? Boolean ?: true
         updateBars()
         val surface = foreground()
         surface.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -152,7 +159,8 @@ class MainActivity : ComponentActivity() {
         client.mount("main", playerHost, surface, theme.page.toArgb(),
             SiteOptions(protectedMedia = webView)) { }
         val own = active
-        val sound = Sound(client, scope, webView, prefs.getBoolean("mute-$own", false)) { prefs.edit().putBoolean("mute-$own", it).apply() }
+        val muted = prefs.all["mute-$own"].let { it != null && it != false }
+        val sound = Sound(client, scope, webView, muted) { prefs.edit().putBoolean("mute-$own", it).apply() }
         // Nothing is shown before the page is known to be silent.
         if (!sound.begin()) { loud = true; error("The page could not be silenced") }
         sound.lost = {
@@ -315,9 +323,10 @@ class MainActivity : ComponentActivity() {
         notes[key]?.let { check(Profiles.valid(it)); return it as String }
         check(index == 0 && Profiles.read(notes).fresh)
         val handle = Profiles.create()
-        if (!prefs.edit().putString(key, handle).commit()) {
+        // The sign-in and the choice of it are noted together, so a later launch never has to guess.
+        if (!prefs.edit().putString(key, handle).putInt("active", index).putInt("count", 1).putBoolean("welcome", true).commit()) {
             // commit updates the in-memory map even when the disk write fails.
-            prefs.edit().remove(key).commit()
+            prefs.edit().remove(key).remove("active").remove("count").remove("welcome").commit()
             error("Profile storage unavailable")
         }
         return handle
