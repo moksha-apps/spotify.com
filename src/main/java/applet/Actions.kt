@@ -227,6 +227,8 @@ internal class Actions(
     /** Opens the queue, for the message after something joins it. */
     var queue: () -> Unit = {}
     /** Offers Spotify's own page for a change the applet does not make: the item, the change, the item's name and the list it was chosen in. */
+    /** Takes a new name down before Spotify's page opens for it. */
+    var prepare: (Option) -> Unit = {}
     var elsewhere: (String, String, String, String?) -> Unit = { _, _, _, _ -> }
 
     val unresolved get() = changes.owner != null && changes.blocked && !changes.working && changes.message.isNotBlank()
@@ -322,6 +324,8 @@ internal class Actions(
             while (holds > 0 || changes.working) delay(100)
             if (claim != ticket) return@launch
             ask(null)
+            // Moving on costs the page its proof, which would close what this menu has just opened.
+            while (over.sheet != null || over.question != null) { delay(100); if (claim != ticket) return@launch }
             if (claim == ticket) subject = null
         }
     }
@@ -447,7 +451,7 @@ internal class Actions(
     }
 
     /** Spotify only offers a name change while its own edit form is open. */
-    fun rename(option: Option) = if (!option.on) elsewhere(option.path, option.label, option.title, null) else over.open(if ("display" in option.label) "Change your name" else "Rename playlist") {
+    fun rename(option: Option) = if (!option.on) prepare(option) else over.open(if ("display" in option.label) "Change your name" else "Rename playlist") {
         val who = remember { site.holder }
         var draft by remember { mutableStateOf(option.title) }
         val focus = remember { FocusRequester() }

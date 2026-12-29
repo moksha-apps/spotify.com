@@ -61,7 +61,7 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
 /** The mini player and the tabs. Settings hide both, and the queue keeps only the player. */
 @Composable private fun Below(app: App, door: PlayerDoor) {
     val path = app.trail.top?.path
-    val player = path !in setOf(SETTINGS, STORAGE, ABOUT)
+    val player = path !in setOf(SETTINGS, STORAGE, ABOUT, EDIT, ADD) && path?.startsWith(PREFS) != true
     val tabs = player && path != "/queue"
     val size = Motion.move<IntSize>()
     AnimatedVisibility(player, enter = expandVertically(size, Alignment.Top), exit = shrinkVertically(size, Alignment.Top)) {
@@ -181,6 +181,10 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
         place.path == SETTINGS -> SettingsScreen(app)
         place.path == STORAGE -> StorageScreen(app)
         place.path == ABOUT -> AboutScreen(app)
+        place.path == EDIT -> EditScreen(app)
+        place.path == ADD -> AddScreen(app)
+        place.path == BLEND -> BlendScreen(app)
+        place.path.startsWith(PREFS) -> PrefScreen(app, place)
         !place.public -> ListScreen(app, place)
         place.kind == "album" -> AlbumScreen(app, place)
         place.kind == "artist" -> ArtistScreen(app, place)

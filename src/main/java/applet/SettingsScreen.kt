@@ -38,6 +38,7 @@ internal fun accountSheet(app: App) = app.over.open("Your account") {
     if (site.profile.isNotEmpty()) MenuRow("See your profile", icon = Icon.Person, chevron = true) { go(site.profile, "Your profile") }
     if (app.member) {
         MenuRow("What’s new", icon = Icon.Bell, chevron = true) { go("/content-feed", "What’s new") }
+        MenuRow("Find people", icon = Icon.People, chevron = true) { over.close(); app.findPeople() }
         MenuRow("Recently played", icon = Icon.Clock, chevron = true) { go("/recently-played", "Recently played") }
     }
     MenuRow("Settings", icon = Icon.Settings, chevron = true, line = false) { go(SETTINGS, "Settings") }
@@ -58,11 +59,14 @@ private fun switch(app: App, index: Int?) = app.over.ask(if (index == null) "Add
 private val topics = listOf(
     Triple("Profile and account", Icon.Person, "Name, photo, followers, plan, password"),
     Triple("Privacy and social", Icon.Shield, "Listening activity, recent artists, blocked people"),
-    Triple("Playback", Icon.Play, "Autoplay, crossfade, explicit content"),
-    Triple("Audio quality", Icon.Volume, "Streaming quality, volume, equalizer"),
+    Triple("Playback", Icon.Play, "Moving covers"),
+    Triple("Audio quality", Icon.Volume, "Streaming quality, even volume"),
     Triple("Notifications", Icon.Bell, "New music, episodes, concerts"),
-    Triple("Language and display", Icon.Globe, "Language, what your library shows"),
+    Triple("Content", Icon.Hidden, "Explicit songs and episodes"),
+    Triple("Language", Icon.Globe, "What Spotify’s own pages are written in"),
 )
+/** These are chosen in the applet first. The rest open Spotify's page straight away. */
+private val prepared = mapOf("Playback" to "playback", "Audio quality" to "sound", "Content" to "content", "Language" to "language")
 private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.15f, "Largest" to 1.3f)
 
 @Composable internal fun SettingsScreen(app: App) = Page(app, "Settings") {
@@ -106,8 +110,11 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
     }
     if (account.isNotEmpty()) {
         if (!hidden) Group("On Spotify")
-        for ((name, icon, note) in account) MenuRow(name, icon = icon, note = note, trailing = { Glyph(Icon.Out, colors.muted, size = 18.dp) }) {
-            if (!app.member) app.needAccount("Log in to change this", "These settings belong to your Spotify account.")
+        for ((name, icon, note) in account) MenuRow(name, icon = icon, note = note, chevron = name in prepared,
+            trailing = if (name in prepared) null else ({ Glyph(Icon.Out, colors.muted, size = 18.dp) })) {
+            val own = prepared[name]
+            if (own != null) app.open(PREFS + own, name)
+            else if (!app.member) app.needAccount("Log in to change this", "These settings belong to your Spotify account.")
             else over.ask("Open $name on Spotify?", "Spotify keeps these on its own settings page. Opening it can pause what’s playing.", "Open Spotify") {
                 app.visit(if (name == "Profile and account" && app.site.profile.isNotEmpty()) app.site.profile else "/settings", name)
             }

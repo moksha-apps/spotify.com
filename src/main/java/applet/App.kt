@@ -57,6 +57,9 @@ internal class App(
     /** Where on its screen each opened place was last pressed, so its cover can travel from there. */
     val touched = mutableStateMapOf<String, String>()
     /** The cover being shown in full, with its title and artist. */
+    /** What is being prepared for a playlist, and the settings chosen to change on Spotify. */
+    var draft by mutableStateOf<Draft?>(null)
+    val plans = mutableStateMapOf<String, String>()
     var cover by mutableStateOf<Triple<String, String, String>?>(null)
     /** The page or row that was asked to play and has not started yet. */
     var starting by mutableStateOf<String?>(null); private set
@@ -71,6 +74,7 @@ internal class App(
     init {
         actions.queue = { open("/queue", "Queue") }
         actions.elsewhere = ::elsewhere
+        actions.prepare = ::prepareName
         site.needed = { trail.paths + listOfNotNull(actions.subject) }
         player.said = over::say
         player.pausing = { halt().also { if (it) stage.hold() } }
@@ -81,6 +85,8 @@ internal class App(
             over.answer()
             over.hush()
             cover = null
+            // A search moves Spotify's page too, and must not cost what was picked for it. It stays covered until the proof is back.
+            if (gone || site.checking || !site.moving) { draft = null; plans.clear() }
             // Whoever comes next must not hear what the one before them asked for.
             if ((gone || site.checking) && halt()) stage.hold()
             if (gone) {
@@ -118,7 +124,7 @@ internal class App(
 
     fun keep() = kept ?: Bundle().apply {
         putString("tab", trail.tab.name)
-        putStringArray("places", trail.stack.map { it.path }.toTypedArray())
+        putStringArray("places", trail.stack.map { it.path }.filter { it != EDIT && it != ADD }.toTypedArray())
         putString("owner", site.holder)
     }
 

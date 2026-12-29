@@ -53,7 +53,7 @@ import kotlinx.coroutines.delay
     }
 }
 
-/** Making things happens on Spotify, so each row says what opens and what is still up to the person. */
+/** Spotify makes these. Each one is prepared here first. */
 @Composable internal fun CreateScreen(app: App) {
     Column(Modifier.fillMaxSize()) {
         RootHeader("Create") { AccountButton(app) }
@@ -61,22 +61,11 @@ import kotlinx.coroutines.delay
             item {
                 Column {
                     if (!app.member) Text("Log in to make playlists. You can still search and look around.", Modifier.padding(Gutter), small())
-                    MenuRow("Playlist", icon = Icon.Note, note = "Collect songs and episodes", chevron = true) {
-                        make(app, "a playlist", "Choose Create, then Playlist. Spotify makes the list as soon as you do, and you can name it there.")
-                    }
-                    MenuRow("Blend", icon = Icon.People, note = "Mix your taste with a friend’s", chevron = true) {
-                        make(app, "a Blend", "Choose Create, then Blend. Check the invitation before you send it.")
-                    }
-                    MenuRow("Folder", icon = Icon.Folder, note = "Keep playlists together", chevron = true) {
-                        make(app, "a folder", "Choose Create, then Folder. Nothing is made until you choose it.")
-                    }
+                    MenuRow("Playlist", icon = Icon.Note, note = "Collect songs and episodes", chevron = true) { app.newPlaylist() }
+                    MenuRow("Blend", icon = Icon.People, note = "Mix your taste with a friend’s", chevron = true) { app.open(BLEND, "Blend") }
+                    MenuRow("Folder", icon = Icon.Folder, note = "Keep playlists together", chevron = true) { app.newFolder() }
                 }
             }
         }
     }
-}
-
-internal fun make(app: App, what: String, note: String) {
-    if (!app.member) app.needAccount("Log in to make $what", "Playlists and folders are kept in your Spotify library.")
-    else app.over.ask("Make $what on Spotify", "$note Opening Your Library there can pause what’s playing.", "Open Spotify") { app.visit("/collection", "Your Library") }
 }

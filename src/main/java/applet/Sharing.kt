@@ -37,9 +37,13 @@ internal fun App.share(path: String, title: String) = over.open("Share “$title
 
 private fun App.copy(text: String, done: String) {
     over.close()
+    if (clip(text)) over.say(done)
+}
+
+internal fun App.clip(text: String): Boolean {
     val board = host.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    try { board.setPrimaryClip(ClipData.newPlainText("Spotify", text)); over.say(done) }
-    catch (_: RuntimeException) { over.say("Couldn’t copy that") }
+    return try { board.setPrimaryClip(ClipData.newPlainText("Spotify", text)); true }
+    catch (_: RuntimeException) { over.say("Couldn’t copy that"); false }
 }
 
 @Composable internal fun ShareButton(kind: String, id: String, title: String, tint: Color = colors.ink) {

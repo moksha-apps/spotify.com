@@ -95,6 +95,9 @@ private val openToGuests = setOf("genre", "concerts")
                 Button("Followers", look = Look.Quiet, height = 44.dp) { app.open(place.path + "/followers", "Followers") }
                 Spacer(Modifier.weight(1f))
                 ShareButton("user", place.id, title)
+                if (app.site.profile.isNotEmpty() && place.path != app.site.profile) IconButton(Icon.More, "More for $title") {
+                    app.menu(Item(title, "user", place.path, art = art))
+                }
             }
         }
     }
@@ -103,14 +106,14 @@ private val openToGuests = setOf("genre", "concerts")
         icon = when (place.path) { "/collection/tracks" -> Icon.Heart; "/collection/episodes" -> Icon.Podcast; else -> null })
     val saved = app.actions.saved(place.path)
     val rename = app.actions.options.firstOrNull { it.rename }
+    val self = Item(title, place.kind, place.path, art = art, creator = first?.byline.orEmpty())
     Tools(Modifier.padding(start = 4.dp), {
         if (saved != null) SaveMark(saved, if (saved) "Remove $title" else "Save $title", colors.ink, colors.accent, 24.dp, true) { app.actions.toggle(place.path, saved) }
         ShareButton(place.kind, place.id, title)
-        if (rename != null) IconButton(Icon.Pencil, "Rename") { app.actions.rename(rename) }
+        if (rename != null) IconButton(Icon.Pencil, "Edit details") { if (rename.on) app.actions.rename(rename) else app.prepare(self, EDIT) }
         if (rows.isNotEmpty() && app.member) IconButton(Icon.Select, "Select several") { picked.on = true }
-        if (place.kind == "playlist") IconButton(Icon.More, "More for $title") {
-            app.menu(Item(title, place.kind, place.path, art = art, creator = first?.byline.orEmpty()))
-        }
+        if (place.kind == "playlist") IconButton(Icon.More, "More for $title") { app.menu(self) }
+        if (place.path == "/collection/tracks" && app.member) IconButton(Icon.More, "More for $title") { app.likedMenu() }
     }) {
         if (rows.isNotEmpty()) {
             val playing = app.player.sounding && rows.any { app.sounding(it.path) }

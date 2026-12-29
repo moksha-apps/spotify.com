@@ -53,15 +53,32 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
     if (item.unavailable) MenuRow("Not available here", icon = Icon.Info) { over.close(); app.open(item) }
     else if (from != "/queue" && (item.kind == "track" || item.kind == "episode" || item.kind == "chapter"))
         MenuRow("Play", icon = Icon.Play) { over.close(); play(from ?: item.path, item.path.takeIf { from != null }) }
-    for (option in options) MenuRow(option.label, icon = icon(option.label), trailing = if (option.on) null else outside) {
+    val copies = if (list?.startsWith("/playlist/") == true) site.page(list).rows.orEmpty().count { it.path == item.path } else 0
+    val mine = member && item.kind == "playlist" && (item.owned || options.any { it.rename } || site.page("/collection").rows.orEmpty().any { it.path == item.path && it.owned })
+    for (option in options) if (copies > 1 && option.label == "Remove from this playlist") MenuRow("Remove one copy", icon = Icon.Minus, trailing = outside) {
+        over.close(); removeCopy(item, list!!, copies)
+    } else if (!(mine && option.rename && !option.on)) MenuRow(option.label, icon = icon(option.label), trailing = if (option.on) null else outside) {
         if (option.rename && option.on) actions.rename(option) else { over.close(); actions.choose(option, list) }
     }
     if (member && item.kind in listable && (waited || options.isNotEmpty())) {
         MenuRow(ADD_TO_LIST, icon = Icon.Plus, trailing = outside) { over.close(); actions.elsewhere(item.path, ADD_TO_LIST, item.title, null) }
     }
+    if (mine) {
+        MenuRow("Edit details", icon = Icon.Pencil, chevron = true) { over.close(); prepare(item, EDIT) }
+        MenuRow("Add songs", icon = Icon.Plus, chevron = true) { over.close(); prepare(item, ADD) }
+        MenuRow("Move to folder", icon = Icon.Folder, chevron = true) { moveToFolder(item) }
+        MenuRow("Invite others", icon = Icon.People, trailing = outside) { invite(item) }
+        MenuRow("Delete", icon = Icon.Trash, danger = true, trailing = outside) { over.close(); deletePlaylist(item) }
+    }
+    if (member && item.kind == "folder") {
+        MenuRow("Rename", icon = Icon.Pencil, chevron = true) { renameFolder(item) }
+        MenuRow("Delete folder", icon = Icon.Trash, danger = true, trailing = outside) { over.close(); deleteFolder(item) }
+    }
+    if (member && item.kind == "user" && site.profile.isNotEmpty() && item.path != site.profile)
+        MenuRow("Block", icon = Icon.Block, danger = true, trailing = outside) { over.close(); block(item) }
     if (options.isEmpty() && member) {
         if (!waited) RowBones(3, 24.dp)
-        else if (item.kind !in listable) Text("Spotify offers no changes for this here. You can still use its own page.",
+        else if (item.kind !in listable && !mine && item.kind != "folder") Text("Spotify offers no changes for this here. You can still use its own page.",
             Modifier.padding(horizontal = Gutter, vertical = 12.dp), small())
     }
     if (!member) MenuRow("Log in to save this", icon = Icon.Person) { over.close(); host.login() }
@@ -77,6 +94,7 @@ internal fun App.menu(item: Item, from: String? = null, credits: List<Credit> = 
     if (item.albumLink.isNotEmpty() && collectionPath.matches(item.albumLink)) MenuRow("Go to album", icon = Icon.Disc) {
         over.close(); app.open(item.albumLink, item.album, item.art)
     }
+    if (item.kind == "track" && (credits.isNotEmpty() || item.creator.isNotEmpty())) MenuRow("Credits", icon = Icon.Info, chevron = true) { credits(item, credits) }
     if (shareable(item.path)) MenuRow("Share", icon = Icon.Share) { share(item.path, item.title) }
     MenuRow("See it on Spotify", icon = Icon.Out, line = false) { over.close(); visit(item.path, item.title) }
 }
