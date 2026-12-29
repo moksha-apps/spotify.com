@@ -31,7 +31,8 @@ import androidx.compose.ui.unit.dp
         exit = fadeOut(tween(Motion.STATE)) + if (still) ExitTransition.None else slideOutVertically(tween(Motion.SHEET_OUT, easing = Motion.Leave)) { it / 6 }) {
         Up(app.over, Layer.Protected)
         BackGesture(true, { if (!still && app.permit != null) pull.set(it) }, { pull.to(0f) }) { app.refuse() }
-        Column(Modifier.fillMaxSize().inert { app.permit == null }.graphicsLayer { val s = 1f - .08f * pull.value; scaleX = s; scaleY = s }
+        val front by rememberUpdatedState(LocalFront.current)
+        Column(Modifier.fillMaxSize().inert { app.permit == null || !front() }.graphicsLayer { val s = 1f - .08f * pull.value; scaleX = s; scaleY = s }
             .background(colors.page).pointerInput(Unit) { detectTapGestures { } }.semantics { paneTitle = "Allow protected audio" }) {
             Column(Modifier.weight(1f).statusBarsPadding()) {
                 PageHeader("", app::refuse, cross = true)

@@ -29,6 +29,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -360,15 +362,16 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     update: (String) -> Unit,
 ) {
     var active by remember { mutableStateOf(false) }
+    var met by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    if (auto) Summon(focus, { active }, settled)
+    if (auto) Summon(focus, { active }, { met }, settled) else SideEffect { met = false }
     val edge by animateColorAsState(if (active) colors.accent else colors.line, Motion.state(), label = "field")
     Row(modifier.fillMaxWidth().heightIn(min = 46.dp).background(colors.bar, colors.shape).border(1.dp, edge, colors.shape)
         .padding(start = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         if (icon != null) Glyph(icon, colors.muted, size = 20.dp)
         BasicTextField(value, { update(it.take(limit)) }, Modifier.weight(1f)
             .focusRequester(focus)
-            .onFocusChanged { active = it.isFocused; focused(it.isFocused) }
+            .onFocusChanged { active = it.isFocused; if (auto && active) met = true; focused(it.isFocused) }
             .semantics { contentDescription = hint }.padding(vertical = 12.dp),
             singleLine = true, textStyle = body(), cursorBrush = SolidColor(colors.accent),
             visualTransformation = if (covered) Blank else VisualTransformation.None,
@@ -385,24 +388,39 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
 private val Blank = VisualTransformation { TransformedText(AnnotatedString(" ".repeat(it.length)), OffsetMapping.Identity) }
 
 /**
- * Puts the cursor in a field and opens the keyboard. A field that is still arriving, or lies under something, loses a
- * request without a word, so this waits until it is drawn in front, looks whether it worked, and asks once more.
+ * Puts the cursor in a field and opens the keyboard, once for the choice that led here. A field that is still arriving
+ * loses a request without a word, so this waits a moment until it is in front, looks whether it worked, and asks once
+ * more. Anything that comes between ends it for good: another layer, another screen, another window, or a person who
+ * puts the cursor elsewhere. The keyboard never opens later over something else.
  */
-@Composable private fun Summon(focus: FocusRequester, active: () -> Boolean, settled: () -> Unit) {
+@Composable private fun Summon(focus: FocusRequester, active: () -> Boolean, met: () -> Boolean, settled: () -> Unit) {
     val front by rememberUpdatedState(LocalFront.current)
+    val chosen by rememberUpdatedState(LocalChosen.current)
+    val spent by rememberUpdatedState(settled)
     val window = LocalWindowInfo.current
     val keyboard = LocalSoftwareKeyboardController.current
+    fun ready() = front() && window.isWindowFocused
+    DisposableEffect(Unit) { onDispose { spent() } }
     LaunchedEffect(Unit) {
-        for (attempt in 1..2) {
-            snapshotFlow { front() && window.isWindowFocused }.first { it }
-            withFrameNanos { }
-            focus.requestFocus()
-            withFrameNanos { }
-            if (active()) { keyboard?.show(); break }
+        withTimeoutOrNull(ARRIVAL) { snapshotFlow { ready() }.first { it || !chosen() } }
+        val asking = launch {
+            for (attempt in 1..2) {
+                withFrameNanos { }
+                if (!ready() || met() && !active()) break
+                if (!active()) focus.requestFocus()
+                withFrameNanos { }
+                if (active() && ready()) { keyboard?.show(); break }
+            }
         }
-        settled()
+        val watch = launch { snapshotFlow { ready() }.first { !it }; asking.cancel() }
+        asking.join()
+        watch.cancel()
+        spent()
     }
 }
+
+/** The longest a field may take to come to the front before it has to be tapped, in milliseconds. */
+private const val ARRIVAL = 1500L
 
 @Composable internal fun FilterField(value: String, hint: String, update: (String) -> Unit) = Field(value, hint, update = update)
 

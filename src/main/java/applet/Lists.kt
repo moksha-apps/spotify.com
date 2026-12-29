@@ -165,7 +165,8 @@ internal fun LazyListScope.items(app: App, rows: List<Item>, layout: String, fro
         items(keyed(rows).chunked(columns), key = { it.first().first }, contentType = { "grid" }) { group ->
             val side = (with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } - Gutter * 2 - 12.dp * (columns - 1)) / columns
             Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
-                for ((_, item) in group) Card(app, item, Modifier.fillMaxWidth().aspectRatio(1f), side, Modifier.weight(1f), columns == 2)
+                // A press belongs to the card it began on, and ends when another one takes that place.
+                for ((name, item) in group) key(name) { Card(app, item, Modifier.fillMaxWidth().aspectRatio(1f), side, Modifier.weight(1f), columns == 2) }
                 repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
             }
         }

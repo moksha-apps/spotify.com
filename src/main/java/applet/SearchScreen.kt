@@ -66,12 +66,13 @@ private val topicPairs = topics.chunked(2)
     val opened = if (hidden) emptyList() else search.opened
     LazyColumn(Modifier.weight(1f)) {
         if (recent.isNotEmpty() || opened.isNotEmpty()) item("title") { SectionTitle("Recent searches", action = "Clear") { app.forgetSearches() } }
-        items(opened, key = { it.path }, contentType = { "opened" }) { item ->
+        items(opened, key = { "opened:" + it.path }, contentType = { "opened" }) { item ->
             ItemRow(app, item, null, glide(), note = listOf(named(if (item.book) "book" else item.kind), item.creator).filter { it.isNotBlank() }.distinct().joinToString(" · ")) {
                 IconButton(Icon.Close, "Remove ${item.title}", tint = colors.muted, size = 18.dp) { search.drop(item) }
             }
         }
-        items(recent, key = { it }) { term ->
+        // Anything can be searched for, also a word that names another row.
+        items(recent, key = { "recent:$it" }, contentType = { "recent" }) { term ->
             MenuRow(term, glide(), Icon.Clock, trailing = {
                 IconButton(Icon.Close, "Remove $term", tint = colors.muted, size = 18.dp) { search.forget(term) }
             }) { done(); search.submit(term) }
@@ -135,10 +136,10 @@ internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent 
             search.kind != SearchKind.All -> items(app, hits.map { it.item() }, "List", null)
             hits.isEmpty() -> Unit
             else -> {
-                item("top") { TopResult(app, hits.first().item()) }
+                item("top") { hits.first().item().let { key(it.path) { TopResult(app, it) } } }
                 for ((group, rows) in hits.drop(1).groupBy { it.group }) {
-                    item("t-$group") { SectionTitle(group, action = "See all", open = kindOf(group)?.let { { search.choose(it) } }) }
-                    items(rows.distinctBy { it.path }.take(5), key = { "$group${it.path}" }, contentType = { "row" }) { ItemRow(app, it.item(), null) }
+                    item("title:$group") { SectionTitle(group, action = "See all", open = kindOf(group)?.let { { search.choose(it) } }) }
+                    items(rows.distinctBy { it.path }.take(5), key = { "hit:$group${it.path}" }, contentType = { "row" }) { ItemRow(app, it.item(), null) }
                 }
             }
         }

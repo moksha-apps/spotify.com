@@ -148,8 +148,8 @@ internal fun App.moveToFolder(list: Item) = over.open("Move to folder") {
         over.fill("New folder", "", "The playlist moves into it. You finish this on Spotify’s own page.", "Create") { next(listOf("Choose Create folder and give it its name."), listOf(Copy(it))) }
     }
     if (folders.isNotEmpty() && term.isBlank()) RadioRow("No folder", chosen == "") { chosen = "" }
-    for (folder in folders) if (folder.title.contains(term.trim(), true)) RadioRow(folder.title, chosen == folder.path,
-        note = if (folders.count { it.title.equals(folder.title, true) } > 1) "Another folder has this name" else "") { chosen = folder.path }
+    for (folder in folders) if (folder.title.contains(term.trim(), true)) key(folder.path) { RadioRow(folder.title, chosen == folder.path,
+        note = if (folders.count { it.title.equals(folder.title, true) } > 1) "Another folder has this name" else "") { chosen = folder.path } }
     if (folders.isEmpty()) Text("No folder is loaded here. Spotify’s own menu lists all of them.", Modifier.padding(Gutter), small())
     val folder = folders.firstOrNull { it.path == chosen }
     Column(Modifier.padding(Gutter)) {

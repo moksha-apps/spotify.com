@@ -65,8 +65,8 @@ private fun matches(item: Item, choice: String) = when (choice) {
                     // enlarges big text less than small, and Text keeps line height in step with the letters.
                     val line = small().run { with(LocalDensity.current) { fontSize.toDp() } * (lineHeight.value / fontSize.value) }
                     val tall = maxOf(56.dp, line * 2 + 13.dp)
-                    for (pair in quick.chunked(across)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (item in pair) QuickPick(app, item, Modifier.weight(1f).heightIn(min = tall))
+                    for (pair in keyed(quick).chunked(across)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((name, item) in pair) key(name) { QuickPick(app, item, Modifier.weight(1f).heightIn(min = tall)) }
                         if (pair.size < across) Spacer(Modifier.weight(1f))
                     }
                 }

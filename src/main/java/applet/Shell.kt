@@ -100,16 +100,16 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
     else Column(Modifier.fillMaxWidth().onSizeChanged { tall = it.height }, content = content)
 }
 
-/** The mini player and the tabs. Settings hide both, and the queue keeps only the player. */
+/** The mini player and the tabs. Settings hide both, and the queue keeps only the player. On their way out they do nothing. */
 @Composable private fun ColumnScope.Below(app: App, door: PlayerDoor) {
     val path = app.trail.top?.path
     val player = path !in setOf(SETTINGS, STORAGE, ABOUT, EDIT, ADD) && path?.startsWith(PREFS) != true
     val tabs = player && path != "/queue"
     val size = Motion.move<IntSize>()
     AnimatedVisibility(player, enter = expandVertically(size, Alignment.Top), exit = shrinkVertically(size, Alignment.Top)) {
-        MiniPlayer(app.player, door, app.host.visited, app.playerActions(door::raise, door::lower))
+        Column(Modifier.fillMaxWidth().inert { !player }) { MiniPlayer(app.player, door, app.host.visited, app.playerActions(door::raise, door::lower)) }
     }
-    AnimatedVisibility(tabs, enter = expandVertically(size, Alignment.Top), exit = shrinkVertically(size, Alignment.Top)) { TabBar(app) }
+    AnimatedVisibility(tabs, enter = expandVertically(size, Alignment.Top), exit = shrinkVertically(size, Alignment.Top)) { Column(Modifier.fillMaxWidth().inert { !tabs }) { TabBar(app) } }
     val floor by animateColorAsState(if (tabs) colors.bar else if (player) Night.page else colors.page, Motion.state(), label = "floor")
     Spacer(Modifier.fillMaxWidth().background(floor).windowInsetsBottomHeight(WindowInsets.navigationBars))
 }
@@ -246,7 +246,8 @@ private fun Trail.near(): List<Scene> {
             }
             val shown by rememberUpdatedState(scene in seen)
             val open by rememberUpdatedState(front)
-            CompositionLocalProvider(LocalMorph provides morph, LocalFront provides remember { { open() && scene == trail.scene() } }) {
+            CompositionLocalProvider(LocalMorph provides morph, LocalChosen provides remember { { scene == trail.scene() } },
+                LocalFront provides remember { { open() && scene == trail.scene() } }) {
                 // The view behind is already the page's colour. A screen paints its own only while it moves over another.
                 val page = colors.page
                 Box(Modifier.zIndex(scene.order.toFloat()).layout { content, room ->

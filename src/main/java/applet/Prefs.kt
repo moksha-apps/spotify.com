@@ -51,9 +51,9 @@ private val elsewhere = mapOf(
                 if (prefs.size > 1 || pref.name != title) Label(pref.name, Modifier.padding(start = Gutter, top = 18.dp, bottom = 4.dp))
                 if (pref.note.isNotEmpty()) Text(pref.note, Modifier.padding(horizontal = Gutter, vertical = 2.dp), small())
                 val shown = pref.options.filter { it.contains(term.trim(), true) }
-                for (option in shown) RadioRow(option, chosen[pref.name] == option) {
+                for (option in shown) key(option) { RadioRow(option, chosen[pref.name] == option) {
                     if (chosen[pref.name] == option) chosen.remove(pref.name) else chosen[pref.name] = option
-                }
+                } }
                 if (shown.isEmpty()) Text("No language matches “${term.trim()}”.", Modifier.padding(Gutter), small())
             }
             elsewhere[key]?.let { Text(it, Modifier.padding(horizontal = Gutter, vertical = 18.dp), small()) }

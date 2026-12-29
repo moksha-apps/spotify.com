@@ -10,6 +10,9 @@ import androidx.compose.ui.platform.LocalContext
 /** Tells whether nothing lies over the layer this is read in. Only that layer answers Back or takes the keyboard. */
 internal val LocalFront = staticCompositionLocalOf<() -> Boolean> { { true } }
 
+/** Whether the screen this is part of is still the one the person chose. False as soon as they leave it. */
+internal val LocalChosen = staticCompositionLocalOf<() -> Boolean> { { true } }
+
 /** Handles Back while [enabled] and in front. The newest one on screen wins. */
 @Composable internal fun BackHandler(enabled: Boolean = true, back: () -> Unit) = BackGesture(enabled, {}, {}, back = back)
 

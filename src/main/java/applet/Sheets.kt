@@ -127,6 +127,7 @@ internal enum class Layer { Pages, Player, Cover, Protected, Sheet, Question }
  */
 internal fun Modifier.inert(gone: () -> Boolean) = composed {
     val focus = LocalFocusManager.current
+    val gone by rememberUpdatedState(gone)
     val inside = remember { booleanArrayOf(false) }
     val out = gone()
     LaunchedEffect(out) { if (out && inside[0]) focus.clearFocus(true) }
@@ -185,7 +186,9 @@ internal fun Modifier.taken(tell: (Boolean) -> Unit) = pointerInput(Unit) {
         override suspend fun onPreFling(available: Velocity): Velocity =
             if (away.value > 0f) { release(available.y); available } else Velocity.Zero
     } }
-    key(sheet) { Box(Modifier.fillMaxSize().inert { !live() }) {
+    // Something can also be asked over it, and then it only shows.
+    val front by rememberUpdatedState(LocalFront.current)
+    key(sheet) { Box(Modifier.fillMaxSize().inert { !live() || !front() }) {
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * (1f - away.value)) }
             .pointerInput(Unit) { detectTapGestures { close() } }
             .semantics { contentDescription = "Close"; role = Role.Button; onClick { close(); true } })
