@@ -58,6 +58,8 @@ internal class Place(val path: String, title: String = "", art: String = "", byl
     var desktop = false
     /** The artist page lists every loaded release instead of a shelf of them. */
     var every by mutableStateOf(false)
+    /** The shelf of the artist page that has the screen to itself. Empty for none. */
+    var part by mutableStateOf("")
     /** The one kind of release the artist page lists. Empty means all. */
     var release by mutableStateOf("")
     /** The artist page shows all its popular songs, not only the first five. */

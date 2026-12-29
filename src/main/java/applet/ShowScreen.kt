@@ -66,8 +66,10 @@ private const val UNPLAYED = "Oldest first, unplayed"
                     if (!show?.rating.isNullOrBlank()) Row(Modifier.press("Rate this") { app.rate(place) }.heightIn(min = 48.dp).padding(horizontal = Gutter), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                         Glyph(Icon.StarFull, colors.accent, size = 18.dp); Text(show.rating, style = small(colors.ink))
                     }
-                    if (!show?.description.isNullOrBlank()) Column(Modifier.padding(horizontal = Gutter, vertical = 6.dp)) { More(show.description, 3) }
-                    show?.links?.let { OutsideRows(app, it) }
+                    if (!show?.description.isNullOrBlank()) Column(Modifier.padding(horizontal = Gutter, vertical = 6.dp)) {
+                        Text(show.description, style = body(colors.muted), maxLines = 3)
+                        Link(if (author) "About this author" else if (place.book) "About this book" else "About this show") { app.about(show) }
+                    } else show?.links?.let { OutsideRows(app, it) }
                     if (book?.sample?.isNotEmpty() == true) Column(Modifier.padding(horizontal = Gutter, vertical = 10.dp)
                         .fillMaxWidth().background(colors.tile, colors.shape).padding(horizontal = 14.dp, vertical = 12.dp)) {
                         Text("Spotify lists a ${book.sample}. The full book may not be in your plan.", style = body())
@@ -107,6 +109,12 @@ private const val UNPLAYED = "Oldest first, unplayed"
             }
         }
     }
+}
+
+/** The whole description, and the sites it names. */
+internal fun App.about(show: Show) = over.open("About") {
+    Text(show.description, Modifier.padding(Gutter), body())
+    OutsideRows(this@about, show.links)
 }
 
 /** An episode in its own podcast, with what it is about. The podcast's cover is already on the page. */

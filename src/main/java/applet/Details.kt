@@ -146,6 +146,8 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
     val look = remember(place) { ListView().apply { layout = "Grid" } }
     // A picture appears only once Spotify's own page has shown one for this person.
     val art = place.art.ifBlank { app.site.page(path).rows?.firstOrNull()?.cover.orEmpty() }
+    val whole = artist?.let { when (place.part) { APPEARS -> it.appearances; RELATED -> it.related; else -> null } }
+    if (whole != null) return Whole(app, place, whole)
     val listeners = artist?.listeners.orEmpty().let { if (it.isEmpty()) "" else "$it monthly listeners" }
     Column(Modifier.fillMaxSize()) {
         ScrollHeader(scroll, place.title, { app.back() }, always = art.isEmpty())
@@ -215,8 +217,8 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
                 }
             }
             if (artist.links.isNotEmpty()) item("links") { Column(Modifier.padding(top = 12.dp)) { OutsideRows(app, artist.links) } }
-            shelf(app, "Appears on", artist.appearances)
-            shelf(app, "Fans also like", artist.related)
+            shelf(app, APPEARS, artist.appearances) { place.part = APPEARS }
+            shelf(app, RELATED, artist.related) { place.part = RELATED }
             if (artist.popular.isEmpty() && artist.albums.isEmpty()) item("none") {
                 Empty("Nothing listed here", "Spotify’s page for this artist showed no songs or releases.", action = "See it on Spotify") { app.visit(path) }
             }
@@ -229,11 +231,27 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
     for (link in links) MenuRow(link.title.takeUnless { "://" in it } ?: link.host, icon = Icon.Globe, note = if ("://" in link.title) "" else link.host, trailing = { Glyph(Icon.Out, colors.muted, size = 16.dp) }) { app.host.outside(link) }
 }
 
-private fun LazyListScope.shelf(app: App, title: String, rows: List<Hit>) {
+private const val APPEARS = "Appears on"
+private const val RELATED = "Fans also like"
+
+/** One shelf of an artist's page as a page of its own. Back returns to the artist, where they were. */
+@Composable private fun Whole(app: App, place: Place, rows: List<Hit>) {
+    fun leave() { place.part = "" }
+    BackHandler(true, ::leave)
+    Column(Modifier.fillMaxSize()) {
+        PageHeader(place.part, ::leave, place.title)
+        val items = remember(rows) { rows.map { it.item() } }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+            items(app, items, if (place.part == RELATED) "Small grid" else "Grid", null)
+        }
+    }
+}
+
+private fun LazyListScope.shelf(app: App, title: String, rows: List<Hit>, open: () -> Unit) {
     if (rows.isEmpty()) return
     item(title) {
         Column {
-            SectionTitle(title)
+            SectionTitle(title, open = open.takeIf { rows.size > 2 })
             LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(rows, key = { it.id }) { Card(app, it.item(), if (it.type == "artist") 116.dp else 144.dp, note = false) }
             }
