@@ -3,9 +3,12 @@ package applet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -29,22 +32,31 @@ private val openToGuests = setOf("genre", "concerts")
     val locked = !app.member && site.account != Account.Checking && place.kind !in openToGuests
     LaunchedEffect(site.lapsed) { if (site.lapsed) picked.clear() }
     if (picked.on) BackHandler(true, picked::clear)
+    // A search inside a playlist has the screen to itself, with only the name above it.
+    val seeking = playable && view.searching
+    fun stopSeeking() { view.searching = false; view.term = ""; view.scroll.requestScrollToItem(0) }
+    if (seeking) BackHandler(true, ::stopSeeking)
     Column(Modifier.fillMaxSize()) {
         val plain = !playable && !person
         ScrollHeader(view.scroll, if (picked.on) "${picked.paths.size} selected" else title,
-            { if (picked.on) picked.clear() else app.back() }, always = picked.on || plain, cross = picked.on) {
-            if (!rows.isNullOrEmpty() && !picked.on) IconButton(Icon.Search, "Find in this list", chosen = view.searching) {
+            { if (picked.on) picked.clear() else if (seeking) stopSeeking() else app.back() }, always = picked.on || plain || seeking, cross = picked.on) {
+            if (!rows.isNullOrEmpty() && !picked.on && !seeking) IconButton(Icon.Search, "Find in this list", chosen = view.searching) {
                 view.searching = !view.searching; view.term = ""
+                if (playable) { view.kind = ""; view.scroll.requestScrollToItem(0) }
             }
         }
         if (locked) return@Column Empty("Log in to open this", "Spotify shows this list to signed-in listeners.",
             action = "Log in", second = "See it on Spotify", other = { app.visit(path) }) { app.host.login() }
-        if (view.searching) Field(view.term, "Name, artist or album", Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { view.term = it }
+        if (view.searching) {
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { if (view.term.isEmpty()) focus.requestFocus() }
+            Field(view.term, "Name, artist or album", Modifier.padding(horizontal = Gutter, vertical = 8.dp), focus = focus) { view.term = it }
+        }
         val all = rows.orEmpty()
         val shown = remember(all, view.term, view.kind, view.order, view.place, view.date) { arrange(all, view) }
         LazyColumn(Modifier.weight(1f), state = view.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
-            if (!plain) item("head") { ListHead(app, place, title, if (veiled) "" else place.art, page.byline, first, all, picked, person, playable) }
-            if (first != null) item("tools") {
+            if (!plain && !seeking) item("head") { ListHead(app, place, title, if (veiled) "" else place.art, page.byline, first, all, picked, person, rows != null && all.isEmpty()) }
+            if (first != null && !seeking) item("tools") {
                 Column {
                     if (first.kind == "concert") ConcertTools(app, all, view)
                     if (path == "/content-feed") Note("The latest from artists, podcasts and shows you follow.", Modifier.padding(horizontal = Gutter, vertical = 8.dp))
@@ -56,23 +68,21 @@ private val openToGuests = setOf("genre", "concerts")
                 }
             }
             val now = shown.indexOfFirst { app.sounding(it.path) || it.current }
-            if (now > 8 && playable) item("now") {
+            if (now > 8 && playable && !seeking) item("now") {
                 Box(Modifier.padding(horizontal = Gutter)) { Link("Show what’s playing") { view.scroll.requestScrollToItem(now + 2) } }
             }
             items(app, shown, if (playable) "List" else view.layout, path.takeIf { playable }, picked, dated = playable && view.order == "Recently added")
             if (rows == null) item("wait") { Waiting(app, path) }
             else if (all.isEmpty()) item("bare") {
-                val (head, note, find) = when {
-                    path == "/collection/tracks" -> Triple("Songs you like go here", "Open a song’s menu to like it.", "Find songs")
-                    path == "/collection/episodes" -> Triple("Save episodes for later", "Open an episode’s menu to save it.", "Find podcasts")
-                    place.kind == "folder" -> Triple("This folder is empty", "Move playlists here from their menu.", "Go to library")
-                    else -> Triple("Nothing in here yet", "Find a song or an episode, open its menu and add it to this playlist.", "Find something to add")
-                }
-                Empty(head, note, art = "chill", action = find, second = "See it on Spotify", other = { app.visit(path) }) { app.choose(if (place.kind == "folder") Tab.Library else Tab.Search) }
+                if (path in shared) return@item if (path == "/collection/tracks")
+                    Empty("Songs you like go here", "Open a song’s menu to like it.", art = "", action = "Find songs") { app.choose(Tab.Search) }
+                else Empty("Save episodes for later", "Open an episode’s menu to save it.", art = "", action = "Find podcasts") { app.podcasts() }
+                if (place.kind == "folder") return@item Empty("This folder is empty", "Move playlists here from their menu.", art = "sleep", action = "Make a playlist") { app.newPlaylist() }
+                Empty("Nothing in here yet", "Find a song or an episode, open its menu and add it to this playlist.", art = "chill", action = "Find something to add",
+                    second = "See it on Spotify", other = { app.visit(path) }) { app.choose(Tab.Search) }
             }
             else if (shown.isEmpty() && view.term.isNotBlank() && place.kind == "playlist" && app.owns(path)) item("absent") {
-                Empty("Not in this playlist", "No loaded song has that name. You can look in all of Spotify and add it.", action = "Add songs",
-                    second = "Clear search", other = { view.term = "" }) { app.prepare(Item(title, "playlist", path, art = place.art), ADD) }
+                Empty("Not in this playlist", "Look in all of Spotify and add it.", Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), action = "Add songs") { app.prepare(Item(title, "playlist", path, art = place.art), ADD) }
             }
             else if (shown.isEmpty()) item("none") {
                 Empty("Nothing matches", "No loaded item fits this search or filter.", action = "Clear filters") {
@@ -84,7 +94,7 @@ private val openToGuests = setOf("genre", "concerts")
     }
 }
 
-@Composable private fun ListHead(app: App, place: Place, title: String, known: String, maker: String, first: Item?, rows: List<Item>, picked: Picked, person: Boolean, playable: Boolean) {
+@Composable private fun ListHead(app: App, place: Place, title: String, known: String, maker: String, first: Item?, rows: List<Item>, picked: Picked, person: Boolean, bare: Boolean) {
     val art = first?.cover?.ifBlank { null } ?: known
     if (person) return Column(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 14.dp)) {
         Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
@@ -109,9 +119,11 @@ private val openToGuests = setOf("genre", "concerts")
             }
         }
     }
-    val kind = if (place.kind == "playlist") "Playlist" else "Your library"
-    CollectionHead(title, first?.byline ?: maker, first?.details.orEmpty(), art, kind, place.path,
+    val own = place.path in shared
+    CollectionHead(title, (first?.byline ?: maker).ifEmpty { if (own && app.site.owner != null) app.account else "" },
+        if (bare) (if (place.path == "/collection/episodes") "0 episodes" else "0 songs") else first?.details.orEmpty(), art, "Playlist", place.path,
         icon = when (place.path) { "/collection/tracks" -> Icon.Heart; "/collection/episodes" -> Icon.Podcast; else -> null })
+    if (bare && own) return
     val saved = app.actions.saved(place.path)
     val self = Item(title, place.kind, place.path, art = art, creator = first?.byline.orEmpty())
     Tools(Modifier.padding(start = 4.dp), {

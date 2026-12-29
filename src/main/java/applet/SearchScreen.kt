@@ -3,6 +3,8 @@ package applet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,20 +63,18 @@ private val topics = listOf("Music", "Podcasts", "Audiobooks", "New releases", "
                 IconButton(Icon.Close, "Remove $term", tint = colors.muted, size = 18.dp) { search.forget(term) }
             }) { done(); search.submit(term) }
         }
-        item("note") {
-            Column {
-                if (recent.isEmpty() && opened.isEmpty()) Empty("Find what you love",
-                    "Search for songs, artists, podcasts, books and people. Recent searches stay until you leave the applet.", art = "podcast")
-                SwitchRow("Suggest while I type", search.suggest, "Sends each pause in your typing to Spotify.") { on ->
-                    if (!on) search.suggest = false
-                    else app.over.ask("Suggest while you type?", "Spotify receives what you’ve typed each time you pause, before you press Search.", "Turn on") { search.suggest = true }
-                }
+        if (search.query.isNotEmpty()) item("suggest") {
+            SwitchRow("Suggest while I type", search.suggest, "Sends each pause in your typing to Spotify.") { on ->
+                if (!on) search.suggest = false
+                else app.over.ask("Suggest while you type?", "Spotify receives what you’ve typed each time you pause, before you press Search.", "Turn on") { search.suggest = true }
             }
+        } else if (recent.isEmpty() && opened.isEmpty()) item("none") {
+            Empty("Find what you love", "Search for songs, artists, podcasts, books and people.", Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), "podcast")
         }
     }
 }
 
-internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent searches?", "This list is only on this phone.", "Clear") {
+internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent searches?", "This can’t be undone.", "Clear") {
     search.forget()
     done()
     over.say("Recent searches cleared")

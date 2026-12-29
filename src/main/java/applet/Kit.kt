@@ -384,14 +384,14 @@ internal enum class Look { Primary, Outline, Danger, Quiet }
     }
 }
 
-/** Nothing here, or nothing yet. [art] picks one of the drawn motifs by name. */
+/** Nothing here, or nothing yet. [art] picks one of the drawn motifs by name, or none when empty. */
 @Composable internal fun Empty(
     title: String, note: String, modifier: Modifier = Modifier, art: String = "focus", action: String = "",
     second: String = "", other: () -> Unit = {}, act: () -> Unit = {},
 ) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 36.dp)) {
-        Box(Modifier.size(120.dp).clip(colors.shape)) { CategoryArt(art, 0, Modifier.matchParentSize()) }
-        Title(title, Modifier.padding(top = 22.dp))
+    Column(modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 36.dp), Arrangement.Center) {
+        if (art.isNotEmpty()) Box(Modifier.padding(bottom = 22.dp).size(120.dp).clip(colors.shape)) { CategoryArt(art, 0, Modifier.matchParentSize()) }
+        Title(title)
         Note(note, Modifier.padding(top = 8.dp))
         if (action.isNotEmpty()) Button(action, Modifier.padding(top = 20.dp), action = act)
         if (second.isNotEmpty()) Button(second, Modifier.padding(top = 6.dp), Look.Quiet, action = other)
