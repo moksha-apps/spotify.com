@@ -538,7 +538,9 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             when {
                 account == Account.Checking -> return
                 account != Account.Member -> stage.alone { stage.slide(path) || stage.load(path) }
-                path == "/collection" -> if (force) catalog.travel(catalog.at, true) else true
+                // The library stands beside every page, so a fixed one brings it back. The page may stand at a search now, and
+                // those words go nowhere again by themselves.
+                path == "/collection" -> if (force) catalog.travel("/", true, anew = true) else true
                 !force && catalog.at == path && page.rows != null -> true
                 // The page opens at Home by itself. Sending it there would only cost it the proof it has just given.
                 !again && path == "/" && catalog.fresh -> true

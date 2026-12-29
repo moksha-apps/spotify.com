@@ -278,16 +278,22 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
      */
     private fun written(path: String) = if (path.startsWith("/track/") && '?' !in path) "$path?autoplay_ok=1" else path
 
-    /** Takes the page to one of the person's own lists. Whatever was loading there gives way. */
-    suspend fun travel(path: String, again: Boolean): Boolean {
+    /**
+     * Takes the page to one of the person's own lists. Whatever was loading there gives way. [again] loads a page that
+     * already stands there once more, and [anew] loads it wherever the page stands. A search has its own way in, which
+     * asks for a proof, so its address is refused here.
+     */
+    suspend fun travel(path: String, again: Boolean, anew: Boolean = false): Boolean {
+        if (path.startsWith("/search/")) return false
         release()
         trip?.cancel()
         val going = scope.async {
             mount()
-            if (again && at == path) {
+            if (anew || again && at == path) {
                 movedSince = true
                 movedAt = SystemClock.uptimeMillis()
                 check(session.loadPath("browse", written(address(path))))
+                at = path
             } else { load(address(path), true); at = path }
             true
         }
