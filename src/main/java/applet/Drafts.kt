@@ -263,17 +263,15 @@ internal fun App.prepare(list: Item, screen: String) {
     val asked = place.asked
     DisposableEffect(place) {
         val before = search.kind
-        // Back after the account was checked, or from another screen. Its results went with it.
-        if (place.asked.isNotEmpty()) search.submit(place.asked, SearchKind.Songs)
         onDispose { if (place.asked.isNotEmpty()) { search.clear(); search.choose(before) } }
     }
     val here = site.page(draft.path).rows.orEmpty()
     val present = remember(here) { here.mapTo(HashSet()) { it.path } }
     fun known(path: String) = site.page(path).rows.orEmpty().filter { (it.kind == "track" || it.kind == "episode") && !it.unavailable }.distinctBy { it.path }.take(30)
-    fun ask() { if (term.isNotBlank()) { place.asked = term.trim(); search.submit(place.asked, SearchKind.Songs) } }
+    fun ask(words: String = term) { if (words.isNotBlank()) { place.asked = words.trim(); search.submit(place.asked, SearchKind.Songs) } }
     Column(Modifier.fillMaxSize().imePadding()) {
         PageHeader(if (hidden) "Add songs" else "Add to ${draft.title}", { app.back() }, cross = true)
-        Field(term, "Songs or episodes", Modifier.padding(horizontal = Gutter, vertical = 8.dp), limit = 80, submit = ::ask, covered = hidden) { place.term = it; if (it.isEmpty()) place.asked = "" }
+        Field(term, "Songs or episodes", Modifier.padding(horizontal = Gutter, vertical = 8.dp), limit = 80, submit = { ask() }, covered = hidden) { place.term = it; if (it.isEmpty()) place.asked = "" }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
             fun rows(name: String, list: List<Item>) = items(list, key = { name + it.path }, contentType = { "row" }) { item ->
                 val on = draft.picks.any { it.path == item.path }
@@ -284,6 +282,8 @@ internal fun App.prepare(list: Item, screen: String) {
             }
             if (hidden) item("hidden") { RowBones(6) }
             else if (asked.isNotEmpty()) when {
+                // Back from another screen. The results are gone, and looking again is up to the person.
+                search.asked != asked -> item("again") { Empty("Look for “$asked” again?", "Its results went when you left this screen. What you picked is still here.", action = "Search again") { ask(asked) } }
                 search.loading && search.hits.isEmpty() -> item("wait") { RowBones(6) }
                 search.failed -> item("failed") { Empty("Search didn’t load", "Spotify’s results didn’t arrive. What you picked is still here.", action = "Try again") { search.retry() } }
                 search.none -> item("none") { Empty("Nothing for “$asked”", "Check the spelling, or try fewer words.") }

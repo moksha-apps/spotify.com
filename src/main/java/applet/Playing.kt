@@ -81,20 +81,22 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     var replaced = false; private set
     /** Goes up whenever this page may have moved, so that what was checked before counts no more. */
     var seat = 0; private set
+    /** Goes up whenever this page loses its proof or gives another one. */
+    var proofs by mutableIntStateOf(0); private set
 
     /**
      * Replaces the page, which is the only way anything here does. What played or was pressed ends with the
      * old document. True only once a new one stands at [path], silent. A [press] that needs the new page
-     * keeps its place and nothing else.
+     * keeps its place and nothing else. [allowed] is asked right before the page is sent anywhere.
      */
-    suspend fun load(path: String, press: Sound.Press? = null): Boolean {
+    suspend fun load(path: String, press: Sound.Press? = null, allowed: suspend () -> Boolean = { true }): Boolean {
         replaced = false
         if (used && !spare()) return false
         if (!(if (press != null) press.hush() else sound.quiet())) return false
         val old = where(path)?.optString("page").orEmpty()
         val since = System.currentTimeMillis()
         // Asking the person and the page took a while, and the press can be over.
-        if (press?.live == false) return false
+        if (press?.live == false || !allowed()) return false
         if (!client.loadPath("main", path)) return false
         fresh("")
         // Asking to go somewhere is not being there. Only another document proves it.
@@ -131,10 +133,11 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         return where(path)?.let { it.optBoolean("there") && it.optString("page") == before } == true
     }
 
-    /** Stays in the same document, so whatever is playing carries on. */
-    suspend fun slide(path: String): Boolean {
+    /** Stays in the same document, so whatever is playing carries on. [allowed] is asked before each try. */
+    suspend fun slide(path: String, allowed: suspend () -> Boolean = { true }): Boolean {
         seat++
         repeat(3) {
+            if (!allowed()) return false
             val there = client.openPath("main", path)
             if (there) { at = path; if (owner == null) round++; return true }
             // Moving away can cost the page its proof just as this is asked.
@@ -171,6 +174,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         client.onSignal { event ->
             if (event is SessionSignal.Account && event.context == "main") {
                 // Also after its own moves, what this page reports counts as nobody's until it names the account again.
+                if (if (event.verified) epoch != null && event.epoch != epoch else epoch != null) proofs++
                 if (!event.verified) { apart(); sound.lapse() }
                 else if (event.epoch != epoch) {
                     // A proof that comes without a loss before it has to name the same account.

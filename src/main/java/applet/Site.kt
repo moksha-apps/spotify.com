@@ -54,6 +54,9 @@ internal class ListView {
     fun forget() { term = ""; place = ""; date = ""; kind = ""; mine = ""; unseek() }
 }
 
+/** Whose proof something was asked for under, nobody's for a guest. Each loss or change of a proof makes the next one another. */
+internal data class Pass(val owner: String?, val seal: Int, val player: Int)
+
 /**
  * Who is signed in and what their lists hold. All of it comes from the page beside the player, which
  * proves the account in Spotify's own account menu, so reading a list never disturbs what plays.
@@ -90,6 +93,15 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     val owner get() = held.takeUnless { covered }
     /** Whose lists these are, also while their page is closed and they are out of sight. */
     val holder get() = held.takeUnless { check == Check.Lists }
+    /** Goes up whenever a proof ends or an account begins, so what was asked for before counts no more. */
+    private var seal by mutableIntStateOf(0)
+    /** The proof that holds right now. Null while nobody has said who is here, or the pages don't agree. */
+    val pass: Pass? get() = when {
+        clash -> null
+        held != null -> owner?.let { Pass(it, seal, stage.proofs) }
+        guest -> Pass(null, seal, stage.proofs)
+        else -> null
+    }
     /** Who was signed in when last asked, also while that is being checked again. */
     val tenant get() = held
     /** Spotify said that nobody is signed in. Until it has said anything, this is not known. */
@@ -179,6 +191,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     }
 
     private fun veil() {
+        seal++
         lapsed = true
         veiled = true
         park()
@@ -188,6 +201,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private fun park() = views.values.forEach { it.park(); it.eager = false }
 
     private fun adopt() {
+        seal++
         if (met) views.values.forEach { it.forget() }
         adopted(met)
         met = false
@@ -251,6 +265,19 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         }
     }
 
+    /**
+     * Whether [given] has held without a break until now, and the page that is about to be sent somewhere names the
+     * same account. That is the page that plays with [player], and also when the other one is closed for good.
+     */
+    suspend fun honors(given: Pass, player: Boolean = false): Boolean {
+        val main = player || shut
+        fun same() = pass.let { it != null && it.owner == given.owner && it.seal == given.seal && (!main || it.player == given.player) }
+        if (!same()) return false
+        val name = try { withTimeoutOrNull(2_000) { client.accountScope(if (main) "main" else "browse") ?: "" } }
+            catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
+        return name == given.owner.orEmpty() && same()
+    }
+
     /** Whether the page that searches says right now that nobody is signed in, and no page names anyone. */
     suspend fun nobody(): Boolean {
         val before = round
@@ -274,6 +301,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         disputed = false
         move?.cancel()
         tenure++
+        seal++
         met = true
         doubted = false
         left(true)
@@ -301,6 +329,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     }
 
     private fun deny() {
+        seal++
         move?.cancel()
         wanted = null
         park()
@@ -347,6 +376,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     /** Two accounts are open at once. Nothing shows or plays until the person settles it. */
     fun conflict() {
         clash = true
+        seal++
         leave(Account.Expired)
         catalog.renew()
     }
@@ -389,6 +419,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     /** A new page has to name the account. Everything personal waits out of sight, and only its answer ends that. */
     private fun recheck() {
+        seal++
         check = Check.Lists
         shut = false
         park()

@@ -34,18 +34,19 @@ internal class Search(private val session: Session, private val catalog: Catalog
     private var suggesting = false
     /** The last search used the desktop layout. */
     private var wide = false
-    private var interrupted = false
+    /** The proof it was asked under ended, or the person left, before there was an answer. Nothing goes out again by itself. */
+    var halted by mutableStateOf(false); private set
     private var visited: String? = null
     private var returning: Job? = null
-    /** Who is signed in, and whose proof holds right now. Both are nobody's for a guest. */
+    /** Who is signed in, also while that is being checked again. */
     var holder: () -> String? = { null }
-    var owner: () -> String? = { null }
+    /** The proof that holds right now, and whether one still does. */
+    var pass: () -> Pass? = { null }
+    var honors: suspend (Pass, Boolean) -> Boolean = { _, _ -> false }
     /** Spotify said that nobody is signed in. Only then may what is typed go out before it is submitted. */
     var anonymous: () -> Boolean = { false }
     /** The page itself says so right now. Every suggestion asks that anew before it goes out. */
     var nobody: suspend () -> Boolean = { false }
-    /** Who asked for what is shown or on its way. */
-    private var asker: String? = null
 
     private val term get() = query.trim()
     private val searchable get() = term.isNotEmpty() && term != "." && term != ".."
@@ -70,8 +71,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
     fun adopt(stranger: Boolean) {
         if (stranger) return end()
         suggest = false
-        if (asker != null) return
-        if (loading) run() else asker = holder()
+        if (suggesting) drop()
     }
 
     fun choose(next: SearchKind) {
@@ -101,7 +101,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
     private fun drop() {
         catalog.release()
         suggesting = false
-        interrupted = false
+        halted = false
         asked = ""
         hits = emptyList()
         loading = false
@@ -112,20 +112,23 @@ internal class Search(private val session: Session, private val catalog: Catalog
     /** Spotify's other layout may answer when the first one did not. */
     fun retry() = run(mobile = failed && wide)
 
-    private fun run(suggestions: Boolean = false, mobile: Boolean = false, by: String? = holder()) {
+    private fun run(suggestions: Boolean = false, mobile: Boolean = false) {
         if (!searchable) return
         val wanted = term
         val desktop = !mobile && (catalog.steady() || kind !in listOf(SearchKind.Albums, SearchKind.Songs))
         clearReturn()
-        interrupted = false
-        asker = by
+        val by = holder()
+        val first = pass()
         catalog.replace({
             if (suggestions) delay(600)
+            val own = first ?: proof(by)
             catalog.mount(desktop)
             // A new page needs a moment before it can say whose it is.
-            if (suggestions) withTimeoutOrNull(5_000) { while (!nobody()) delay(200) } else due(by)
+            if (suggestions) withTimeoutOrNull(5_000) { while (!nobody()) delay(200) }
             val page = PlayerPage.Search(wanted, kind)
-            catalog.load(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, desktop) { !suggestions || suggest && nobody() }
+            catalog.load(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, desktop) {
+                honors(own, false).also { if (!it) halted = true } && (!suggestions || suggest && nobody())
+            }
             read(wanted)
             // Nobody asked for a suggestion, so one that may not go out any more just ends.
         }, { if (suggestions) drop() else failed = true }) { loading = false }
@@ -134,17 +137,18 @@ internal class Search(private val session: Session, private val catalog: Catalog
         hits = emptyList()
         scroll = LazyListState()
         failed = false
+        halted = false
         none = false
         wide = desktop
         loading = true
     }
 
-    /** What somebody looked for goes to Spotify only while their own proof holds. It waits for that, and never for another's. */
-    private suspend fun due(by: String?) {
-        if (by == null) return check(holder() == null) { "Somebody is signed in now" }
-        val now = withTimeoutOrNull(45_000) { snapshotFlow { owner() ?: if (holder() == by) null else "" }.first { it != null } }
-        check(now == by) { "Not proven" }
-    }
+    /**
+     * A search asked for while no proof held waits for the first one, and never goes out under another. Somebody
+     * who was signed in has to be named again. Before the applet knows anybody, the first answer decides.
+     */
+    private suspend fun proof(by: String?): Pass =
+        checkNotNull(withTimeoutOrNull(45_000) { snapshotFlow { pass() }.filterNotNull().first() }?.takeIf { by == null || it.owner == by }) { "Not proven" }
 
     private suspend fun read(wanted: String): Nothing = coroutineScope {
         var notice: Job? = null
@@ -200,20 +204,19 @@ internal class Search(private val session: Session, private val catalog: Catalog
         return kind.acceptsPage(data.optString("kind"), shows)
     }
 
-    /** Leaving the app ends a search in progress. It runs again on return. */
+    /** Leaving the app ends a search in progress. Coming back offers it again, and only the person sends it. */
     fun stop() {
         forget()
         returning?.cancel()
         checking = false
         if (loading) {
+            if (suggesting) return drop()
             catalog.release()
             loading = false
-            interrupted = !suggesting
-            if (suggesting) drop()
+            failed = true
+            halted = true
         }
     }
-
-    fun resume() { if (interrupted) run(by = asker) }
 
     fun requireSignIn() {
         if (loading) { loading = false; failed = true }
@@ -233,10 +236,13 @@ internal class Search(private val session: Session, private val catalog: Catalog
         missed = false
     }
 
-    /** Opens the search on Spotify's own page. An acknowledgement alone cannot prove which results loaded. */
-    suspend fun open(page: PlayerPage.Search, stage: Stage): Boolean {
+    /**
+     * Opens the search on Spotify's own page. An acknowledgement alone cannot prove which results loaded. The other
+     * layout is tried only while the proof has held all along. After that the page stays wherever it went.
+     */
+    suspend fun open(page: PlayerPage.Search, stage: Stage, allowed: suspend () -> Boolean): Boolean {
         if (page.keepPlayer) return true
-        withTimeoutOrNull(2200) { stage.alone { stage.slide(page.path) } }
+        val moved = withTimeoutOrNull(2200) { stage.alone { stage.slide(page.path, allowed) } } == true
         val found = withTimeoutOrNull(1400) {
             observeReturned().use { feed ->
                 feed.states.first { state ->
@@ -248,7 +254,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
             true
         } == true
         if (term != page.term || kind != page.kind) error("Search changed")
-        return found || stage.alone { stage.load(page.mobilePath) }
+        return found || stage.alone { stage.load(page.mobilePath, allowed = allowed) } || moved
     }
 
     fun siteOpened() {

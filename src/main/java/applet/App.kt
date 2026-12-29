@@ -92,7 +92,8 @@ internal class App(
         actions.queue = { open("/queue", "Queue") }
         actions.elsewhere = ::elsewhere
         search.holder = { site.tenant }
-        search.owner = { site.owner }
+        search.pass = { site.pass }
+        search.honors = site::honors
         search.anonymous = { site.anonymous }
         search.nobody = site::nobody
         site.adopted = { stranger ->

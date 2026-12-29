@@ -668,18 +668,22 @@ class MainActivity : ComponentActivity() {
         busy = true
         signing = login
         val owner = app.site.holder
+        val pass = app.site.pass
+        // What somebody looks for goes to this page only under the proof they asked with.
+        val fit: suspend () -> Boolean = { page !is PlayerPage.Search || pass != null && app.site.honors(pass, player = true) }
         scope.launch {
             try {
                 if (!app.sound.bring()) return@launch
                 if (!app.sound.quiet()) return@launch tell(app, "The sound isn’t off yet, so Spotify stayed closed. Try again.")
-                if (page is PlayerPage.Search && app.stage.settled) check(app.search.open(page, app.stage))
+                if (page is PlayerPage.Search && app.stage.settled) check(app.search.open(page, app.stage, fit))
                 else if (page != null) app.stage.alone {
                     // A new document asks Android again, once the person has it in front.
-                    if (!app.stage.settled) return@alone check(app.stage.load(page.path) || app.stage.replaced)
+                    // Before that it can't say whose it is, so the person types there what they look for.
+                    if (!app.stage.settled) return@alone check(app.stage.load(if (fit()) page.path else "/search") || app.stage.replaced)
                     // An open full player would cover the page being asked for.
                     try { withTimeoutOrNull(1000) { client.control("main", "playback", JSONObject().put("action", "Close"), ControlJson, ControlJson) } }
                     catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
-                    check(app.stage.slide(page.path) || app.stage.load(page.path) || app.stage.replaced)
+                    check(app.stage.slide(page.path, fit) || app.stage.load(page.path, allowed = fit) || app.stage.replaced)
                 } else app.stage.alone { }
                 if (session !== client || login && !signing) return@launch
                 // Moving the page takes a while, and the account can end meanwhile.
@@ -826,7 +830,6 @@ class MainActivity : ComponentActivity() {
             if (player.interrupted && !sound.allowed && !sound.stopping && !websiteVisible) over.say("Paused when you left")
             player.interrupted = false
         }
-        app?.search?.resume()
     }
 
     override fun onPause() {

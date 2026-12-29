@@ -124,7 +124,8 @@ internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent 
             }
             search.failed -> item("failed") {
                 Column(Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), Arrangement.Center) {
-                    Empty("Search didn’t finish", "Spotify didn’t answer in time.", action = "Search again") { search.retry() }
+                    Empty(if (search.halted) "Search stopped" else "Search didn’t finish",
+                        if (search.halted) "It ended before Spotify answered. Your words are still here." else "Spotify didn’t answer in time.", action = "Search again") { search.retry() }
                 }
             }
             search.none -> item("none") {
