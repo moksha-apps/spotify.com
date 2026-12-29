@@ -156,7 +156,9 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
 
 /** Stands in place of every screen after a visit to Spotify, until it says whose lists these are. */
 @Composable private fun Asking(app: App, modifier: Modifier) = Column(modifier.fillMaxWidth()) {
-    if (app.site.disputed && app.site.torn) Empty("Spotify’s pages don’t agree", "One of them says you’re signed out. Your lists stay hidden until that is cleared up.",
+    if (app.site.disputed && app.site.mute) Empty("Spotify’s pages don’t agree", "The page that plays says you’re signed out, and it can’t name your account until you open it. If Android asks something there, answer it, then close the page.",
+        action = "Open Spotify", second = "Try again", other = { app.site.reload() }) { app.host.website() }
+    else if (app.site.disputed && app.site.torn) Empty("Spotify’s pages don’t agree", "One of them says you’re signed out. Your lists stay hidden until that is cleared up.",
         action = "Try again", second = "Open Spotify", other = { app.host.website() }) { app.site.reload() }
     else if (app.site.disputed || app.site.unsure) Empty("Spotify hasn’t said who’s signed in", "Your lists stay hidden until it does. Its page may be waiting for an answer from you.",
         action = "Try again", second = "Open Spotify", other = { app.host.website() }) { app.site.reload() }

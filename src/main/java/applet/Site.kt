@@ -79,8 +79,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private var check by mutableStateOf(Check.None)
     val checking get() = check != Check.None || held != null && denied.isNotEmpty()
     /**
-     * The pages that say nobody is signed in while somebody is. No clock ends this. It takes a newer word from
-     * the same page and a proof of the same person, or the sign-in ends.
+     * The pages that say nobody is signed in while somebody is. No clock ends this. The same page has to name
+     * the same person, and so has the one with the lists, or the sign-in ends.
      */
     private var denied by mutableStateOf(emptySet<String>())
     private var denials = 0
@@ -89,6 +89,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     var disputed by mutableStateOf(false); private set
     /** One page says that nobody is signed in while somebody is. */
     val torn get() = denied.isNotEmpty()
+    /** The page that plays objects, and it cannot name anybody before the person has opened it and answered Android. */
+    val mute get() = "main" in denied && !stage.settled
     /** Counts the times the person asked to try again. */
     private var tries by mutableIntStateOf(0)
     private var asking: Job? = null
@@ -300,7 +302,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         return word == "guest" && anonymous && !catalog.moving && round == before
     }
 
-    private suspend fun named() = try { client.accountScope("browse") }
+    private suspend fun named(page: String = "browse") = try { client.accountScope(page) }
         catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
 
     /** Whether Spotify's error page stands where the lists were. */
@@ -336,7 +338,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             if (page in denied) return
             denied = denied + page
             if (held != null) deny()
-        } else if (held == null) denied = denied - page
+        } else if (held == null && state == "clear") denied = denied - page
     }
 
     private fun deny() {
@@ -359,7 +361,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             var again = check == Check.Lists
             while (true) {
                 delay(500)
-                for (page in denied) if (agrees(page)) denied = denied - page
+                for (page in denied) if (agrees(page)) denied = denied - page else ensureActive()
                 if (denied.isEmpty()) break
                 // The person may be logging out on that page right now. Closing it asks everything anew.
                 if (!again && SystemClock.elapsedRealtime() - since >= 2_500 && check != Check.Lists && !stage.visible) {
@@ -381,13 +383,23 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         if (covering) { delay(12_000); disputed = true }
     }
 
-    /** The page takes back what it said, and the same person is proven right now. */
+    /**
+     * The page takes back what it said and names the same person itself, and the lists prove them right now. An
+     * account area without a name takes nothing back. Somebody else's name ends what was open here.
+     */
     private suspend fun agrees(page: String): Boolean {
         val before = denials
         val word = try { withTimeoutOrNull(2_000) { client.standing(page) } } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
         if (word != "clear") return false
-        val name = if (shut) stage.owner else withTimeoutOrNull(2_000) { named() }
-        return name != null && name == held && denials == before
+        val says = withTimeoutOrNull(2_000) { named(page) }
+        val lists = if (shut) says else withTimeoutOrNull(2_000) { named() }
+        currentCoroutineContext().ensureActive()
+        val member = held ?: return false
+        if (lists != null && lists != member) { leave(); catalog.renew(); return false }
+        if (says != null && says != member) { conflict(); return false }
+        // The page that plays is asked anew after each objection, wherever it can be asked at all.
+        val asked = page != "main" || !stage.settled || stage.owner == member
+        return says == member && lists == member && asked && denials == before
     }
 
     /** Two accounts are open at once. Nothing shows or plays until the person settles it. */
