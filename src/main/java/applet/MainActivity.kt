@@ -179,8 +179,6 @@ class MainActivity : ComponentActivity() {
         active = chosen
         if (welcome) return run { busy = false }
         start(saved?.getBundle("place")?.takeIf { it.getInt("profile") == active })
-        // Nobody waits for this, so it comes well after everything else has opened.
-        if (!profiles.fresh && !profiles.unread && session != null) scope.launch(Dispatchers.IO) { delay(30_000); dropEarly { isActive } }
     }
 
     private suspend fun start(place: Bundle? = null) {
@@ -239,9 +237,13 @@ class MainActivity : ComponentActivity() {
         scope.launch { try { catalog.mount(drawn = false) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { } }
         later(client, site, sound)
         busy = false
-        client.onSignal { signal -> if (session === client) heard(client, signal) }.use {
-            client.failure.collect { if (it != null && session === client) error("Session closed") }
-        }
+        // Nobody waits for this, so it comes well after everything else has opened. It ends with this session.
+        val tidy = if (profiles.fresh || profiles.unread) null else scope.launch(Dispatchers.IO) { delay(30_000); dropEarly { isActive && session === client } }
+        try {
+            client.onSignal { signal -> if (session === client) heard(client, signal) }.use {
+                client.failure.collect { if (it != null && session === client) error("Session closed") }
+            }
+        } finally { tidy?.cancel() }
     }
 
     private var playing: Deferred<Boolean>? = null
