@@ -5,7 +5,7 @@ import { actionReader, supported } from './actions';
 import { searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
 import { playerReader } from './playback';
 import * as output from './output';
-import { currentOwner, currentTrack, emptyPlaylist, landing, listPreview, signedOut, visibleCollection } from './collection';
+import { currentOwner, currentTrack, emptyPlaylist, landing, listPreview, standing, visibleCollection } from './collection';
 import { sideLibrary } from './library';
 import { definePageModule, feed, value, list, startAgent } from '@moksha/page';
 
@@ -464,26 +464,28 @@ function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track' | 'side'
 }
 
 // Says only whether nobody is signed in here. It comes apart from the rows, so rows that change can't hide or delay it.
-function standing() {
+function standingFeed() {
   return feed({
     keyed: true, max: 1,
     load(_, signal, output) {
       const doc = document;
-      let previous: boolean | undefined;
+      let previous = '';
       let timer: number | undefined;
+      const soon = (ms: number) => { timer ??= window.setTimeout(publish, ms); };
       function publish() {
         timer = undefined;
         if (signal.aborted) return;
-        const out = signedOut(doc);
-        if (out === previous) return;
-        previous = out;
-        output.publish([{ key: 'standing', value: { out } }], { complete: false });
+        const state = standing(doc);
+        if (state !== previous) output.publish([{ key: 'standing', value: { state } }], { complete: false });
+        previous = state;
+        // Time alone can settle this, and nothing on the page announces that.
+        if (state === 'unknown') soon(250);
       }
-      const observer = new MutationObserver(() => { timer ??= window.setTimeout(publish, 450); });
+      const observer = new MutationObserver(() => soon(150));
       observer.observe(doc, { subtree: true, childList: true, attributes: true,
-        attributeFilter: ['hidden', 'inert', 'aria-hidden', 'role', 'data-testid'] });
-      // A header can also come or go through its style or its words alone, which nothing above notices.
-      const check = window.setInterval(() => { if (!doc.hidden) timer ??= window.setTimeout(publish, 0); }, 2000);
+        attributeFilter: ['hidden', 'inert', 'aria-hidden', 'role', 'data-testid', 'class', 'style'] });
+      // A header can also come or go through a style sheet or its words alone, which nothing above notices.
+      const check = window.setInterval(() => { if (!doc.hidden) soon(0); }, 1000);
       signal.addEventListener('abort', () => {
         observer.disconnect();
         window.clearInterval(check);
@@ -516,8 +518,8 @@ startAgent(definePageModule({
     doc.addEventListener('visibilitychange', silenceHidden);
     doc.addEventListener('play', silenceHidden, true);
   },
-  controls: { playback, account: async (input: { visit?: unknown; news?: unknown }, doc: Document) =>
-    ({ state: input?.news === true ? await accountNews(doc) : await checkAccount(doc, Number(input?.visit) || 0) }), itemMenu: actions.itemMenu, moreEpisodes },
+  controls: { playback, account: async (input: { visit?: unknown; news?: unknown; standing?: unknown }, doc: Document) =>
+    ({ state: input?.standing === true ? standing(doc) : input?.news === true ? await accountNews(doc) : await checkAccount(doc, Number(input?.visit) || 0) }), itemMenu: actions.itemMenu, moreEpisodes },
   commands: { changeItem: actions.plan, startPlaying: startPlan },
   readers: {
     changeResult: value(actions.evidence),
@@ -526,7 +528,8 @@ startAgent(definePageModule({
     currentTrack: collectionFeed('track'),
     currentOwner: value(currentOwner),
     guestHome: collectionFeed('guest'),
-    signedOut: standing(),
+    signedOut: standingFeed(),
+    signedOutLists: standingFeed(),
     collection: collectionFeed('library'),
     library: collectionFeed('side'),
     returnedDetails: list({

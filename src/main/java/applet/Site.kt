@@ -67,14 +67,23 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
      * With the lists' own page closed for good, the page that plays can still prove the same account.
      * What was read before stays readable then, and nothing on it can be changed.
      */
-    private val covered get() = check != Check.None || veiled && !(shut && held != null && stage.owner == held)
+    private val covered get() = checking || veiled && !(shut && held != null && stage.owner == held)
     /**
      * The person was on Spotify's own page, where the account can change. Everything personal stays covered
      * until a new page has named the account, and the page that plays agrees wherever it can say so.
      */
     private enum class Check { None, Lists, Player }
     private var check by mutableStateOf(Check.None)
-    val checking get() = check != Check.None
+    val checking get() = check != Check.None || held != null && denied.isNotEmpty()
+    /**
+     * The pages that say nobody is signed in while somebody is. No clock ends this. It takes a newer word from
+     * the same page and a proof of the same person, or the sign-in ends.
+     */
+    private var denied by mutableStateOf(emptySet<String>())
+    private var denials = 0
+    private var dispute: Job? = null
+    /** The two pages still don't agree after both were asked again, so the person gets a say. */
+    var disputed by mutableStateOf(false); private set
     /** The proof ended, and nothing of the account's shows or acts until it is back. */
     var lapsed by mutableStateOf(false); private set
     /** The account whose proof holds right now. */
@@ -199,6 +208,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     fun sleep() {
         asleep = true
         doubt?.cancel()
+        dispute?.cancel()
         halfway = move?.isActive == true
         move?.cancel()
         if (held != null) { veil(); waking = !shut }
@@ -247,6 +257,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     private fun leave(next: Account = Account.Checking) {
         doubt?.cancel()
+        dispute?.cancel()
+        disputed = false
         move?.cancel()
         tenure++
         met = true
@@ -265,11 +277,59 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         round++
     }
 
+    /** What a page says about its account by itself. "guest" covers everything personal before anything else happens. */
+    fun told(page: String, state: String) {
+        if (state == "guest") {
+            denials++
+            if (page in denied) return
+            denied = denied + page
+            if (held != null) deny()
+        } else if (held == null) denied = denied - page
+    }
+
+    private fun deny() {
+        move?.cancel()
+        wanted = null
+        park()
+        left(false)
+        settle()
+    }
+
     /**
-     * The page that plays says nobody is signed in. What is private is covered, and a new page for the lists says
-     * whether that is so. Until then nothing the old one proved counts.
+     * Asks the pages until they agree again. Only a new page for the lists waits a moment, since a header can
+     * be wrong for that long. That page then names the same person, another one, or nobody.
      */
-    fun signedOut() { if (account == Account.Member && check == Check.None) moved() }
+    private fun settle() {
+        if (held == null || denied.isEmpty() || asleep || dispute?.isActive == true) return
+        dispute = scope.launch {
+            var again = check == Check.Lists
+            var waited = 0
+            while (true) {
+                delay(500)
+                waited += 500
+                for (page in denied) if (agrees(page)) denied = denied - page
+                if (denied.isEmpty()) break
+                // The person may be logging out on that page right now. Closing it asks everything anew.
+                if (!again && waited >= 2_500 && check != Check.Lists && !stage.visible) {
+                    again = true
+                    doubted = true
+                    doubt?.cancel()
+                    recheck()
+                }
+                if (waited >= 12_000) disputed = true
+            }
+            disputed = false
+        }
+    }
+
+    /** The page takes back what it said, and the same person is proven right now. */
+    private suspend fun agrees(page: String): Boolean {
+        val before = denials
+        val word = try { withTimeoutOrNull(2_000) { client.standing(page) } } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
+        if (word != "clear") return false
+        val name = if (shut) stage.owner else withTimeoutOrNull(2_000) { named() }
+        return name != null && name == held && denials == before
+    }
 
     /** Two accounts are open at once. Nothing shows or plays until the person settles it. */
     fun conflict() {
@@ -280,6 +340,18 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     fun reload() {
         broken = false
+        if (held != null && denied.isNotEmpty()) {
+            // Whichever page keeps saying so is opened again, and the one with the lists in any case.
+            disputed = false
+            dispute?.cancel()
+            doubt?.cancel()
+            move?.cancel()
+            if ("main" in denied) stage.renew()
+            unsure = false
+            asked++
+            recheck()
+            return settle()
+        }
         if (unsure) { unsure = false; wanted = null; catalog.renew() }
         clash = false
         if (shut) { shut = false; catalog.renew() }
@@ -314,7 +386,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     /** Reads [path] next. Nothing loads for a page Spotify is already showing. */
     fun want(path: String, force: Boolean = false) {
-        if (shut || check != Check.None || account == Account.Checking || (path == wanted && !force && !page(path).stuck && path != "/queue")) return
+        if (shut || checking || account == Account.Checking || (path == wanted && !force && !page(path).stuck && path != "/queue")) return
         // What waits in the queue changes while it is out of sight, so every visit reads it anew.
         past = path == "/queue" && catalog.at == path
         if (path == "/queue") own(path).rows = null
@@ -377,10 +449,12 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         var waiting = false
         asleep = false
         if (waking) launch { delay(300); waking = false }
+        settle()
         if (clash || shut) awaitCancellation()
         // Its rows are read as soon as it says whose they are. If it never opens, this reading ends with it.
         launch { catalog.mount() }
         catalog.mount(drawn = false)
+        launch { client.standings("browse", "signedOutLists") { told("browse", it) } }
         client.onSignal { event ->
             if (event is SessionSignal.Account && event.context == "browse") {
                 // A new proof follows each lost one. One that comes unannounced is checked like a loss.
@@ -405,7 +479,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             this@Site.known = true
             account = Account.Member
             unsure = false
-            if (first) adopt()
+            if (first) { adopt(); if (denied.isNotEmpty()) deny() }
             if (check != Check.None) launch { compare(member) }
             // The applet left the front while this was loading.
             else if (halfway) wanted?.let { wanted = null; want(it) }
@@ -432,7 +506,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private suspend fun compare(member: String) {
         check = Check.Player
         withTimeoutOrNull(30_000) { snapshotFlow { stage.owner == member || !stage.settled }.first { it } }
-        if (held != member) return
+        if (held != member || check != Check.Player) return
         // The new page stands at Home, so the list on the screen is asked for again.
         wanted = null
         check = Check.None
@@ -478,7 +552,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 shut = true
                 known = true
                 account = Account.Member
-                if (first) adopt()
+                if (first) { adopt(); if (denied.isNotEmpty()) deny() }
                 catalog.renew()
                 return null
             }

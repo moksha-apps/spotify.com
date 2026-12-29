@@ -1,6 +1,9 @@
 const origin = 'https://open.spotify.com';
 const hidden = '[hidden],[inert],[aria-hidden="true"]';
 const drawn = (node: Element) => node.getClientRects().length > 0 && !node.closest(hidden);
+/** Whether a person could see it right now. Something faded out still has its place on the page. */
+export const seen = (node: Element) => drawn(node) && (node.checkVisibility?.(
+  { checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true }) ?? true);
 const widgets = 'button[data-testid="user-widget-link"]';
 const menus = '[data-testid="user-widget-menu"]';
 const signOut = '[data-testid="user-widget-dropdown-logout"],[data-testid="settings-menu-logout"]';
@@ -9,6 +12,10 @@ const signOut = '[data-testid="user-widget-dropdown-logout"],[data-testid="setti
 // The label is compared, never returned or stored anywhere else. The phone layout
 // draws no account button, so its label is empty.
 const proofs = new WeakMap<Document, { id: string; label: string }>();
+// Documents that have shown somebody's account, whatever they show now.
+const named = new WeakSet<Document>();
+export const nameSeen = (doc: Document) => { named.add(doc); };
+export const hasNamed = (doc: Document) => named.has(doc) || proofs.has(doc);
 
 export function userId(link: HTMLAnchorElement) {
   if (link.origin !== origin || link.username || link.password || !drawn(link)) return null;
@@ -20,7 +27,9 @@ function widget(doc: Document) {
   if (doc.location.origin !== origin) return;
   const found = Array.from(doc.querySelectorAll<HTMLButtonElement>(widgets)).filter(drawn);
   const label = found.length === 1 ? found[0].getAttribute('aria-label')?.trim() : '';
-  return label ? { button: found[0], label } : undefined;
+  if (!label) return;
+  named.add(doc);
+  return { button: found[0], label };
 }
 
 /** The proven owner, while the button that opened the account menu still names the same account. */
@@ -76,7 +85,7 @@ async function prove(doc: Document) {
       return profileIn(doc);
     }, 2500);
     const after = widget(doc);
-    if (id && after?.button === button && after.label === label) { proofs.set(doc, { id, label }); tell(); }
+    if (id && after?.button === button && after.label === label) { proofs.set(doc, { id, label }); named.add(doc); tell(); }
   } finally {
     if (doc.querySelector(menus) && button.isConnected) button.click();
     await until(() => !doc.querySelector(menus), 1000);
@@ -139,6 +148,7 @@ async function phone(doc: Document) {
     const id = await until(() => /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})\/?$/.exec(doc.location.pathname)?.[1], 3000);
     if (!id || id === '.' || id === '..' || widget(doc) || shown(doc, '[data-testid="login-button"]')) return 'unknown';
     proofs.set(doc, { id, label: '' });
+    named.add(doc);
     return 'member';
   } finally {
     if (menu()) shown(doc, settings + ' [data-testid="cancel-button"]')?.click();

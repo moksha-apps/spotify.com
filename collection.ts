@@ -1,4 +1,4 @@
-import { forgetOwner, provenOwner, userId } from './account.ts';
+import { forgetOwner, hasNamed, nameSeen, provenOwner, seen, userId } from './account.ts';
 
 const origin = 'https://open.spotify.com';
 const hidden = '[hidden],[inert],[aria-hidden="true"]';
@@ -9,20 +9,37 @@ const account = '[data-testid="user-widget"],[data-testid="user-widget-link"]';
 // An account button that Spotify keeps on the page but doesn't show says nothing.
 export function guest(doc: Document) {
   const button = doc.querySelector(account);
-  if (button && (visible(button) || Array.from(doc.querySelectorAll(account)).some(visible))) return false;
+  if (button && (seen(button) || Array.from(doc.querySelectorAll(account)).some(seen))) return false;
   return doc.location.origin === origin &&
-    Array.from(doc.querySelectorAll('[data-testid="login-button"]')).some(visible);
+    Array.from(doc.querySelectorAll('[data-testid="login-button"]')).some(seen);
 }
 
 function expired(doc: Document) {
   const alerts = doc.querySelectorAll('[role="alert"],[data-testid="session-expired"]');
-  return Array.from(alerts).some(el => visible(el) &&
+  return Array.from(alerts).some(el => seen(el) &&
     /^(?:Your )?session (?:has )?expired[.!]?(?: Please (?:log|sign) in again[.!]?)?$/i.test(clean(el.textContent)));
 }
 
-// Whether the page says that nobody is signed in, whatever else it shows beside that.
-export function signedOut(doc: Document) {
-  return doc.location.origin === origin && (expired(doc) || guest(doc));
+// Spotify can draw its signed-out header while it loads and replace it once it knows better.
+function hydrating(doc: Document) {
+  const clock = doc.defaultView?.performance;
+  const load = clock?.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined;
+  if (!clock || !load) return false;
+  return clock.now() < Math.min(load.loadEventEnd > 0 ? load.loadEventEnd + 2500 : Infinity, 10_000);
+}
+
+/**
+ * What the page says right now: "guest" when nobody is signed in, "clear" when nothing on it says so, and
+ * "unknown" while it can't be told. Only a page that is still loading and has shown no account yet gets
+ * time for its header. One that has named somebody is believed at once.
+ */
+export function standing(doc: Document) {
+  if (doc.location.origin !== origin) return 'unknown';
+  if (expired(doc)) return 'guest';
+  if (guest(doc)) return hasNamed(doc) || !hydrating(doc) ? 'guest' : 'unknown';
+  if (Array.from(doc.querySelectorAll(account)).some(seen)) { nameSeen(doc); return 'clear'; }
+  if (provenOwner(doc)) return 'clear';
+  return !hydrating(doc) && Array.from(doc.querySelectorAll('main,[role="main"]')).some(visible) ? 'clear' : 'unknown';
 }
 
 // Describe visible landing screens without copying offer or consent text.

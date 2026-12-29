@@ -28,6 +28,8 @@
   ],
   "feeds": {
     "guestHome": { "context": "main" },
+    "signedOut": { "context": "main" },
+    "signedOutLists": { "context": "browse" },
     "collection": {
       "context": "browse",
       "cache": "private",

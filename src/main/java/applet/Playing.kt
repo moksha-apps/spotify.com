@@ -10,9 +10,7 @@ import computer.nirvana.moksha.sdk.FeedState
 import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -117,9 +115,10 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         return at == path
     }
 
-    private suspend fun where(path: String) = withTimeoutOrNull(2_000) {
-        control(JSONObject().put("action", "where").put("path", path.substringBefore('?')))
-    }
+    /** Null when the page can't say, also when it is broken. A broken page has to be replaceable too. */
+    private suspend fun where(path: String): JSONObject? = try {
+        withTimeoutOrNull(2_000) { control(JSONObject().put("action", "where").put("path", path.substringBefore('?'))) }
+    } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
 
     /** Whether the document in place right now is the one for [path]. */
     private suspend fun stands(path: String) = where(path)?.optBoolean("there") == true
@@ -147,7 +146,6 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     /** The person had the page to themselves, so it can be anywhere now. */
     fun returned(login: Boolean) {
         visits++
-        told = false
         owner = null
         track = null
         used = true
@@ -227,7 +225,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         while (true) {
             val name = who()
             if (name != null) {
-                if (name == member) { owner = name; told = false }
+                if (name == member) owner = name
                 else if (site.holder == member) { owner = null; track = null; site.conflict() }
                 return
             }
@@ -236,39 +234,17 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         }
     }
 
-    /** The page said that nobody is signed in, and both pages have been asked since. It counts again once it names an account. */
-    private var told = false
-
     /** Whether the page says that nobody is signed in. Its rows change all the time and say nothing about that. */
-    private suspend fun standing() {
-        val query = Query("main", "signedOut", mapOf("feedKey" to "current"), "memory", emptyList(), "memory")
-        while (true) {
-            try {
-                client.observeObjects(query, Bounds(0, 1)).use { feed ->
-                    fun out(state: FeedState<JSONObject>) =
-                        (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value?.optBoolean("out")
-                    feed.states.mapNotNull { state ->
-                        if (state is FeedState.Closed || state is FeedState.Failed) throw IllegalStateException()
-                        out(state)
-                    }.distinctUntilChanged().collectLatest { out ->
-                        if (!out) return@collectLatest
-                        // The page can draw its signed-out header for a moment while it loads.
-                        delay(2500)
-                        snapshotFlow { site.account == Account.Member && !site.checking }.first { it }
-                        // That can have taken long, so the page's word right now is what counts.
-                        if (told || out(feed.states.value) != true) return@collectLatest
-                        told = true
-                        apart()
-                        sound.lapse()
-                        site.signedOut()
-                        // This page is asked again too, from the beginning.
-                        visits++
-                        round++
-                    }
-                }
-            } catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
-            delay(3000)
-        }
+    private suspend fun standing() = client.standings("main", "signedOut") { state ->
+        if (state == "guest") { apart(); sound.lapse() }
+        site.told("main", state)
+        // This page is asked again too, from the beginning.
+        if (state == "guest" && site.tenant != null) { visits++; round++ }
+    }
+
+    /** Puts a new document in place for a person who asked for one. */
+    fun renew() {
+        scope.launch { try { alone { load("/") } } catch (stop: CancellationException) { throw stop } catch (_: Exception) { } }
     }
 
     /** What covers the page. Guests also get their public rows from here. */
@@ -483,6 +459,26 @@ internal suspend fun Session.news(context: String): String {
         reply?.optString("state")?.let { return it }
         // No document answers yet.
         delay(100)
+    }
+}
+
+/** What the page says at this moment: "guest", "clear", or "unknown" while it is still loading. */
+internal suspend fun Session.standing(context: String): String =
+    control(context, "account", JSONObject().put("standing", true), ControlJson, ControlJson).optString("state")
+
+/** Tells [heard] each time that changes, as soon as the page shows it. */
+internal suspend fun Session.standings(context: String, feed: String, heard: (String) -> Unit) {
+    val query = Query(context, feed, mapOf("feedKey" to "current"), "memory", emptyList(), "memory")
+    while (true) {
+        try {
+            observeObjects(query, Bounds(0, 1)).use { rows ->
+                rows.states.collect { state ->
+                    if (state is FeedState.Closed || state is FeedState.Failed) throw IllegalStateException()
+                    (state as? FeedState.Rows)?.takeUnless { it.cached }?.items?.firstOrNull()?.value?.optString("state")?.takeIf { it.isNotEmpty() }?.let(heard)
+                }
+            }
+        } catch (stop: CancellationException) { throw stop } catch (_: Exception) { }
+        delay(1000)
     }
 }
 
