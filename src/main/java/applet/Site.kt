@@ -785,7 +785,6 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             if (blank(state)) {
                 // Loading the page again brings it back, as a rule. It does so by itself twice, and then the person decides.
                 if (state == "notice" && catalog.spend()) {
-                    delay(300)
                     catalog.renew()
                     round++
                     return null
