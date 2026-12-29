@@ -66,9 +66,17 @@ async function prove(doc: Document) {
   doc.head.append(cloak);
   try {
     button.click();
-    const id = await until(() => profileIn(doc), 2500);
+    // Spotify draws the button before its own code listens to it, and that first press goes nowhere.
+    let pressed = Date.now();
+    const id = await until(() => {
+      if (Date.now() - pressed > 500 && button.isConnected && button.getAttribute('aria-expanded') === 'false' && !doc.querySelector(menus)) {
+        pressed = Date.now();
+        button.click();
+      }
+      return profileIn(doc);
+    }, 2500);
     const after = widget(doc);
-    if (id && after?.button === button && after.label === label) proofs.set(doc, { id, label });
+    if (id && after?.button === button && after.label === label) { proofs.set(doc, { id, label }); tell(); }
   } finally {
     if (doc.querySelector(menus) && button.isConnected) button.click();
     await until(() => !doc.querySelector(menus), 1000);
@@ -142,10 +150,45 @@ async function phone(doc: Document) {
   }
 }
 
-/** Keeps the proof current: found soon after Spotify draws the account, dropped as it leaves. */
+const listeners = new Set<() => void>();
+const tell = () => { for (const listen of [...listeners]) listen(); };
+let offered = 0;
+
+/** What the page says about its account without being touched, or nothing while it has yet to say. */
+function said(doc: Document) {
+  if (shown(doc, '[data-testid="error-page"]')) return 'broken';
+  if (provenOwner(doc)) return 'member';
+  // Spotify can draw its signed-out header for a moment while it loads, so an offer to log in has to stay.
+  const guest = doc.readyState !== 'loading' && !widget(doc) && shown(doc, 'main,[role="main"]') && shown(doc, '[data-testid="login-button"]');
+  if (!guest) { offered = 0; return ''; }
+  offered ||= Date.now();
+  return Date.now() - offered >= 1500 ? 'guest' : '';
+}
+
+/** Answers as soon as the page can say whose it is, and with "waiting" when it can't within [ms]. */
+export function accountNews(doc: Document, ms = 4000): Promise<string> {
+  const end = Date.now() + ms;
+  return new Promise(done => {
+    const look = () => {
+      const state = said(doc);
+      if (!state && Date.now() < end) return;
+      listeners.delete(look);
+      window.clearInterval(timer);
+      done(state || 'waiting');
+    };
+    listeners.add(look);
+    // Nothing on the page announces that an offer to log in has stayed, or that time is up.
+    const timer = window.setInterval(look, 250);
+    look();
+  });
+}
+
+/** Keeps the proof current: found as soon as Spotify draws the account, dropped as it leaves. */
 export function watchAccount(doc: Document) {
   let touched = 0;
   let wait = 250;
+  let next = 0;
+  let checking = false;
   for (const kind of ['pointerdown', 'keydown'])
     doc.addEventListener(kind, event => { if (event.isTrusted) touched = Date.now(); }, true);
   doc.addEventListener('click', event => {
@@ -158,12 +201,29 @@ export function watchAccount(doc: Document) {
     Array.from(doc.querySelectorAll('[role="menu"],[role="dialog"],[role="alertdialog"]'))
       .some(node => drawn(node) && !node.closest(consent));
   async function check() {
-    const now = widget(doc);
-    if (!now && proofs.get(doc)?.label) forgetOwner(doc);
-    if (!now) wait = 400;
-    else if (provenOwner(doc) === null && !busy()) wait = await prove(doc) ? 1000 : Math.min(wait * 2, 15000);
-    else if (provenOwner(doc) !== null) wait = 1000;
-    setTimeout(check, wait);
+    if (checking) return;
+    checking = true;
+    window.clearTimeout(next);
+    try {
+      const now = widget(doc);
+      if (!now && proofs.get(doc)?.label) forgetOwner(doc);
+      if (!now) wait = 400;
+      else if (provenOwner(doc) === null && !busy()) wait = await prove(doc) ? 1000 : Math.min(wait * 2, 15000);
+      else if (provenOwner(doc) !== null) wait = 1000;
+    } finally { checking = false; }
+    next = window.setTimeout(check, wait);
   }
+  // The account button appears while the page is still being drawn. The first one is worth reading at once,
+  // and after that the clock above is enough.
+  let soon = 0;
+  const drawing = new MutationObserver(() => {
+    if (!soon) soon = window.setTimeout(() => {
+      soon = 0;
+      if (!widget(doc)) return;
+      drawing.disconnect();
+      void check();
+    }, 60);
+  });
+  drawing.observe(doc, { subtree: true, childList: true });
   void check();
 }

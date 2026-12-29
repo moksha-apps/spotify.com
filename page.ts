@@ -1,4 +1,4 @@
-import { checkAccount, watchAccount } from './account.ts';
+import { accountNews, checkAccount, watchAccount } from './account.ts';
 import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './details';
 import { desktopArtist, desktopEpisode, desktopShow, moreEpisodes } from './desktop';
 import { actionReader, supported } from './actions';
@@ -405,8 +405,11 @@ function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track' | 'side'
         let previous = '';
         let preview: ReturnType<typeof listPreview> = [];
         let timer: number | undefined;
+        // The first rows are wanted as soon as they are there. After that a busy page is read less often.
+        let drawn = false;
         function emit(snapshot: {key: string; value: Record<string, unknown>}[]) {
           const next = JSON.stringify(snapshot);
+          drawn ||= snapshot.some(row => !row.value.waiting && !row.value.landing);
           if (next === previous) return;
           previous = next;
           output.publish(snapshot, { complete: false });
@@ -441,7 +444,7 @@ function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track' | 'side'
           if (editing && valid && actions.settling() && timer === undefined) timer = window.setTimeout(publish, 750);
         }
         const observer = new MutationObserver(() => {
-          if (timer === undefined) timer = window.setTimeout(publish, 450);
+          if (timer === undefined) timer = window.setTimeout(publish, drawn || editing ? 450 : 120);
         });
         observer.observe(doc, { subtree: true, childList: true, attributes: true,
           attributeFilter: ['href', 'hidden', 'aria-hidden', 'aria-disabled', 'aria-label', 'aria-rowcount',
@@ -482,7 +485,8 @@ startAgent(definePageModule({
     doc.addEventListener('visibilitychange', silenceHidden);
     doc.addEventListener('play', silenceHidden, true);
   },
-  controls: { playback, account: async (input: { visit?: unknown }, doc: Document) => ({ state: await checkAccount(doc, Number(input?.visit) || 0) }), itemMenu: actions.itemMenu, moreEpisodes },
+  controls: { playback, account: async (input: { visit?: unknown; news?: unknown }, doc: Document) =>
+    ({ state: input?.news === true ? await accountNews(doc) : await checkAccount(doc, Number(input?.visit) || 0) }), itemMenu: actions.itemMenu, moreEpisodes },
   commands: { changeItem: actions.plan, startPlaying: startPlan },
   readers: {
     changeResult: value(actions.evidence),
