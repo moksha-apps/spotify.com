@@ -341,7 +341,10 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     /** The page with the lists says that a sign-in ran out, which is not the same as nobody being signed in. */
     private var expired = false
 
-    /** What a page says about its account by itself. One without it covers everything personal before anything else happens. */
+    /**
+     * What a page says about its account by itself. One without it covers everything personal before anything else
+     * happens. Taking it back is not enough while nobody is named: whoever is named next has to be named there too.
+     */
     fun told(page: String, state: String) {
         if (page == "browse") expired = state == "expired"
         if (state == "guest" || state == "expired") {
@@ -349,7 +352,21 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             if (page in denied) return
             denied = denied + page
             if (held != null) deny()
-        } else if (held == null && state == "clear") denied = denied - page
+        }
+    }
+
+    /**
+     * What the pages held against anybody being signed in counts against [member] as well. The page with the lists
+     * has just named them, so its own doubt is over once it says so itself. The page that plays is asked now, in
+     * case it objected before a new visit to it.
+     */
+    private suspend fun weigh(member: String) {
+        if ("browse" in denied) {
+            val before = denials
+            if (word("browse") == "clear" && named() == member && denials == before) denied = denied - "browse"
+        }
+        if (stage.here) word("main")?.let { if (it == "guest" || it == "expired") told("main", it) }
+        currentCoroutineContext().ensureActive()
     }
 
     /** Somebody is named after nobody seemed to be here, as on a slow start. So the question is asked again. */
@@ -471,8 +488,12 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         if (!stage.renew(visit)) tell("Spotify’s page didn’t load again")
     }
 
-    /** The person closed Spotify's page, where they may have logged in or out. */
-    fun moved() {
+    /**
+     * The person closed Spotify's page, where they may have logged in or out. After a [login] the page that said
+     * nobody was here has been replaced, so what it said ends with it, and the new one speaks for itself.
+     */
+    fun moved(login: Boolean = false) {
+        if (login && held == null) denied = denied - "main"
         doubt?.cancel()
         move?.cancel()
         clash = false
@@ -596,6 +617,11 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             catalog.answered()
             if (held != null && member != held) leave()
             val first = held == null
+            if (first) {
+                weigh(member)
+                // Asking took a moment, in which nobody was here to notice a loss.
+                if (named() != member) { round++; awaitCancellation() }
+            }
             held = member
             doubted = false
             unveil()
