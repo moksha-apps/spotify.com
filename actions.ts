@@ -15,7 +15,6 @@ type Button = { element: Element; label: string };
 type ListState = { root: Element; paths: string[] };
 type Choice = Button & {
   key: string; token: string; path: string; title: string; scope: Element;
-  edit?: { header: Element; input: HTMLInputElement; save?: Element };
   inverse: string; before?: ListState; after?: string[]; queue?: boolean;
   /** Reached through the item's own menu, which has to be open to press it. */
   menu?: boolean;
@@ -155,6 +154,15 @@ function conflicts(row: Element, path: string) {
   });
 }
 
+/** Whether the control sits inside something that names this item by its address. A link to it elsewhere in the row is not enough. */
+function belongs(control: Element, scope: Element, path: string) {
+  const uri = 'spotify:' + path.slice(1).replace('/', ':');
+  for (let e: Element | null = control; e && scope.contains(e); e = e.parentElement) {
+    if (e.getAttribute('data-uri') === uri || e.getAttribute('data-test-uri') === uri) return !conflicts(scope, path);
+  }
+  return false;
+}
+
 function entity(doc: Document, owner: string) {
   const page = normalize(doc.location.pathname);
   const headers = Array.from(doc.querySelectorAll('main [data-testid="entity-header"]')).filter(drawn);
@@ -196,34 +204,6 @@ function dialogs(doc: Document) {
   return Array.from(doc.querySelectorAll('[role="dialog"]')).filter(node => node.matches('[role="dialog"]') && drawn(node));
 }
 
-function nameEditor(doc: Document, owner: string, scope: Element): Choice | undefined {
-  const { page, header, bound, owned, title } = entity(doc, owner);
-  if (!bound || !header || (!owned && page !== '/user/' + owner) ||
-      header.querySelector('h1')?.textContent?.trim() !== title || title.length > 100) return;
-  const uri = scope.getAttribute('data-uri');
-  if (uri ? uri !== 'spotify:' + page.slice(1).replace('/', ':') :
-      !scope.id || doc.getElementById(scope.id) !== scope ||
-      !unique(buttons(header).filter(b => /^(Edit details|Edit profile|Name & details)$/i.test(b.label) &&
-        b.element.getAttribute('aria-controls') === scope.id))) return;
-  const label = clean(scope.getAttribute('aria-label') || scope.querySelector('h2')?.textContent);
-  if (!(owned ? /^(Edit details|Edit playlist|Name & details|Rename playlist)$/i : /^(Edit profile|Profile details|Edit display name)$/i).test(label)) return;
-  const input = unique(Array.from(scope.querySelectorAll<HTMLInputElement>('input')).filter(e =>
-    e.type === 'text' && !e.readOnly && drawn(e) && /^(Name|Display name|Playlist name|Add a name)$/i.test(
-      clean(e.getAttribute('aria-label') || e.placeholder))));
-  if (!input || input.getAttribute('aria-invalid') === 'true' || !input.validity.valid ||
-      scope.querySelector('[role="alert"],[aria-invalid="true"]')) return;
-  // A combined form can also change a photo, description or privacy.
-  // In that case fill only the name and leave Save to the listener.
-  const controls = buttons(scope);
-  const onlyName = scope.querySelectorAll('input,textarea,select,[contenteditable="true"],[role="switch"],[role="checkbox"],img').length === 1 &&
-    controls.every(b => /^(Save|Cancel|Close)$/i.test(b.label));
-  const save = onlyName ? unique(controls.filter(b => b.label === 'Save'))?.element : undefined;
-  const key = owned ? 'playlist name' : 'display name';
-  return {element: input, scope, path: page, title, key, inverse: '', edit: {header, input, save},
-    label: (save ? 'Change ' : 'Draft ') + key,
-    token: handle(input, JSON.stringify([owner, doc.location.href, page, title, nodeId(header), nodeId(scope), nodeId(save)]))};
-}
-
 const synonyms: Record<string, string> = {
   'Add to Your Library': 'Save to Your Library', 'Add to Your Episodes': 'Save to Your Episodes',
 };
@@ -253,16 +233,17 @@ function subject(doc: Document, owner: string, path: string) {
 }
 const openerOf = (scope: Element) => unique(Array.from(scope.querySelectorAll<HTMLElement>('[data-testid="more-button"]')).filter(drawn));
 
+/** Whether this button is still the one that opens this item's menu. Spotify reuses rows for other items while it draws. */
+const stands = (doc: Document, owner: string, path: string, scope: Element, opener: HTMLElement) =>
+  subject(doc, owner, path)?.scope === scope && openerOf(scope) === opener;
+
 function scan(doc: Document, owner: string, popup?: Open) {
   if (doc.defaultView?.navigator.onLine === false) return [];
   const { page, header, bound, owned, title, bar } = entity(doc, owner);
   const top = bar ?? header;
   const sure = !!header && named(page, header, bar);
-  const open = dialogs(doc);
-  if (open.length) {
-    const edit = open.length === 1 && nameEditor(doc, owner, open[0]);
-    return edit && edit.edit?.input.value === edit.title ? [edit] : [];
-  }
+  // Whatever Spotify asks in a dialog is for the person to answer there.
+  if (dialogs(doc).length) return [];
   const privacy = privateSession(doc, owner);
   const choices: Choice[] = privacy ? [privacy] : [];
   const playlist = owned ? grid(doc, false) : undefined;
@@ -287,7 +268,7 @@ function scan(doc: Document, owner: string, popup?: Open) {
     const inPlaylist = !!playlist?.root.contains(scope);
     function add(button: Button, key: string, inverse = '', before?: ListState, after?: string[], queue = false) {
       // An artist is followed from their own page only. A row can be reused for somebody else.
-      const exact = scope === top ? sure : !conflicts(scope, path) && !(key === 'Follow' && path.startsWith('/artist/'));
+      const exact = scope === top ? sure : belongs(button.element, scope, path) && !(key === 'Follow' && path.startsWith('/artist/'));
       const stamp = JSON.stringify([owner, doc.location.href, path, title, key, button.label, inverse, exact,
         nodeId(scope), nodeId(before?.root), before?.paths]);
       choices.push({ ...button, key, scope, token: handle(button.element, stamp), path, title, inverse, before, after, queue, exact });
@@ -347,7 +328,7 @@ function scan(doc: Document, owner: string, popup?: Open) {
   if (holds(popup, doc, owner) && candidates.some(c => c.scope === popup.scope && c.path === popup.path)) {
     const { path, scope } = popup;
     const list = scope !== top && owned ? scope.closest('[data-testid="playlist-tracklist"]') : null;
-    const own = tied(popup) && (scope === top ? sure : !conflicts(scope, path));
+    const own = tied(popup) && (scope === top ? sure : belongs(popup.opener, scope, path));
     const put = (button: Button, key: string, inverse: string, exact = own, before?: ListState, after?: string[]) => choices.push({
       ...button, key, inverse, path, title: popup.title, scope, menu: true, exact, before, after,
       token: handle(button.element, JSON.stringify([owner, popup.href, path, popup.title, key, button.label, inverse, exact,
@@ -389,10 +370,10 @@ function reordered(doc: Document, owner: string, choice: Choice) {
   return next?.root === choice.before?.root && JSON.stringify(next?.paths) === JSON.stringify(choice.after);
 }
 
-/** `effects` are the changes the page may make. Leaving them out lifts the limit, which the applet never does. */
-export function actionReader(ownerOf: Owner, effects: readonly Effect[] | undefined) {
-  const permitted = (choice: Choice) => !effects ||
-    choice.exact === true && effects.some(e => e.label === choice.label && e.kind === choice.path.split('/')[1]);
+/** `effects` are the changes the page may make. Without any it makes none. */
+export function actionReader(ownerOf: Owner, effects: readonly Effect[] = []) {
+  // A change whose result the page could not show afterwards is never made.
+  const permitted = (choice: Choice) => choice.exact === true && (!!choice.inverse || !!choice.before) && effects.some(e => e.label === choice.label && e.kind === choice.path.split('/')[1]);
 
   let revision = 1;
   let pending: { request: Request; matches: () => boolean } | undefined;
@@ -415,43 +396,6 @@ export function actionReader(ownerOf: Owner, effects: readonly Effect[] | undefi
     const href = doc.location.href;
     const choice = owner && unique(scan(doc, owner, popup).filter(c => c.token === args.token));
     if (!choice || choice.shut || !permitted(choice) || !owner || !args.submissionId || !args.attemptId || !args.target) throw Error('Action unavailable');
-    if (choice.edit) {
-      const name = args.name;
-      const {header, input, save} = choice.edit;
-      if (typeof name !== 'string' || !name || name !== clean(name) || name === choice.title ||
-          /[\u0000-\u001f\u007f]/.test(name) || name.length > 100 ||
-          (input.maxLength >= 0 && name.length > input.maxLength)) throw Error('Invalid name');
-      const current = () => doc.location.href === href && ownerOf(doc) === owner && doc.defaultView?.navigator.onLine !== false;
-      const sameEditor = (draftFilled = false) => {
-        if (!current() || unique(dialogs(doc)) !== choice.scope) return false;
-        const next = nameEditor(doc, owner, choice.scope);
-        if (!next || next.title !== choice.title || next.path !== choice.path ||
-            next.edit?.input !== input || next.edit.header !== header) return false;
-        // Filling a draft can enable Save. Never add a click to the plan.
-        return draftFilled || (next.token === choice.token && next.edit.save === save);
-      };
-      const matches = () => {
-        if (!save) return sameEditor(true) && input.value === name;
-        if (!current() || dialogs(doc).length) return false;
-        const after = entity(doc, owner);
-        return !!after.bound && after.page === choice.path && (after.owned || after.page === '/user/' + owner) &&
-          after.header?.querySelector('h1')?.textContent?.trim() === name;
-      };
-      const steps = [{op: 'fill', target: {css: locator(input)}, value: name},
-        ...(save ? [{op: 'click', input: 'trusted', target: {css: locator(save)}}] : [])];
-      return {
-        steps,
-        guard(element: Element | null, completed: number) {
-          if (!sameEditor() || !drawn(header)) return false;
-          if (completed === 0) {
-            if (element !== input || input.value !== choice.title) return false;
-          } else if (completed !== 1 || !save || element !== save || input.value !== name) return false;
-          if (!save || completed === 1) pending = {request: args, matches};
-          return true;
-        },
-        until: matches, deadlineMs: 6000,
-      };
-    }
     if (args.name !== undefined) throw Error('Unexpected name');
     if (choice.menu && popup) return pressEntry(doc, owner, choice, popup, args);
     const same = () => doc.location.href === href && ownerOf(doc) === owner && drawn(choice.scope);
@@ -459,7 +403,7 @@ export function actionReader(ownerOf: Owner, effects: readonly Effect[] | undefi
       if (doc.location.href !== href || ownerOf(doc) !== owner) return false;
       if (choice.before) return reordered(doc, owner, choice);
       return same() && scan(doc, owner).some(c => c.scope === choice.scope && c.path === choice.path &&
-        c.title === choice.title && c.key === choice.key && !c.shut && c.label === choice.inverse && c.exact === choice.exact);
+        c.title === choice.title && c.key === choice.key && !c.shut && !!choice.inverse && c.label === choice.inverse && c.exact === true);
     };
     return {
       steps: [{ op: 'click', input: 'trusted', target: { css: locator(choice.element) } }],
@@ -485,12 +429,12 @@ export function actionReader(ownerOf: Owner, effects: readonly Effect[] | undefi
         if (await until(() => !here() || scan(doc, owner).some(c => c.scope === scope && c.path === path &&
             c.key === key && c.exact && !c.shut && c.label === inverse), 700)) { done = here(); return; }
         const opener = drawn(scope) ? openerOf(scope) : undefined;
-        const menu = opener && await openPopup(opener);
+        const menu = opener && await openPopup(opener, () => here() && stands(doc, owner, path, scope, opener));
         if (!menu) continue;
         const labels = menuEntries(menu).map(e => synonyms[e.label] ?? e.label);
-        done = here() && tied(menu) && subject(doc, owner, path)?.scope === scope && !conflicts(scope, path) &&
+        done = here() && tied(menu) && subject(doc, owner, path)?.scope === scope && (normalize(doc.location.pathname) === path || belongs(opener, scope, path)) && !conflicts(scope, path) &&
           labels.filter(l => l === inverse).length === 1 && !labels.includes(choice.label);
-        await closePopup(menu);
+        await closePopup(menu, () => here() && stands(doc, owner, path, scope, opener));
       }
     }
     const matches = () => here() && (choice.before ? reordered(doc, owner, choice) : done);
@@ -513,17 +457,18 @@ export function actionReader(ownerOf: Owner, effects: readonly Effect[] | undefi
     const path = input?.path;
     const old = popup;
     popup = undefined;
-    if (old) await closePopup(old);
+    if (old) await closePopup(old, () => owner === old.owner && doc.location.href === old.href && stands(doc, old.owner, old.path, old.scope, old.opener));
     if (!path) return { state: 'closed' };
     if (!owner || dialogs(doc).length) return { state: 'busy' };
     const found = await until(() => subject(doc, owner, path), 1500);
     const opener = found && openerOf(found.scope);
     if (!found || !opener) return { state: 'none' };
     const href = doc.location.href;
-    const next = await openPopup(opener);
+    const same = () => doc.location.href === href && ownerOf(doc) === owner && stands(doc, owner, path, found.scope, opener);
+    const next = await openPopup(opener, same);
     if (!next) return { state: 'none' };
-    if (doc.location.href !== href || ownerOf(doc) !== owner || subject(doc, owner, path)?.scope !== found.scope) {
-      await closePopup(next);
+    if (!same()) {
+      await closePopup(next, same);
       return { state: 'none' };
     }
     popup = { ...next, ...found, owner, href };

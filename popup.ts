@@ -41,22 +41,23 @@ export const menuEntries = (popup: Popup) => Array.from(popup.root.querySelector
   .filter(e => drawn(e) && e.getAttribute('aria-disabled') !== 'true')
   .map(element => ({ element, label: entryLabel(element) }));
 
-export async function openPopup(opener: HTMLElement): Promise<Popup | undefined> {
+/** [same] says whether the button still stands for the item it was chosen for. It is asked right before every press. */
+export async function openPopup(opener: HTMLElement, same: () => boolean): Promise<Popup | undefined> {
   const doc = opener.ownerDocument;
   for (let turn = 0; turn < 2; turn++) {
     // A menu that is still closing would lend its rows to this one.
-    if (await until(() => !anyMenu(doc), 2000) !== true || !drawn(opener)) return;
+    if (await until(() => !anyMenu(doc), 2000) !== true || !drawn(opener) || !same()) return;
     opener.click();
     const root = await until(() => claims(opener) && anyMenu(doc), 1000);
     if (root) return { opener, root };
     // Pressed too soon after another menu closed, the button opens one without saying it is its own.
-    if (anyMenu(doc) && opener.isConnected) opener.click();
+    if (anyMenu(doc)) { if (!drawn(opener) || !same()) return; opener.click(); }
     await pause(300);
   }
 }
 
-export async function closePopup(popup: Popup) {
+export async function closePopup(popup: Popup, same: () => boolean) {
   const doc = popup.opener.ownerDocument;
-  if (drawn(popup.root) && popup.opener.isConnected && claims(popup.opener)) popup.opener.click();
+  if (drawn(popup.root) && popup.opener.isConnected && claims(popup.opener) && same()) popup.opener.click();
   await until(() => !drawn(popup.root) && !anyMenu(doc), 1500);
 }
