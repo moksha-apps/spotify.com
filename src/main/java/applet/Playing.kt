@@ -268,10 +268,11 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
 
     /** Whether the page says that nobody is signed in. Its rows change all the time and say nothing about that. */
     private suspend fun standing() = client.standings("main", "signedOut") { state ->
-        if (state == "guest") { apart(); sound.lapse() }
+        val against = state == "guest" || state == "expired"
+        if (against) { apart(); sound.lapse() }
         site.told("main", state)
         // This page is asked again too, from the beginning.
-        if (state == "guest" && site.tenant != null) { visits++; round++ }
+        if (against && site.tenant != null) { visits++; round++ }
     }
 
     /** Puts a new document in place for a person who asked for one and [agreed]. False when none came. */
@@ -502,7 +503,7 @@ internal suspend fun <T : Any> unless(over: suspend () -> Unit, work: suspend ()
     try { job.await() } catch (stop: CancellationException) { currentCoroutineContext().ensureActive(); null } finally { end.cancel() }
 }
 
-/** What the page says at this moment: "guest", "clear", or "unknown" while it is still loading. */
+/** What the page says at this moment: "guest", "expired", "clear", or "unknown" while it is still loading. */
 internal suspend fun Session.standing(context: String): String =
     control(context, "account", JSONObject().put("standing", true), ControlJson, ControlJson).optString("state")
 

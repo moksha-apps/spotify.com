@@ -29,13 +29,13 @@ function hydrating(doc: Document) {
 }
 
 /**
- * What the page says right now: "guest" when nobody is signed in, "clear" when nothing on it says so, and
- * "unknown" while it can't be told. Only a page that is still loading and has shown no account yet gets
+ * What the page says right now: "guest" when it offers to log in, "expired" when it says that a sign-in ran out,
+ * "clear" when nothing on it says either, and "unknown" while it can't be told. Only a page that is still loading and has shown no account yet gets
  * time for its header. One that has named somebody is believed at once.
  */
 export function standing(doc: Document) {
   if (doc.location.origin !== origin) return 'unknown';
-  if (expired(doc)) return 'guest';
+  if (expired(doc)) return 'expired';
   if (guest(doc)) return hasNamed(doc) || !hydrating(doc) ? 'guest' : 'unknown';
   if (Array.from(doc.querySelectorAll(account)).some(seen)) { nameSeen(doc); return 'clear'; }
   if (provenOwner(doc)) return 'clear';

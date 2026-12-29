@@ -335,14 +335,26 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         round++
     }
 
-    /** What a page says about its account by itself. "guest" covers everything personal before anything else happens. */
+    /** The page with the lists says that a sign-in ran out, which is not the same as nobody being signed in. */
+    private var expired = false
+
+    /** What a page says about its account by itself. One without it covers everything personal before anything else happens. */
     fun told(page: String, state: String) {
-        if (state == "guest") {
+        if (page == "browse") expired = state == "expired"
+        if (state == "guest" || state == "expired") {
             denials++
             if (page in denied) return
             denied = denied + page
             if (held != null) deny()
         } else if (held == null && state == "clear") denied = denied - page
+    }
+
+    /** Somebody is named after nobody seemed to be here, as on a slow start. So the question is asked again. */
+    private fun reopen() {
+        if (held != null || !guest || clash || shut) return
+        account = Account.Checking
+        wanted = null
+        round++
     }
 
     private fun deny() {
@@ -555,14 +567,22 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         // Its rows are read as soon as it says whose they are. If it never opens, this reading ends with it.
         launch { catalog.mount() }
         catalog.mount(drawn = false)
-        launch { client.standings("browse", "signedOutLists") { told("browse", it) } }
+        launch {
+            var look: Job? = null
+            client.standings("browse", "signedOutLists") { state ->
+                told("browse", state)
+                look?.cancel()
+                // The offer to log in is gone. That alone names nobody, but a name may follow it.
+                if (state == "clear" && held == null) look = launch { repeat(20) { if (guest && named() != null) return@launch reopen(); delay(500) } }
+            }
+        }
         client.onSignal { event ->
             if (event is SessionSignal.Account && event.context == "browse") {
                 // A new proof follows each lost one. One that comes unannounced is checked like a loss.
                 val news = !event.verified || (!waiting && epoch != null && epoch != event.epoch)
                 waiting = !event.verified
                 epoch = event.epoch
-                if (held != null && news) lost()
+                if (held != null && news) lost() else if (event.verified) reopen()
             }
         }.use {
             val known = withTimeoutOrNull(5000) { named() }
@@ -675,7 +695,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 unsure = false
                 check = Check.None
                 if (held != null) leave(Account.Expired)
-                account = if (known) Account.Expired else Account.Guest
+                account = if (known || expired) Account.Expired else Account.Guest
                 met = true
                 return null
             }
