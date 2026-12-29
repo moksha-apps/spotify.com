@@ -278,8 +278,8 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         return try { going.await() } catch (stop: CancellationException) { going.cancel(); throw stop } catch (_: Exception) { false }
     }
 
-    /** Runs [work] in place of whatever was loading. After a failure the next one starts on a fresh page. */
-    fun replace(work: suspend CoroutineScope.() -> Unit, failed: () -> Unit, done: () -> Unit) {
+    /** Runs [work] in place of whatever was loading. After a failure the next one starts on a fresh page. [cut] runs when something else ends it. */
+    fun replace(work: suspend CoroutineScope.() -> Unit, failed: () -> Unit, cut: () -> Unit = {}, done: () -> Unit) {
         release()
         request = scope.launch {
             try {
@@ -293,7 +293,8 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
             } finally {
                 if (isActive) done()
             }
-        }
+        // It can be cancelled before it has begun, which nothing inside it would notice.
+        }.also { it.invokeOnCompletion { why -> if (why is CancellationException) cut() } }
     }
 
     /** Ends the current request. A half-loaded place loads again when it is next shown. */

@@ -36,6 +36,8 @@ internal class Search(private val session: Session, private val catalog: Catalog
     private var wide = false
     /** The proof it was asked under ended, or the person left, before there was an answer. Nothing goes out again by itself. */
     var halted by mutableStateOf(false); private set
+    /** The request whose answer the screen waits for. An older one that ends late changes nothing. */
+    private var current: Any? = null
     private var visited: String? = null
     private var returning: Job? = null
     /** Who is signed in, also while that is being checked again. */
@@ -99,6 +101,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
     fun drop(item: Item) { opened = opened.filter { it.path != item.path } }
 
     private fun drop() {
+        current = null
         catalog.release()
         suggesting = false
         halted = false
@@ -119,6 +122,17 @@ internal class Search(private val session: Session, private val catalog: Catalog
         clearReturn()
         val by = holder()
         val first = pass()
+        val mine = Any()
+        current = mine
+        suggesting = suggestions
+        asked = wanted
+        hits = emptyList()
+        scroll = LazyListState()
+        failed = false
+        halted = false
+        none = false
+        wide = desktop
+        loading = true
         catalog.replace({
             if (suggestions) delay(600)
             val own = first ?: proof(by)
@@ -131,16 +145,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
             }
             read(wanted)
             // Nobody asked for a suggestion, so one that may not go out any more just ends.
-        }, { if (suggestions) drop() else failed = true }) { loading = false }
-        suggesting = suggestions
-        asked = wanted
-        hits = emptyList()
-        scroll = LazyListState()
-        failed = false
-        halted = false
-        none = false
-        wide = desktop
-        loading = true
+        }, { if (current === mine) { if (suggestions) drop() else failed = true } }, { cut(mine) }) { if (current === mine) loading = false }
     }
 
     /**
@@ -149,6 +154,15 @@ internal class Search(private val session: Session, private val catalog: Catalog
      */
     private suspend fun proof(by: String?): Pass =
         checkNotNull(withTimeoutOrNull(45_000) { snapshotFlow { pass() }.filterNotNull().first() }?.takeIf { by == null || it.owner == by }) { "Not proven" }
+
+    /** Something else took the page, or a new one took its place, before the answer came. */
+    private fun cut(request: Any) {
+        if (current !== request || !loading) return
+        if (suggesting) return drop()
+        loading = false
+        failed = true
+        halted = true
+    }
 
     private suspend fun read(wanted: String): Nothing = coroutineScope {
         var notice: Job? = null
