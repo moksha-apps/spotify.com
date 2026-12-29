@@ -52,6 +52,18 @@ function shelf(page: Element, name: RegExp, kind: string, limit: number) {
   return [...rows.values()];
 }
 
+/** Addresses the page itself links to outside Spotify, such as a podcast's own site. Nothing is made up from text. */
+function outward(root: Element) {
+  const found = new Map<string, { title: string; url: string }>();
+  for (const a of root.querySelectorAll<HTMLAnchorElement>('a[href^="https://"]')) {
+    if (found.size === 6) break;
+    if (!a.hostname || a.protocol !== 'https:' || a.username || a.password || a.port || a.href.length > 600 || !drawn(a) || !words(a) ||
+        /(^|\.)(spotify\.com|spotify\.link|scdn\.co|spotifycdn\.com|spoti\.fi)$/i.test(a.hostname)) continue;
+    if (!found.has(a.href)) found.set(a.href, { title: words(a, 80), url: a.href });
+  }
+  return found.size ? { links: [...found.values()] } : {};
+}
+
 /** Undefined when this layout is absent, null while it still shows another artist. */
 export function desktopArtist(doc: Document, id: string) {
   const page = Array.from(doc.querySelectorAll('main [data-testid="artist-page"][data-test-uri]')).find(drawn);
@@ -85,7 +97,7 @@ export function desktopArtist(doc: Document, id: string) {
   return { artistId: id, name, listeners: heard, bio, popular,
     releases: within(shelf(page, /^(Discography|Popular releases)$/i, 'album', 24), 9000),
     appearances: shelf(page, /^Appears on$/i, 'album', 8).map(plain),
-    related: shelf(page, /^Fans also like$/i, 'artist', 8).filter(row => row.id !== id).map(plain) };
+    related: shelf(page, /^Fans also like$/i, 'artist', 8).filter(row => row.id !== id).map(plain), ...outward(page) };
 }
 
 function rowDate(row: Element) {
@@ -127,7 +139,7 @@ export function desktopShow(doc: Document, id: string, limit = 30) {
   const [, stars, votes] = /^([0-5](?:[.,]\d)?) stars?(?:, ([\d.,]+[KM]?)(?: ratings?)?)?$/.exec(Array.from(main.querySelectorAll('button[aria-label*="star"]'))
     .filter(drawn).map(node => node.getAttribute('aria-label')!.trim())[0] ?? '') ?? [];
   return { showId: id, title: words(name), author: words(only(main, '[data-testid="entity-header"] [data-testid="entityAuthor"]'), 120),
-    description: words(story, 1200).replace(/\s*…?\s*Show more$/, '…'), rating: stars ? stars + (votes ? ` (${votes})` : '') : '',
+    description: words(story, 1200).replace(/\s*…?\s*Show more$/, '…'), rating: stars ? stars + (votes ? ` (${votes})` : '') : '', ...outward(main),
     more: Array.from(main.querySelectorAll('button')).some(button => drawn(button) && /^Load more episodes$/i.test(words(button))),
     episodes: limit > 30 ? [...episodes.values()] : within([...episodes.values()], 22000) };
 }

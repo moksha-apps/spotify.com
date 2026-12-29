@@ -31,14 +31,21 @@ internal data class Episode(val id: String, val title: String, val date: String 
 }
 internal data class Show(
     val name: String, val episodes: List<Episode>, val description: String, val rating: String, val book: BookPage? = null,
-    val author: String = "", val more: Boolean = false,
+    val author: String = "", val more: Boolean = false, val links: List<Outside> = emptyList(),
 )
+/** An address on Spotify's page that leads away from Spotify. */
+internal data class Outside(val title: String, val url: String) {
+    val host: String get() = android.net.Uri.parse(url).host.orEmpty().removePrefix("www.")
+}
+
+private fun outside(data: JSONObject) = data.optJSONArray("links")?.map(6) { Outside(it.getString("title"), it.getString("url")) }.orEmpty()
+    .filter { it.url.startsWith("https://") && it.host.isNotEmpty() }
 internal data class Cue(val seconds: Int, val label: String)
 internal data class Notes(val title: String, val summary: String, val meta: String, val chapters: List<Cue>, val transcript: List<Cue>)
 /** One of an artist’s best known songs. [plays] is Spotify’s own count, when its page shows one. */
 internal data class Popular(val id: String, val title: String, val art: String, val plays: String, val explicit: Boolean)
 internal data class Discography(
-    val albums: List<Hit>, val popular: List<Popular>, val bio: String, val appearances: List<Hit>, val related: List<Hit>, val listeners: String,
+    val albums: List<Hit>, val popular: List<Popular>, val bio: String, val appearances: List<Hit>, val related: List<Hit>, val listeners: String, val links: List<Outside> = emptyList(),
 )
 
 internal fun normalized(term: String) = term.trim().replace(Regex("\\s+"), " ").lowercase()
@@ -334,7 +341,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         return Discography(
             data.getJSONArray("releases").map(24) { Hit(it.id(), it.getString("title"), place.title, it.optString("art"), note = it.optString("note").replace(" • ", " · ")) }.distinctBy { it.id },
             data.getJSONArray("popular").map(10) { Popular(it.id(), it.getString("title"), it.optString("art"), it.optString("plays"), it.optBoolean("explicit")) }.distinctBy { it.id },
-            data.optString("bio"), links("appearances", "album"), links("related", "artist"), data.optString("listeners"))
+            data.optString("bio"), links("appearances", "album"), links("related", "artist"), data.optString("listeners"), outside(data))
     }
 
     private fun show(data: JSONObject, place: Place): Show? {
@@ -367,7 +374,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         val rows = data.getJSONArray("episodes").map(30, ::episode).distinctBy { it.id }
         require(rows.isNotEmpty())
         return Show(data.getString("title"), rows, data.optString("description"), data.optString("rating"),
-            author = data.optString("author"), more = data.optBoolean("more"))
+            author = data.optString("author"), more = data.optBoolean("more"), links = outside(data))
     }
 
     private fun episode(row: JSONObject) =

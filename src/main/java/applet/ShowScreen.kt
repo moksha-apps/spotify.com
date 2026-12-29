@@ -68,6 +68,7 @@ private const val UNPLAYED = "Oldest first, unplayed"
                         Glyph(Icon.StarFull, colors.accent, size = 18.dp); Text(show.rating, style = small(colors.ink))
                     }
                     if (!show?.description.isNullOrBlank()) Column(Modifier.padding(horizontal = Gutter, vertical = 6.dp)) { More(show.description, 3) }
+                    show?.links?.let { OutsideRows(app, it) }
                     if (book?.sample?.isNotEmpty() == true) Column(Modifier.padding(horizontal = Gutter, vertical = 10.dp)
                         .fillMaxWidth().background(colors.tile, colors.shape).padding(horizontal = 14.dp, vertical = 12.dp)) {
                         Text("Spotify lists a ${book.sample}. The full book may not be in your plan.", style = body())

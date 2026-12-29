@@ -37,7 +37,7 @@ internal fun App.share(path: String, title: String) = over.open("Share “$title
 
 internal fun App.copyLink(path: String) = copy(SITE + path, "Link copied")
 
-private fun App.copy(text: String, done: String) {
+internal fun App.copy(text: String, done: String) {
     over.close()
     if (clip(text)) over.say(done)
 }

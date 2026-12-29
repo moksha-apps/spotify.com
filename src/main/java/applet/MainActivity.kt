@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
             get() = Motion.calm
             set(value) { Motion.calm = value; prefs.edit().putBoolean("still", value).apply() }
         override fun website(page: PlayerPage?, title: String, detail: String) = visit(page, title, detail)
+        override fun outside(link: Outside) = leave(link)
         override fun login() = logIn()
         override fun timer(minutes: Int) = setTimer(minutes)
         override fun permit(done: () -> Unit) = askProtected(done)
@@ -354,6 +355,22 @@ class MainActivity : ComponentActivity() {
             session = null
             previous?.close()
             recreate()
+        }
+    }
+
+    /** Another site, opened by the person. It never takes the place of Spotify's page, which stays where it is. */
+    private fun leave(link: Outside) {
+        val client = session ?: return
+        val app = app ?: return
+        if (busy || websiteVisible) return
+        if (!webView) return app.over.ask("This browser can’t open other sites here", "Copy the address to open ${link.host} in your own browser, or choose Android System WebView in Moksha Settings.",
+            "Copy address", "Close") { app.copy(link.url, "Address copied") }
+        busy = true
+        scope.launch {
+            val open = try { client.openLink("main", link.url, WebsiteSheet(link.host)) }
+                catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
+                finally { busy = false }
+            if (!open && session === client) app.over.say("${link.host} didn’t open", "Copy address") { app.copy(link.url, "Address copied") }
         }
     }
 

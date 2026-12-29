@@ -23,6 +23,8 @@ internal interface Host {
     /** The person asked this applet to keep still, on top of Android's own setting. */
     var still: Boolean
     fun website(page: PlayerPage? = null, title: String = "Spotify", detail: String = "")
+    /** Opens [link] over the applet in a browser that shares nothing with Spotify's page. */
+    fun outside(link: Outside)
     fun login()
     /** Stops playback after [minutes], at the [END] of what is playing, or never when 0. */
     fun timer(minutes: Int)

@@ -213,6 +213,7 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
                     More(artist.bio)
                 }
             }
+            if (artist.links.isNotEmpty()) item("links") { Column(Modifier.padding(top = 12.dp)) { OutsideRows(app, artist.links) } }
             shelf(app, "Appears on", artist.appearances)
             shelf(app, "Fans also like", artist.related)
             if (artist.popular.isEmpty() && artist.albums.isEmpty()) item("none") {
@@ -220,6 +221,11 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
             }
         }
     }
+}
+
+/** Links the page has to other sites, each with the address it goes to. */
+@Composable internal fun OutsideRows(app: App, links: List<Outside>) {
+    for (link in links) MenuRow(link.title.takeUnless { "://" in it } ?: link.host, icon = Icon.Globe, note = if ("://" in link.title) "" else link.host, trailing = { Glyph(Icon.Out, colors.muted, size = 16.dp) }) { app.host.outside(link) }
 }
 
 private fun LazyListScope.shelf(app: App, title: String, rows: List<Hit>) {
