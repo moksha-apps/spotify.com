@@ -45,10 +45,12 @@ internal class Search(private val session: Session, private val catalog: Catalog
     /** The proof that holds right now, and whether one still does. */
     var pass: () -> Pass? = { null }
     var honors: suspend (Pass, Boolean) -> Boolean = { _, _ -> false }
+    /** The one way words leave: to the page that plays when true, else to the one that searches. That page checks whose they are. */
+    var send: suspend (Pass, String, Boolean, suspend () -> Boolean) -> Boolean? = { _, _, _, _ -> false }
     /** Spotify said that nobody is signed in. Only then may what is typed go out before it is submitted. */
     var anonymous: () -> Boolean = { false }
-    /** The page itself says so right now. Every suggestion asks that anew before it goes out. */
-    var nobody: suspend () -> Boolean = { false }
+    /** The page itself says so right now. Every suggestion asks that anew before it goes out, and once more in the step that takes it. */
+    var nobody: suspend (Boolean) -> Boolean = { false }
 
     /** Where the person is. */
     var place: () -> Any? = { null }
@@ -144,17 +146,18 @@ internal class Search(private val session: Session, private val catalog: Catalog
         catalog.replace({
             if (suggestions) delay(600)
             val own = first ?: proof(by)
+            val page = PlayerPage.Search(wanted, kind)
+            val path = if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path
+            catalog.again(path)
             catalog.mount(desktop)
             // A new page needs a moment before it can say whose it is.
             withTimeoutOrNull(if (suggestions) 5_000 else 8_000) {
-                while (pass()?.let { it.owner == own.owner && it.seal == own.seal } == true && !(if (suggestions) nobody() else honors(own, false))) delay(200)
+                while (pass()?.let { it.owner == own.owner && it.seal == own.seal } == true && !(if (suggestions) nobody(false) else honors(own, false))) delay(200)
             }
-            val page = PlayerPage.Search(wanted, kind)
-            val sent = catalog.once(if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path, { over(own) }) {
-                honors(own, false).also { if (!it) halted = true } && (!suggestions || suggest && nobody())
-            }
+            val sent = catalog.once(path, { over(own) }) { send(own, it, false) { current === mine && (!suggestions || suggest && nobody(true)) } }
+            if (sent == false) { halted = true; error("Not sent") }
             // The page may have gone and lost its proof on the way. Its results count once the same person is back.
-            if (!sent) check(withTimeoutOrNull(20_000) { snapshotFlow { pass() }.filterNotNull().first() }?.owner == own.owner) { "Not proven" }
+            if (sent == null) check(withTimeoutOrNull(20_000) { snapshotFlow { pass() }.filterNotNull().first() }?.owner == own.owner) { "Not proven" }
             read(wanted)
             // Nobody asked for a suggestion, so one that may not go out any more just ends.
         }, { if (current === mine) { if (suggestions) drop() else failed = true } }, { cut(mine) }) { if (current === mine) loading = false }
@@ -283,15 +286,20 @@ internal class Search(private val session: Session, private val catalog: Catalog
 
     /**
      * Opens Spotify's own search and gives the address it stands at, or null when [visit] is over or nothing opened.
-     * The words go along only for a guest, when the page that plays says so itself right before it loads. Somebody
-     * signed in types them there: that page moves in its own time, and nothing can tell it whose words they were.
+     * Where the results already stand on a page that names the member, that page simply opens. Otherwise somebody
+     * signed in types the words there. A guest's go along when that page itself says so in the step that takes them.
      */
     suspend fun open(visit: Visit, stage: Stage): String? = stage.alone {
-        val named = visit.own?.owner != null
-        if (named && stage.settled && stage.slide(BLANK) { visit.live }) return@alone BLANK
-        val there = if (visit.own == null || named) stage.load(BLANK) { visit.live }
-            else stage.load(visit.page.path, instead = { BLANK.takeIf { visit.live } }) { visit.live && honors(visit.own, true) && visit.live }
-        if (there) stage.at else BLANK.takeIf { stage.replaced }
+        val own = visit.own
+        val named = own?.owner
+        if (own != null && stage.settled) {
+            if (named == null) { if (visit.live && stage.depart(visit.page.path) { send(own, visit.page.path, true) { visit.live } }) return@alone visit.page.path }
+            else {
+                for (path in with(visit.page) { setOf(path, mobilePath, desktopPath) }) if (visit.live && stage.confirms(path, named)) return@alone path
+                if (stage.slide(BLANK) { visit.live }) return@alone BLANK
+            }
+        }
+        if (stage.load(BLANK) { visit.live }) stage.at else BLANK.takeIf { stage.replaced }
     }
 
     fun siteOpened() {

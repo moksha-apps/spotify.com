@@ -302,20 +302,36 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         return name == given.owner.orEmpty() && (given.owner != null || word(page) == "guest") && same()
     }
 
-    /** Whether the page that searches says right now that nobody is signed in, and no page names anyone. */
-    suspend fun nobody(): Boolean {
+    /**
+     * Sends the page that searches, or with [player] the one that plays, to the search [path] for [given]. What the page
+     * says of itself is read first and whose it is after that, and the page then goes only if both are still the same.
+     * False when nothing went out, null when nothing says whether it did.
+     */
+    suspend fun send(given: Pass, path: String, player: Boolean, wanted: suspend () -> Boolean): Boolean? {
+        val page = if (player) "main" else "browse"
+        val word = says(page) ?: return false
+        if ((given.owner == null) != (word.claim == 0) || !honors(given, player) || !wanted()) return false
+        // Asking took a moment, and nothing may come between this look and the request.
+        if (pass.let { it?.owner != given.owner || it?.seal != given.seal }) return false
+        return client.depart(page, path, word)
+    }
+
+    /** Whether the page that searches says right now that nobody is signed in, and no page names anyone. [going] is for the step that is about to move it. */
+    suspend fun nobody(going: Boolean): Boolean {
         val before = round
         val named = try { withTimeoutOrNull(2_000) { client.accountScope("browse") ?: client.accountScope("main") ?: "" } }
             catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
         // What the page says of itself comes last, so nothing it was asked before is older than that.
-        return named == "" && word("browse") == "guest" && anonymous && !catalog.moving && round == before
+        return named == "" && word("browse") == "guest" && anonymous && (going || !catalog.moving) && round == before
     }
 
     /** What [page] says about its account right now, or null when it doesn't answer. */
-    private suspend fun word(page: String): String? = try { withTimeoutOrNull(2_000) { client.standing(page) } }
+    private suspend fun word(page: String): String? = says(page)?.state
+
+    private suspend fun says(page: String): Word? = try { withTimeoutOrNull(2_000) { client.standing(page) } }
         catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
         // An answer can be the first to bring a denial that the page has already taken back.
-        ?.also { if (it.count > 0 && heard[page] != it.page to it.count) told(page, it) }?.state
+        ?.also { if (it.count > 0 && heard[page] != it.page to it.count) told(page, it) }
 
     private suspend fun named(page: String = "browse") = try { client.accountScope(page) }
         catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }

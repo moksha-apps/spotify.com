@@ -91,19 +91,18 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
      * Replaces the page, which is the only way anything here does. What played or was pressed ends with the
      * old document. True only once a new one stands at [path], silent. A [press] that needs the new page
      * keeps its place and nothing else. [allowed] is asked right before the page is sent anywhere. [agreed] is
-     * what [consent] gave, for a person who has already been asked. Without leave the page goes to what [instead] gives, if anywhere.
+     * what [consent] gave, for a person who has already been asked.
      */
-    suspend fun load(path: String, press: Sound.Press? = null, agreed: Int = -1, instead: () -> String? = { null }, allowed: suspend () -> Boolean = { true }): Boolean {
+    suspend fun load(path: String, press: Sound.Press? = null, agreed: Int = -1, allowed: suspend () -> Boolean = { true }): Boolean {
         replaced = false
         if (used && agreed != uses && !spare(false)) return false
         if (!(if (press != null) press.hush() else sound.quiet())) return false
         val old = where(path)?.optString("page").orEmpty()
         val since = System.currentTimeMillis()
         // Asking the person and the page took a while, and the press can be over.
-        val goal = if (allowed()) path else instead() ?: return false
-        if (press?.live == false) return false
+        if (!allowed() || press?.live == false) return false
         away = true
-        if (!client.loadPath("main", goal)) return false
+        if (!client.loadPath("main", path)) return false
         fresh("")
         // Asking to go somewhere is not being there. Only another document proves it.
         val page = withTimeoutOrNull(20_000) {
@@ -119,8 +118,8 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         if (!sound.replaced(page)) return false
         replaced = true
         // Spotify can still settle on the address for a moment.
-        withTimeoutOrNull(3_000) { while (!stands(goal)) delay(250); at = goal }
-        return at == goal
+        withTimeoutOrNull(3_000) { while (!stands(path)) delay(250); at = path }
+        return at == path
     }
 
     /** Null when the page can't say, also when it is broken. A broken page has to be replaceable too. */
@@ -151,6 +150,15 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
             if (withTimeoutOrNull(2000) { while (client.accountScope("main") == null) delay(150); true } == null) return false
         }
         return false
+    }
+
+    /** Follows a move to [path] that [send] asks of the page itself. True once the page stands there. */
+    suspend fun depart(path: String, send: suspend () -> Boolean?): Boolean {
+        seat++
+        away = true
+        val there = send() == true && withTimeoutOrNull(3_000) { while (!stands(path)) delay(100); true } == true
+        if (there) at = path
+        return there
     }
 
     /** The person had the page to themselves, so it can be anywhere now. */
@@ -498,7 +506,7 @@ internal suspend fun Session.news(context: String): String {
 }
 
 /** Runs [work] and gives it up as soon as [over] ends. Null then. */
-internal suspend fun <T : Any> unless(over: suspend () -> Unit, work: suspend () -> T): T? = coroutineScope {
+internal suspend fun <T> unless(over: suspend () -> Unit, work: suspend () -> T): T? = coroutineScope {
     val job = async { work() }
     val end = launch { over(); job.cancel() }
     try { job.await() } catch (stop: CancellationException) { currentCoroutineContext().ensureActive(); null } finally { end.cancel() }
@@ -507,16 +515,26 @@ internal suspend fun <T : Any> unless(over: suspend () -> Unit, work: suspend ()
 /**
  * What a page says about its account: "guest", "expired", "clear", or "unknown" while it is still loading. [count]
  * is how often the document [page] has said that nobody is signed in, and [kind] what it said the last time. The
- * count never goes down, so a denial that was taken back at once is still in whatever is heard next.
+ * count never goes down, so a denial that was taken back at once is still in whatever is heard next. [claim] numbers
+ * the account the page names, and is 0 while it names none. Only an answer to a question carries it.
  */
-internal class Word(val state: String, val count: Int, val kind: String, val page: String) {
-    constructor(from: JSONObject) : this(from.optString("state"), from.optInt("count"), from.optString("kind"), from.optString("page"))
+internal class Word(val state: String, val count: Int, val kind: String, val page: String, val claim: Int = 0) {
+    constructor(from: JSONObject) : this(from.optString("state"), from.optInt("count"), from.optString("kind"), from.optString("page"), from.optInt("claim"))
     val against get() = state == "guest" || state == "expired"
 }
 
 /** What the page says at this moment. */
 internal suspend fun Session.standing(context: String): Word =
     Word(control(context, "account", JSONObject().put("standing", true), ControlJson, ControlJson))
+
+/**
+ * Asks the page to go to a search. The page checks in the same step that it is still the document [word] came from,
+ * with the same account, and that the request isn't old. False when it stayed, null when nothing says what it did.
+ */
+internal suspend fun Session.depart(context: String, path: String, word: Word): Boolean? = try {
+    val to = JSONObject().put("path", path).put("page", word.page).put("claim", word.claim).put("before", System.currentTimeMillis() + 2_000)
+    control(context, "account", JSONObject().put("depart", to), ControlJson, ControlJson).optBoolean("moved")
+} catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
 
 /** Tells [heard] each time that changes, as soon as the page shows it. */
 internal suspend fun Session.standings(context: String, feed: String, heard: (Word) -> Unit) {

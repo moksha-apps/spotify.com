@@ -1,4 +1,4 @@
-import { accountNews, checkAccount, denials, onDenial, wasDenied, watchAccount } from './account.ts';
+import { accountNews, checkAccount, denials, lost, onDenial, wasDenied, watchAccount } from './account.ts';
 import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './details';
 import { desktopArtist, desktopEpisode, desktopShow, moreEpisodes } from './desktop';
 import { actionReader, supported } from './actions';
@@ -468,6 +468,34 @@ const ticket = crypto.randomUUID();
 /** What the page says about its account now, and every time it has said that nobody is signed in. */
 const word = (doc: Document) => { const state = standing(doc); return { state, page: ticket, ...denials(doc) }; };
 
+let claimed = { id: '', lost: 0, count: 0 };
+/** A number for the account this page names right now, or 0 for none. A loss or another name gives the next number. */
+function claim(doc: Document) {
+  const id = currentOwner(doc) || '';
+  if (id !== claimed.id || lost(doc) !== claimed.lost) claimed = { id, lost: lost(doc), count: claimed.count + 1 };
+  return id ? claimed.count : 0;
+}
+
+type Departure = { path?: unknown; page?: unknown; claim?: unknown; before?: unknown };
+/**
+ * Takes this document to a search. The words come together with the document, the account and the time they were
+ * meant for, and all of that is checked in the same step that moves the page, so nothing can change in between.
+ */
+function depart(doc: Document, to: Departure) {
+  const { location, defaultView: view } = doc;
+  if (!view || location.origin !== 'https://open.spotify.com' || typeof to.path !== 'string' || !/^\/search\/[^/]/.test(to.path)) return false;
+  if (to.page !== ticket || typeof to.before !== 'number' || Date.now() >= to.before) return false;
+  // Nobody's words need the page to say that nobody is here. Not knowing isn't enough.
+  if (to.claim === 0 ? claim(doc) !== 0 || standing(doc) !== 'guest' : claim(doc) !== to.claim) return false;
+  const goal = new URL(to.path, location.origin);
+  if (goal.origin !== location.origin) return false;
+  // The results already stand here, so the words need not go out again.
+  if (location.pathname + location.search === goal.pathname + goal.search) return true;
+  view.history.pushState({}, '', goal.href);
+  view.dispatchEvent(new PopStateEvent('popstate', { state: view.history.state }));
+  return true;
+}
+
 // Says only whether nobody is signed in here. It comes apart from the rows, so rows that change can't hide or delay it.
 function standingFeed() {
   return feed({
@@ -526,8 +554,8 @@ startAgent(definePageModule({
     doc.addEventListener('visibilitychange', silenceHidden);
     doc.addEventListener('play', silenceHidden, true);
   },
-  controls: { playback, account: async (input: { visit?: unknown; news?: unknown; standing?: unknown }, doc: Document) =>
-    input?.standing === true ? word(doc) : ({ state: input?.news === true ? await accountNews(doc) : await checkAccount(doc, Number(input?.visit) || 0) }), itemMenu: actions.itemMenu, moreEpisodes },
+  controls: { playback, account: async (input: { visit?: unknown; news?: unknown; standing?: unknown; depart?: Departure }, doc: Document) =>
+    input?.depart ? { moved: depart(doc, input.depart) } : input?.standing === true ? { ...word(doc), claim: claim(doc) } : ({ state: input?.news === true ? await accountNews(doc) : await checkAccount(doc, Number(input?.visit) || 0) }), itemMenu: actions.itemMenu, moreEpisodes },
   commands: { changeItem: actions.plan, startPlaying: startPlan },
   readers: {
     changeResult: value(actions.evidence),

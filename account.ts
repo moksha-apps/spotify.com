@@ -19,7 +19,7 @@ export const hasNamed = (doc: Document) => named.has(doc);
 
 // How often a document has lost its proof. An answer that was asked for before the last time is too old to use.
 const losses = new WeakMap<Document, number>();
-const lost = (doc: Document) => losses.get(doc) ?? 0;
+export const lost = (doc: Document) => losses.get(doc) ?? 0;
 export const forgetOwner = (doc: Document) => { proofs.delete(doc); losses.set(doc, lost(doc) + 1); };
 // Documents that have said nobody is signed in. Whatever they went on showing since then is no evidence.
 // They are counted, since the page can take one back before anybody has heard of it.

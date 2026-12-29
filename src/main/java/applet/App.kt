@@ -94,6 +94,7 @@ internal class App(
         search.holder = { site.tenant }
         search.pass = { site.pass }
         search.honors = site::honors
+        search.send = site::send
         search.anonymous = { site.anonymous }
         search.nobody = site::nobody
         search.place = { trail.tab to trail.top }
