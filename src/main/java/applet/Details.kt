@@ -151,9 +151,6 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
     val path = place.path
     // A picture appears only once Spotify's own page has shown one for this person.
     val art = place.art.ifBlank { app.site.page(path).rows?.firstOrNull()?.cover.orEmpty() }
-    val whole = artist?.let { when (place.part) { APPEARS -> it.appearances; RELATED -> it.related; else -> null } }
-    if (whole != null) return Whole(app, place, whole)
-    if (artist != null && place.part == RELEASES) return Releases(app, place, artist.albums)
     val listeners = artist?.listeners.orEmpty().let { if (it.isEmpty()) "" else "$it monthly listeners" }
     Column(Modifier.fillMaxSize()) {
         ScrollHeader(scroll, place.title, { app.back() }, always = art.isEmpty())
@@ -199,7 +196,7 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
             }
             if (artist.albums.isNotEmpty()) item("albums") {
                 Column {
-                    SectionTitle(RELEASES) { place.part = RELEASES }
+                    SectionTitle(RELEASES) { app.shelf(RELEASES, place) }
                     LazyRow(state = rail(), contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(artist.albums, key = { it.id }) { hit -> Card(app, hit.item(), 144.dp, note = hit.note.isNotEmpty()) }
                     }
@@ -212,8 +209,8 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
                 }
             }
             if (artist.links.isNotEmpty()) item("links") { Column(Modifier.padding(top = 12.dp)) { OutsideRows(app, artist.links) } }
-            shelf(app, APPEARS, artist.appearances) { place.part = APPEARS }
-            shelf(app, RELATED, artist.related) { place.part = RELATED }
+            shelf(app, APPEARS, artist.appearances) { app.shelf(APPEARS, place) }
+            shelf(app, RELATED, artist.related) { app.shelf(RELATED, place) }
             if (artist.popular.isEmpty() && artist.albums.isEmpty()) item("none") {
                 Empty("Nothing listed here", "Spotify’s page for this artist showed no songs or releases.", action = "See it on Spotify") { app.visit(path) }
             }
@@ -226,34 +223,35 @@ internal fun songs(count: Int) = if (count == 1) "1 song" else "$count songs"
     for (link in links) MenuRow(link.title.takeUnless { "://" in it } ?: link.host, icon = Icon.Globe, note = if ("://" in link.title) "" else link.host, trailing = { Glyph(Icon.Out, colors.muted, size = 16.dp) }) { app.host.outside(link) }
 }
 
+/** Where a shelf of an artist's page stands: the artist, then the name of the shelf. */
+internal const val SHELF = "shelf/"
 private const val APPEARS = "Appears on"
 private const val RELATED = "Fans also like"
 private const val RELEASES = "Discography"
 
 /** One shelf of an artist's page as a page of its own. Back returns to the artist, where they were. */
-@Composable private fun Whole(app: App, place: Place, rows: List<Hit>) {
-    fun leave() { place.part = "" }
-    BackHandler(true, ::leave)
+@Composable internal fun ShelfPage(app: App, place: Place, above: Place) {
+    val artist = above.artist ?: return
+    val name = place.id
+    if (name == RELEASES) return Releases(app, above, artist.albums)
+    val items = remember(artist, name) { (if (name == RELATED) artist.related else artist.appearances).map { it.item() } }
     Column(Modifier.fillMaxSize()) {
-        PageHeader(place.part, ::leave, place.title)
-        val items = remember(rows) { rows.map { it.item() } }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
-            items(app, items, if (place.part == RELATED) "Small grid" else "Grid", null)
+        PageHeader(name, { app.back() }, above.title)
+        LazyColumn(Modifier.weight(1f), state = place.scroll, contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+            items(app, items, if (name == RELATED) "Small grid" else "Grid", null)
         }
     }
 }
 
-/** Every loaded release, on a page of its own like the other shelves. */
+/** Every loaded release. The order, layout and kind stay with the artist's page, so they are the same next time. */
 @Composable private fun Releases(app: App, place: Place, albums: List<Hit>) {
-    fun leave() { place.part = "" }
-    BackHandler(true, ::leave)
     val look = place.look
     val sorts = remember(albums) { releases(albums) }
     val sort = place.release.takeIf { it in sorts }
     val rows = remember(albums) { albums.map { it.item() } }
     val shown = remember(albums, sort, look.order) { arrange(rows.filterIndexed { at, _ -> sort == null || releaseSort(albums[at]) == sort }, look) }
     Column(Modifier.fillMaxSize()) {
-        PageHeader(place.title, ::leave)
+        PageHeader(place.title, { app.back() })
         if (sorts.size > 1) Tabs(listOf("All") + sorts, sort ?: "All") { place.release = if (it == "All") "" else it; look.scroll.requestScrollToItem(0) }
         SortBar(app, rows, look)
         LazyColumn(Modifier.weight(1f), state = look.scroll, contentPadding = PaddingValues(bottom = 24.dp)) {

@@ -317,6 +317,7 @@ private fun length(from: Scene, to: Scene) = when {
         place.path == ADD -> AddScreen(app, place)
         place.path == BLEND -> BlendScreen(app)
         place.path.startsWith(PREFS) -> PrefScreen(app, place)
+        place.above != null -> ShelfPage(app, place, place.above)
         !place.public -> ListScreen(app, place)
         place.kind == "album" -> AlbumScreen(app, place)
         place.kind == "artist" -> ArtistScreen(app, place)

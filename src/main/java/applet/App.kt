@@ -154,6 +154,9 @@ internal class App(
     /** Somebody is signed in and nothing proves right now that it is still them. What they typed or chose stays covered. */
     val covered get() = member && site.owner == null
 
+    /** One shelf of an artist's page as a page of its own. */
+    fun shelf(name: String, artist: Place) = trail.open(Place(SHELF + artist.id + "/" + name, artist.title, who = site.holder, above = artist))
+
     fun open(path: String, title: String = "", art: String = "", byline: String = "") {
         search.focused = false
         trail.open(Place(path, title, art, byline, site.holder))
@@ -182,7 +185,7 @@ internal class App(
 
     fun keep() = kept ?: Bundle().apply {
         putString("tab", trail.tab.name)
-        putStringArray("places", trail.stack.map { it.path }.filter { it != EDIT && it != ADD }.toTypedArray())
+        putStringArray("places", trail.stack.filter { it.path != EDIT && it.path != ADD && it.above == null }.map { it.path }.toTypedArray())
         putString("owner", site.holder)
     }
 

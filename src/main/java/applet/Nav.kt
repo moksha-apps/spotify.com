@@ -33,7 +33,9 @@ internal val shared = mapOf("/collection/tracks" to "Liked Songs", "/collection/
 /** One opened screen. It keeps its scroll, filter and loaded details while it is in the stack. */
 internal class Place(val path: String, title: String = "", art: String = "", byline: String = "",
     /** Whose lists were open when this was. Its name is theirs, and shows to nobody else. */
-    val who: String? = null) {
+    val who: String? = null,
+    /** The artist page this is one shelf of. The shelf reads what that page holds. */
+    val above: Place? = null) {
     var title by mutableStateOf(title)
     var art by mutableStateOf(art)
     var byline by mutableStateOf(byline)
@@ -61,8 +63,6 @@ internal class Place(val path: String, title: String = "", art: String = "", byl
     var desktop = false
     /** How the page of all releases is sorted and drawn. */
     val look = ListView()
-    /** The shelf of the artist page that has the screen to itself. Empty for none. */
-    var part by mutableStateOf("")
     /** The one kind of release the artist page lists. Empty means all. */
     var release by mutableStateOf("")
     /** The artist page shows all its popular songs, not only the first five. */
