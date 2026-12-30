@@ -340,20 +340,21 @@ private fun length(from: Scene, to: Scene) = when {
     }) {
         for (tab in Tab.entries) {
             val on = tab == now
-            val tint by animateColorAsState(if (on) colors.accent else colors.muted, Motion.state(), label = "tint")
-            TabCell(tab.label, tab.icon, tint, on, Modifier.weight(1f).semantics { selected = on }.press(role = Role.Tab) { app.choose(tab) })
+            val tint = animateColorAsState(if (on) colors.accent else colors.muted, Motion.state(), label = "tint")
+            TabCell(tab.label, tab.icon, { tint.value }, on, Modifier.weight(1f).semantics { selected = on }.press(role = Role.Tab) { app.choose(tab) })
         }
-        TabCell("Create", Icon.Plus, colors.muted, false, Modifier.weight(1f).press { app.create() })
+        colors.muted.let { muted -> TabCell("Create", Icon.Plus, { muted }, false, Modifier.weight(1f).press { app.create() }) }
     }
 }
 
-@Composable private fun TabCell(label: String, icon: Icon, tint: Color, on: Boolean, modifier: Modifier) =
+/** The colour is read only while drawing, so a change of tab never sizes the labels again. */
+@Composable private fun TabCell(label: String, icon: Icon, tint: () -> Color, on: Boolean, modifier: Modifier) =
     Column(modifier.heightIn(min = 56.dp).padding(top = 8.dp, bottom = 6.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Glyph(icon, tint, wash = on)
+        Glyph(icon, tint, on)
         // Four labels share the width. The largest text sizes give up a little only where a label would be cut.
         BasicText(label, Modifier.padding(top = 2.dp),
-            TextStyle(tint, 11.sp, if (on) FontWeight.Bold else FontWeight.Medium, fontFamily = Sans, textAlign = TextAlign.Center),
-            maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(9.sp, 11.sp, .25.sp))
+            TextStyle(fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, fontFamily = Sans, textAlign = TextAlign.Center),
+            maxLines = 1, softWrap = false, color = { tint() }, autoSize = TextAutoSize.StepBased(9.sp, 11.sp, .25.sp))
     }
 
 /** A cover at full width on the night page. */

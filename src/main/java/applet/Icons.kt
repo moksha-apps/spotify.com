@@ -1,6 +1,7 @@
 package applet
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -11,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
@@ -115,16 +117,19 @@ internal enum class Icon(private val line: String, private val solid: String = "
 ) {
     Box(modifier.size(size).then(if (description == null) Modifier else Modifier.semantics {
         contentDescription = description
-    }).drawBehind {
-        scale(this.size.width / 24, Offset.Zero) {
-            icon.stroke?.let {
-                if (wash) drawPath(it, tint.copy(alpha = .16f))
-                drawPath(it, tint, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
-            icon.fill?.let { drawPath(it, tint) }
-        }
-    }, contentAlignment = Alignment.Center) {
+    }).drawBehind { glyph(icon, tint, wash) }, contentAlignment = Alignment.Center) {
         if (seconds != null) Text(seconds, style = mono(tint).copy(
             fontSize = with(LocalDensity.current) { (size * .32f).toSp() }))
     }
+}
+
+/** The same, for a [tint] that changes from frame to frame. Only the drawing follows it. */
+@Composable internal fun Glyph(icon: Icon, tint: () -> Color, wash: Boolean) = Spacer(Modifier.size(24.dp).drawBehind { glyph(icon, tint(), wash) })
+
+private fun DrawScope.glyph(icon: Icon, tint: Color, wash: Boolean) = scale(size.width / 24, Offset.Zero) {
+    icon.stroke?.let {
+        if (wash) drawPath(it, tint.copy(alpha = .16f))
+        drawPath(it, tint, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+    icon.fill?.let { drawPath(it, tint) }
 }
