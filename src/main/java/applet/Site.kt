@@ -154,12 +154,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     /** The document whose Home Spotify itself gave up on. Nothing more comes there, so it isn't waited for. */
     private var failed = -1
     val homeless get() = failed == catalog.document
-    /** A person has touched that page, so it isn't taken away by itself. */
-    private var used = false
-    /** A failed Home has been opened anew once without anybody asking. It starts over with Try again. */
-    private var renewed = false
-    /** A list has shown its rows, so the start is over. */
-    private var begun = false
+    /** The list a person asked for again while there was no connection. It loads once there is one. */
+    var awaited by mutableStateOf<String?>(null); private set
     /** Counts the rounds a person asked for. Each of them gets every try again. */
     private var asked = 0
     private var move: Job? = null
@@ -288,7 +284,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             if (state == "broken" && !opposed) { shut = true; left(false); catalog.renew(); return@launch }
             // A page that cannot name its account any more is not asked again. The next one starts fresh.
             // One that shows only a notice is looked at first, since that decides how often it opens again.
-            if (name == null) return@launch recheck(anew = !blank(state) && more())
+            if (name == null) return@launch recheck(anew = !blank(state) && catalog.spend())
             if (source != catalog.standing) return@launch recheck(anew = false)
             if (name != held) return@launch leave()
             unveil()
@@ -379,6 +375,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         left(true)
         pages.clear(); views.clear()
         offlineRows = emptyList(); person = ""
+        offline = false; awaited = null
         shut = false
         opposed = denied.isNotEmpty()
         held = null
@@ -446,7 +443,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         park()
         left(false)
         // The page with the lists has to answer too, so a new one takes the place of one that was closed for good.
-        if (shut) recheck()
+        if (shut) recheck(catalog.spend())
         settle()
     }
 
@@ -466,9 +463,9 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
                 // The person may be logging out on that page right now. Closing it asks everything anew.
                 if (!again && SystemClock.elapsedRealtime() - since >= 2_500 && check != Check.Lists && !stage.visible) {
                     again = true
-                    doubted = true
-                    doubt?.cancel()
-                    recheck(more())
+                    val anew = catalog.spend()
+                    doubted = doubted || anew
+                    recheck(anew)
                 }
             }
             freed()
@@ -515,7 +512,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         // The page has had its chance. While the phone is offline another one could only lose what is still drawn.
         val done = broken || !offline && wanted?.let { page(it).stuck } == true
         broken = false
-        afresh()
+        catalog.refill()
         if (held != null && (checking || disputed || done)) {
             // The screen goes back to asking at once, and the page with the lists opens anew in any case. What was
             // on the screen is asked for again once the new page and the one that plays have named the same person.
@@ -525,7 +522,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             unsure = false
             asked++
             pages.values.forEach { it.stuck = false }
-            recheck()
+            recheck(true)
             settle()
             if (renewing?.isActive != true) renewing = scope.launch { renew() }
             return
@@ -539,25 +536,11 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         round++
     }
 
-    /** Whoever asks for another try gets all of them. */
-    private fun afresh() { catalog.refill(); renewed = false; begun = false }
-
-    /** Whether a page that stopped naming its account may be replaced. During a start that counts like any other reopening. */
-    private fun more() = begun || catalog.spend()
-
     /**
-     * Spotify's Home says that it failed. While the person waits for it, a new page takes its place a single time.
-     * After that it is said at once, and the lists beside it, the search and the account go on in the same page.
+     * Home looks as if Spotify gave up on it. That is said at once, and only the person decides about another page.
+     * The lists beside it, the search and the account may still work in this one.
      */
-    private fun fell() {
-        val home = own("/")
-        if (home.rows != null) return
-        val shown = wanted == "/"
-        val again = shown && !renewed && !used && !catalog.busy && catalog.spend()
-        if (shown) move?.cancel()
-        home.stuck = !again
-        if (again) { renewed = true; recheck() }
-    }
+    private fun fell() { own("/").let { if (it.rows == null) it.stuck = true } }
 
     /**
      * Opens the page that plays again when it is the one that objects. It asks first when something may be left
@@ -585,9 +568,9 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         move?.cancel()
         clash = false
         doubted = false
-        afresh()
+        catalog.refill()
         asked++
-        if (account == Account.Member) { tries++; return recheck() }
+        if (account == Account.Member) { tries++; return recheck(true) }
         account = Account.Checking
         wanted = null
         catalog.renew()
@@ -596,18 +579,19 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     /**
      * A new page has to name the account. Everything personal goes out of sight before the old one does, whatever was
-     * still being asked there ends, and only the new page's answer brings it back.
+     * still being asked there ends, and only the new page's answer brings it back. Without [anew] the open page is
+     * asked again instead. Whoever isn't sent by the person passes what is left of the reopenings, and at the end of
+     * them the cover stays and offers Try again.
      */
-    private fun recheck(anew: Boolean = true) {
+    private fun recheck(anew: Boolean) {
         doubt?.cancel()
         move?.cancel()
         rested = false
         seal++
         check = Check.Lists
-        shut = false
         park()
         left(false)
-        if (anew) catalog.renew()
+        if (anew) { shut = false; offline = false; awaited = null; catalog.renew() }
         round++
     }
 
@@ -619,18 +603,16 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         if (path == "/queue") own(path).rows = null
         wanted = path
         move?.cancel()
-        move = scope.launch { go(path, force) }
+        // Loading anything without a connection would only lose the page that is there.
+        awaited = path.takeIf { force && offline }
+        if (awaited == null) move = scope.launch { go(path, force) }
     }
 
     private suspend fun go(path: String, force: Boolean = false) {
         val page = own(path)
         val again = force || page.stuck
         // Asking the same document once more for a Home it gave up on would only take time.
-        if (path == "/" && failed == catalog.document && catalog.at == "/" && account == Account.Member) {
-            if (!force) return fell()
-            page.stuck = false
-            return recheck()
-        }
+        if (path == "/" && homeless && catalog.at == "/" && account == Account.Member) return fell()
         page.stuck = false
         // Leaving the queue's page and coming back makes Spotify draw it again, without costing the page its proof.
         if (past) { if (catalog.travel("/", false)) past = false }
@@ -837,8 +819,10 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             }
             if (nobody >= if (held == null) 2 else 4) {
                 if (held != null && !doubted) {
+                    // Without another page to ask, one alone doesn't end a sign-in. The person can still have it asked.
+                    if (!catalog.spend()) { delay(2_000); continue }
                     doubted = true
-                    recheck()
+                    recheck(true)
                     return null
                 }
                 unsure = false
@@ -862,13 +846,13 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             if (ours()) offlineRows = drawn
             return
         }
+        awaited?.let { awaited = null; if (it == wanted) want(it, true) }
         val path = top.optString("page")
         if (path.isEmpty()) return
         if (moves && account == Account.Member && !catalog.moving) catalog.at = path
         if (top.optBoolean("failed")) {
             if (!moves || account != Account.Member || catalog.at != path) return
             failed = catalog.document
-            used = top.optBoolean("used")
             return fell()
         }
         if (moves) failed = -1
@@ -888,7 +872,6 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         if (items.isEmpty()) return
         val page = own(path)
         page.rows = items
-        begun = begun || moves
         page.readAt = SystemClock.elapsedRealtime()
         page.stuck = false
     }

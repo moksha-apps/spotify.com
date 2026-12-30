@@ -1,4 +1,4 @@
-import { accountNews, checkAccount, denials, lost, onDenial, touched, wasDenied, watchAccount } from './account.ts';
+import { accountNews, checkAccount, denials, lost, onDenial, wasDenied, watchAccount } from './account.ts';
 import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './details';
 import { desktopArtist, desktopEpisode, desktopShow, moreEpisodes } from './desktop';
 import { actionReader, supported } from './actions';
@@ -379,7 +379,7 @@ let settled = { path: '', rows: '' };
 
 const names: Record<string, string> = { '/recents': '/recently-played', '/preferences': '/settings' };
 
-function place(doc: Document, items: ReturnType<typeof visibleCollection>, member: boolean) {
+function place(doc: Document, items: ReturnType<typeof visibleCollection>, failed: boolean) {
   const address = doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/(.)\/$/, '$1');
   const path = names[address] ?? address;
   const rows = items.map(item => item.key).join(' ');
@@ -387,7 +387,7 @@ function place(doc: Document, items: ReturnType<typeof visibleCollection>, membe
     return [{ key: 'waiting', value: { waiting: true, page: path } }];
   settled = { path, rows };
   if (items.length) return items.map(({ key, value }) => ({ key, value: { ...value, page: path } }));
-  if (member && homeFailed(doc) === 'yes') return [{ key: 'failed', value: { failed: true, used: touched(doc), page: path } }];
+  if (failed) return [{ key: 'failed', value: { failed: true, page: path } }];
   const empty = emptyPlaylist(doc);
   return empty ? [{ key: 'empty', value: { ...empty, page: path } }] :
     [{ key: 'waiting', value: { waiting: true, page: path } }];
@@ -436,15 +436,16 @@ function collectionFeed(mode: 'guest' | 'library' | 'actions' | 'track' | 'side'
           const rows = valid && !offline && editing
             ? actions.options(doc).map(value => ({ key: value.token, value })) : items;
           if (valid && !offline && mode === 'library') preview = listPreview(items);
+          const home = mode === 'library' && valid && !offline && !items.length ? homeFailed(doc) : 'no';
           const notice = publicHome && address === doc.location.href ? landing(doc) : '';
           const snapshot = offline && valid && !editing
             ? preview.length ? preview : [{ key: 'offline', value: { offline: true } }]
             : notice && (!rows.length || notice === 'expired')
             ? [{ key: 'landing', value: { landing: notice } }]
-            : editing || !valid ? rows : place(doc, items, !publicHome);
+            : editing || !valid ? rows : place(doc, items, home === 'yes');
           emit(snapshot);
           // Time alone settles whether a Home that gave up stays that way.
-          if (mode === 'library' && valid && !items.length && homeFailed(doc) === 'soon' && timer === undefined) timer = window.setTimeout(publish, 300);
+          if (home === 'soon' && timer === undefined) timer = window.setTimeout(publish, 300);
           if (editing && valid && actions.settling() && timer === undefined) timer = window.setTimeout(publish, 750);
         }
         const observer = new MutationObserver(() => {

@@ -139,9 +139,6 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         if (arrival?.job?.isCancelled == true) stale = true
     }
 
-    /** Something was asked of this page and is still on its way. */
-    val busy get() = request?.isActive == true || trip?.isActive == true
-
     /** Tells one document from the one that takes its place. */
     var document = 0; private set
     /** The document that may still say whose it is. Null as soon as another one is to take its place. */

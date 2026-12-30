@@ -195,7 +195,8 @@ private val upsold = setOf("/collection", "/queue", "/recently-played", "/settin
     val page = app.site.page(path)
     when {
         app.site.waking -> Unit
-        app.site.offline -> Empty("You’re offline", "This loads when you’re connected again.", whole, "sleep", action = "Try again") { app.site.want(path, true) }
+        app.site.offline -> if (app.site.awaited == path) Empty("Waiting for a connection", "You’re offline. This loads as soon as you’re connected again.", whole, "sleep")
+            else Empty("You’re offline", "This loads when you’re connected again.", whole, "sleep", action = "Try again") { app.site.want(path, true) }
         app.site.account == Account.Checking && app.site.unsure -> Empty("Spotify hasn’t said who’s signed in", "Your lists stay hidden until it does. Its page may be waiting for an answer from you.",
             action = "Try again", second = "Open Spotify", other = { app.host.website() }) { app.site.reload() }
         app.site.shut -> Empty("Your lists are closed for now", "Spotify closed its page with your lists once Android’s audio question was answered. " +
@@ -211,7 +212,7 @@ private val upsold = setOf("/collection", "/queue", "/recently-played", "/settin
         }
         page.stuck && path.startsWith("/playlist/") -> Empty("This playlist didn’t load", "It may be private or gone, or Spotify’s page may have changed. What’s playing keeps going.",
             action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.want(path, true) }
-        page.stuck || app.site.broken -> Empty(if (path == "/") "Home didn’t load" else "This didn’t load", if (path == "/" && app.site.homeless) "Spotify couldn’t make your Home. Search and your library still work." else
+        page.stuck || app.site.broken -> Empty(if (path == "/") "Home didn’t load" else "This didn’t load", if (path == "/" && app.site.homeless) "Spotify doesn’t seem to have made your Home. Search and your library may still work." else
             "Spotify opened the page, but the applet found no list it can read. What’s playing keeps going.", whole, "peaks",
             action = "Try again", second = "See it on Spotify", other = { app.visit(path) }) { app.site.reload(); app.site.want(path, false) }
         app.catalog.resting -> Column {

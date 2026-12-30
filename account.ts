@@ -117,8 +117,6 @@ async function until<T>(read: () => T | null | undefined | false, ms: number) {
 // Everything a person has done on a document, counted from its start.
 const inputs = new WeakMap<Document, { count: number; at: number }>();
 const input = (doc: Document) => inputs.get(doc) ?? { count: 0, at: 0 };
-/** A person has done something on this document. */
-export const touched = (doc: Document) => input(doc).count > 0;
 function watchInput(doc: Document) {
   for (const kind of ['pointerdown', 'touchstart', 'keydown', 'wheel'])
     doc.addEventListener(kind, event => { if (event.isTrusted) inputs.set(doc, { count: input(doc).count + 1, at: Date.now() }); },
