@@ -134,7 +134,7 @@ type Goal = (path: string) => boolean;
 /**
  * The one control that answers to [selector], if a person could see and press it and the press does nothing but its own.
  * That is a button that sends no form, acts for no other element and holds no other control. With [goal] it can also
- * be a plain link, which has to say itself that it goes there.
+ * be a plain link, which has to say itself that it goes there, carry nothing else in its address and report to nobody.
  */
 function control(doc: Document, selector: string, goal?: Goal) {
   const found = Array.from(doc.querySelectorAll<HTMLElement>(selector)).filter(seen);
@@ -148,7 +148,7 @@ function control(doc: Document, selector: string, goal?: Goal) {
       button.querySelector('a[href],button,label,input,select,textarea,[role="button"],[role="link"]') ? undefined : node;
   }
   const link = node as HTMLAnchorElement;
-  return goal && link.matches('a[href]:not([target],[download])') && link.origin === origin && !link.username && !link.password &&
+  return goal && link.matches('a[href]:not([target],[download],[ping],[href*="?"],[href*="#"])') && link.origin === origin && !link.username && !link.password &&
     goal(link.pathname) ? node : undefined;
 }
 
