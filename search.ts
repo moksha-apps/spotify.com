@@ -127,9 +127,13 @@ function* links(body: Element) {
 
 /** How often the applet has left for a search in this document. */
 let turn = 0;
-/** What stood on the page when it last did: each result, and the results of each list. */
-let marked = new WeakMap<Element, { link: string; list: Element | null }>();
-let lists = new WeakMap<Element, { node: Element; link: string }[]>();
+/** What stood on the page when it last did: each result, and the results of each list with whether they could be seen. */
+let marked = new WeakMap<Element, string>();
+let lists = new WeakMap<Element, { node: Element; link: string; shown: boolean }[]>();
+/** What each result led to when it was last found, and for which words. */
+const proven = new WeakMap<Element, { link: string; words: string }>();
+/** What the results led to that were found for the same words before the applet left for another kind of them. */
+let theirs = new Set<string>();
 /** The sentences that said nothing was found, with their words. */
 let said = new WeakMap<Element, string>();
 /** The links to each kind of result that stood there, if the applet left for the same words. */
@@ -160,6 +164,7 @@ export function leaveFor(body: Element, path: string) {
   lists = new WeakMap();
   said = new WeakMap();
   kept = new WeakSet();
+  theirs = new Set();
   for (const node of links(body)) {
     const words = wordsOf(node);
     if (words !== undefined) {
@@ -168,46 +173,54 @@ export function leaveFor(body: Element, path: string) {
     }
     const list = listOf(node);
     const link = leads(node);
-    marked.set(node, { link, list });
+    marked.set(node, link);
+    const found = proven.get(node);
+    if (same && found?.link === link && found.words === wanted) theirs.add(link);
     if (!list) continue;
     if (!lists.has(list)) lists.set(list, []);
-    lists.get(list)!.push({ node, link });
+    lists.get(list)!.push({ node, link, shown: drawn(node) });
   }
   for (const node of body.querySelectorAll(sayings)) said.set(node, normalize(node.textContent ?? ''));
 }
 
 /**
- * Whether Spotify has filled [list] again since the applet left. It may do that with new elements or with the ones that
- * were there. Either one of the old results is gone from it, or every element is new.
+ * What a list holds since the applet left. Undefined while nothing in it has changed: rows that only came in addition
+ * may still be old ones. Otherwise it gives the old results that count for nothing there. One that goes says nothing
+ * about the others, so they all stay out until none of the old elements is left.
  */
-function filled(list: Element) {
+function outdated(list: Element) {
   const old = lists.get(list);
-  if (!old) return true;
+  if (!old || old.every(({ node }) => !list.contains(node))) return new Set<string>();
   const now = new Set<string>();
   for (const node of list.querySelectorAll('p[id^="listrow-title-"],a[href]')) if (drawn(node) && listOf(node) === list) now.add(leads(node));
-  return old.some(({ link }) => !now.has(link)) || old.every(({ node }) => !list.contains(node));
+  // One that was out of sight already is not missed, but it can be put to another use.
+  const changed = old.some(({ node, link, shown }) => shown ? !now.has(link) : list.contains(node) && leads(node) !== link);
+  return changed ? new Set(old.map(({ link }) => link)) : undefined;
 }
 
 /**
- * Tells for each result whether it belongs to the search at [key]. A list counts only once it was filled again. A result
- * that stayed in such a list, unchanged, was found for both searches. Without a list to tell by, it is left out.
+ * Tells for each result whether it belongs to the search at [key]. A result that stood in its list before does not,
+ * unless the whole list is new or the result was found for these very words already. Spotify's page gives no other sign
+ * that an old one was found again, so it is left out.
  */
 function belonging(key: string) {
-  const seen = new Map<Element, boolean>();
+  const words = key.slice(key.indexOf('\n') + 1);
+  const seen = new Map<Element, Set<string> | undefined>();
   return (node: Element) => {
     const list = listOf(node);
-    if (turn && list) {
-      if (!seen.has(list)) seen.set(list, filled(list));
-      if (!seen.get(list)) return false;
-    }
     const link = leads(node);
-    const old = marked.get(node);
-    const stayed = !!old && old.link === link;
-    if (stayed && (old.list !== list || !list?.matches(groups))) return false;
+    const again = theirs.has(link);
+    if (turn && list) {
+      if (!seen.has(list)) seen.set(list, outdated(list));
+      const old = seen.get(list);
+      if (!old || old.has(link) && !again) return false;
+    }
+    if (marked.has(node) && marked.get(node) === link && !again) return false;
     const first = origins.get(node);
     // Read under another search. Only a move by the applet since then can have made it a result of this one.
-    if (first && first.link === link && first.key !== key && (!stayed || first.turn === turn)) return false;
+    if (first && first.link === link && first.key !== key && (!again || first.turn === turn)) return false;
     origins.set(node, { key, link, turn });
+    proven.set(node, { link, words });
     return true;
   };
 }
