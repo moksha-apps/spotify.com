@@ -252,6 +252,16 @@ export function emptyPlaylist(doc: Document) {
     return offer && visible(offer) && heading && !saved.querySelector('[role="row"],[id^="listrow-title-"]')
       ? { empty: true, heading, byline: '' } : undefined;
   }
+  if (/^\/(?:intl-[a-z-]+\/)?collection\/tracks\/?$/.test(doc.location.pathname)) {
+    // Only Spotify's own count of none says so. A list without rows may still be opening.
+    const main = doc.querySelector('main');
+    const header = main?.querySelector('[data-testid="entity-header"]');
+    const heading = clean(header?.querySelector('h1')?.textContent);
+    const count = header?.querySelector('[data-testid="entity-track-count"]');
+    return main && heading && count && visible(count) && /^0(?![\d.,])/.test(clean(count.textContent)) &&
+      !main.querySelector('[role="row"],[data-testid="track-row"],[id^="listrow-title-"],a[href*="/track/"],[aria-busy="true"],[role="progressbar"]')
+      ? { empty: true, heading, byline: '' } : undefined;
+  }
   const id = /^\/(?:intl-[a-z-]+\/)?playlist\/([A-Za-z0-9]{22})\/?$/.exec(doc.location.pathname)?.[1];
   const page = id && doc.querySelector('[data-testid="playlist-page"][data-test-uri="spotify:playlist:' + id + '"]');
   if (!page || !visible(page) || Array.from(page.querySelectorAll('[data-testid="playlist-tracklist"],[data-testid="track-row"],[data-testid="tracklist-row"]'))
