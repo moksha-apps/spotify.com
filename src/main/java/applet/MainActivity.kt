@@ -207,12 +207,16 @@ class MainActivity : ComponentActivity() {
         val muted = prefs.all["mute-$own"].let { it != null && it != false }
         val sound = Sound(client, scope, webView, muted) { prefs.edit().putBoolean("mute-$own", it).apply() }
         sound.bring = { session === client && player(client, root, playerHost, surface, sound).await() }
-        sound.lost = {
+        sound.lost = { late ->
             // Closing the page ends its sound whatever else it still answers. It gets one more second to go
             // quiet by itself. In front it is never closed, and there nothing was heard to begin with.
-            if (session === client && closing?.isActive != true) closing = scope.launch {
-                snapshotFlow { websiteVisible }.first { !it }
-                if (!sound.cut() && session === client) { loud = true; giveUp(root, surface) }
+            // When that has taken too long already, it doesn't wait for another try that may hang as well.
+            if (session === client && (late || closing?.isActive != true)) {
+                closing?.cancel()
+                closing = scope.launch {
+                    snapshotFlow { websiteVisible }.first { !it }
+                    if (!(if (late) sound.silent else sound.cut()) && session === client) { loud = true; giveUp(root, surface) }
+                }
             }
         }
         window.setBackgroundDrawable(null)
@@ -301,6 +305,8 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         focused = hasFocus
+        // The shade or a call is in front of Stop then, so nothing goes on behind it.
+        if (!hasFocus) app?.sound?.run { if (pending || allowed) stop() }
         hands.touch()
     }
 

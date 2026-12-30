@@ -119,10 +119,11 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
 
   function playback(request: Request, document: Document) {
     if (document.location.origin !== origin) { previous = undefined; return {}; }
-    if (!on && request.action && !harmless.includes(request.action)) return {};
+    // The same goes for a document that a press was armed in. What that press started can only be stopped.
+    if ((!on || sealed) && request.action && !harmless.includes(request.action)) return {};
     if (request.action === 'arm') {
       // It is meant for this very document, once in its life, and never for longer than half a minute.
-      if (sealed || request.turn === undefined || request.turn <= floor || request.page !== page) return {};
+      if (request.turn === undefined || request.turn <= floor || request.page !== page) return {};
       const left = (request.until ?? NaN) - performance.now();
       if (!(left > 0 && left <= 30_000)) return {};
       until = request.until!;

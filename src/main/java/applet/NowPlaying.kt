@@ -158,7 +158,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
                 // Whatever else there is to say, what sounds or is about to can always be stopped here.
                 player.can("Pause") -> IconButton(Icon.Pause, "Pause", tint = Night.text) { player.pause() }
                 player.unknown -> IconButton(Icon.Close, "Dismiss", tint = Night.muted) { player.dismiss() }
-                now != null && (now.resume || player.pending) -> IconButton(Icon.Play, "Play", tint = Night.text,
+                now != null && player.pending -> IconButton(Icon.Play, "Play", tint = Night.text,
                     enabled = player.can("Play")) { player.send("Play", now) }
                 else -> IconButton(Icon.Out, "Open the Spotify player", tint = Night.text, action = actions.site)
             }
@@ -371,7 +371,7 @@ internal class PlayerDoor(scope: CoroutineScope) {
         player.off -> "Playing is off in this version. You can see what Spotify shows, but not control it here." to "See original"
         player.unsettled && !player.open && !player.starting -> "Spotify may still start the last song, without sound. Its own page shows whether it did." to "See original"
         player.uncertain -> "Spotify hasn’t confirmed the last change. Check it on the original page." to "See original"
-        now != null && !now.playing && !now.resume && !player.pending && !player.starting -> "Paused. Start it again on the original page." to "See original"
+        now != null && !now.playing && !player.pending && !player.starting -> "Paused. Start it again on the original page." to "See original"
         else -> return
     }
     Row(Modifier.fillMaxWidth().padding(top = 16.dp).border(1.dp, Night.line, colors.shape).padding(start = 14.dp),

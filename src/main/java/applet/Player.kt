@@ -52,7 +52,7 @@ internal data class TransportState(
     val generation: String, val item: String, val label: String, val elapsed: String, val duration: String,
     val forward: Int, val rewind: Int, val title: String, val cover: String, val rate: String, val speeds: List<String>,
     val next: Boolean, val back: Boolean, val shuffle: String, val repeat: String, val canSeek: Boolean, val episode: Boolean,
-    val byline: String = "", val resume: Boolean = false,
+    val byline: String = "",
     /** The number of the press this was read under. A control drawn from it works for that press alone. */
     val turn: Int = 0,
 ) {
@@ -121,8 +121,6 @@ internal class Player(private val client: Session, private val sound: Sound) {
     var ours: () -> Boolean = { true }
     /** Asks Spotify's page once more whose it is, right before anything is sent to it. */
     var proven: suspend () -> Boolean = { true }
-    /** Play, which goes the same way as every other start. */
-    var resuming: (TransportState) -> Unit = {}
     /** A start is still kept as one that nobody saw the end of. */
     var kept: () -> Boolean = { false }
     /** A start may have reached Spotify, and nobody saw what came of it. */
@@ -175,10 +173,10 @@ internal class Player(private val client: Session, private val sound: Sound) {
     fun can(action: String): Boolean {
         // Pausing never waits for an answer to anything else.
         if (action == "Pause") return starting || sound.stopping || sound.allowed || confirmed?.playing == true
-        if (!PLAYABLE) return false
+        // One song that was started here can only be stopped. A paused one is started again from its list or on Spotify.
+        if (!PLAYABLE || action == "Play" || sound.sealed) return false
         val state = confirmed?.takeIf { ours() } ?: return false
         if (pending || uncertain || starting || sound.stopping) return false
-        if (action == "Play") return !state.playing && state.resume
         if (!sound.allowed) return false
         return when (action) {
             "Next" -> state.playing && state.next
@@ -196,11 +194,9 @@ internal class Player(private val client: Session, private val sound: Sound) {
         if (action == "Pause") return pause()
         val state = confirmed ?: return
         if (drawn == null || drawn.turn != sound.turn || drawn.item != state.item || !can(action)) return
-        // Play is a new start of the same song, which looks it up again by itself.
-        if (action != "Play" && drawn.generation != state.generation) return
+        if (drawn.generation != state.generation) return
         val request = action to state
-        if (action == "Play") resuming(request.second)
-        else if (requests?.trySend(request)?.isSuccess == true) asked = request
+        if (requests?.trySend(request)?.isSuccess == true) asked = request
     }
 
     fun dismiss() { unknown = false }
@@ -323,7 +319,7 @@ internal class Player(private val client: Session, private val sound: Sound) {
             result.optJSONArray("speeds")?.let { list -> List(list.length()) { list.getString(it) } }.orEmpty(),
             result.getBoolean("next"), result.getBoolean("back"),
             result.optString("shuffleLabel"), result.optString("repeatLabel"),
-            result.optBoolean("canSeek"), result.optBoolean("episode"), result.optString("byline"), result.optBoolean("resume"), turn)
+            result.optBoolean("canSeek"), result.optBoolean("episode"), result.optString("byline"), turn)
     }
 }
 

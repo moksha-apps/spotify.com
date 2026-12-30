@@ -108,7 +108,6 @@ internal class App(
         site.facing = { actions.subject ?: trail.path }
         site.needed = { trail.paths + listOfNotNull(actions.subject) }
         player.said = over::say
-        player.resuming = ::resume
         sound.ended = { starting = null }
         sound.visible = { stage.visible }
         site.tell = over::say
@@ -285,11 +284,6 @@ internal class App(
             end == Start.Playing
         }
         if (sound.pending) starting = item ?: path
-    }
-
-    /** Starts the song that is paused from the beginning. Going on where it stood would need another of Spotify's buttons. */
-    private fun resume(state: TransportState) {
-        begin(Wish(site.holder ?: return, (if (state.episode) "/episode/" else "/track/") + state.item, null))
     }
 
     private fun finish(end: Start, wish: Wish) {

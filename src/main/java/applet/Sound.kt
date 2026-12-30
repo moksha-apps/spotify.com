@@ -73,11 +73,12 @@ internal class Sound(
     var visible: () -> Boolean = { false }
     /** Runs once a stop is confirmed. */
     var quieted: () -> Unit = {}
-    /** A mute failed. This comes at once and waits for nothing here, so that the page can go instead. */
-    var lost: () -> Unit = {}
+    /** A mute failed, or with [late] true has not come in time. It waits for nothing here, so that the page can go instead. */
+    var lost: (late: Boolean) -> Unit = {}
 
     private var work: Job? = null
     private var halting: Job? = null
+    private var guard: Job? = null
     private val gate = Mutex()
     private var rests = 0
     private var begun = false
@@ -229,6 +230,12 @@ internal class Sound(
         halting = scope.launch {
             if (hush() && turn == mine) { stopping = false; quieted() }
         }
+        // It asks the browser for nothing and doesn't wait for the gate, which an unmute that hangs would hold.
+        // Pressing Stop again never puts it off.
+        if (able && begun && !silent && guard?.isActive != true) guard = scope.launch {
+            delay(CUT)
+            if (!silent && !allowed) lost(true)
+        }
     }
 
     /** Ends a press that is not heard yet. Music that already plays goes on. */
@@ -299,6 +306,7 @@ internal class Sound(
     fun close() {
         end()
         halting?.cancel()
+        guard?.cancel()
         stopping = false
     }
 
@@ -376,7 +384,7 @@ internal class Sound(
             Log.i("MokshaSound", "end asked ${asked - over} silent ${SystemClock.elapsedRealtime() - over}")
         }
         // While the page opens, [begin] tries again by itself and says how it ended.
-        if (able && !silent && begun) lost()
+        if (able && !silent && begun) lost(false)
         return silent
     }
 
@@ -387,6 +395,9 @@ internal class Sound(
 
 /** How long before the end of a song the page is told to be silent. It is an estimate of what that takes, and has to be measured. */
 private const val LEAD = 800L
+
+/** How long a stop may go unconfirmed before the page itself is closed. */
+private const val CUT = 1_000L
 
 /** How often the page is read while it is heard. */
 private const val TICK = 250L

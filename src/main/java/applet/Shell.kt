@@ -4,6 +4,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -83,7 +84,20 @@ private fun Trail.scene(depth: Int = stack.size) = stack.getOrNull(depth - 1).le
             InLayer(Layer.Cover, { top }) { key(app.over.drops) { CoverPage(app) { top > Layer.Cover } } }
             InLayer(Layer.Protected, { top }) { ProtectedPage(app) }
             Overlays(app.over) { top }
+            if (PLAYABLE) StopAbove(app.sound)
         }
+    }
+}
+
+/** Lies above everything else, from the press of Play until the page is confirmed silent. Pressing it again asks again. */
+@Composable private fun BoxScope.StopAbove(sound: Sound) {
+    if (!sound.pending && !sound.allowed && !sound.stopping) return
+    Row(Modifier.align(Alignment.TopCenter).zIndex(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+        .press("Stop the sound") { sound.stop() }.heightIn(min = 48.dp).padding(vertical = 4.dp).background(Night.page, colors.shape)
+        .border(1.dp, Night.line, colors.shape).padding(horizontal = 16.dp, vertical = 8.dp),
+        Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Glyph(Icon.Close, Night.text, size = 18.dp)
+        Text(if (sound.stopping) "Stopping…" else "Stop", style = TextStyle(Night.text, 14.sp, FontWeight.Bold), maxLines = 1)
     }
 }
 
