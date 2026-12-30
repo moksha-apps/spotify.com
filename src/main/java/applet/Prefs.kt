@@ -33,13 +33,13 @@ internal val prefNames = sheets.flatMap { (key, sheet) -> sheet.second.map { Tri
 /** What the screens below can only point to, by the words people look for. Each is found on the screen that says where it is. */
 internal val pointers = listOf("Equalizer" to "sound", "Volume level" to "sound", "Mobile data quality" to "sound",
     "Fade between songs" to "playback", "Skip silence" to "playback", "During calls" to "playback",
-    "Blocked people" to "content", "Hidden artists" to "content").map { (name, key) -> Triple(name, PREFS + key, sheets.getValue(key).first) }
+    "Hidden artists" to "content").map { (name, key) -> Triple(name, PREFS + key, sheets.getValue(key).first) }
 
 /** What this applet has not seen on Spotify's page, so nobody hunts for it there in vain. */
 private val elsewhere = mapOf(
     "sound" to "Look in Spotify’s own app for the equalizer, the volume level and mobile data quality if its page doesn’t show them.",
     "playback" to "Look in Spotify’s own app for fading between songs, skipping silence and what happens during calls.",
-    "content" to "Look in Spotify’s own app for the people and artists you blocked.",
+    "content" to "Look in Spotify’s own app for the artists you hid.",
 )
 
 @Composable internal fun PrefScreen(app: App, place: Place) {
