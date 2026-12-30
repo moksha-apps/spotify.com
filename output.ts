@@ -49,23 +49,39 @@ function classify(label: string, node: Element) {
   return 'unknown';
 }
 
+// Spotify's own words about an output, wherever they stand and whatever they say.
+const marks = ['active-device', 'connect-status', 'cast-status', 'transfer-error', 'connect-bar']
+  .map(name => '[data-testid="' + name + '"]').join();
+const pickers = pickerPanel + ',[role="dialog"],[role="alertdialog"],dialog[open],[role="menu"],[role="listbox"]';
+const news = '[role="status"],[role="alert"],[aria-live]:not([aria-live="off"])';
+const rows = '[role="row"],[role="gridcell"],[role="listitem"],li,[data-testid="track-row"],[data-testid="tracklist-row"]';
+const lists = 'main,[role="main"],nav';
+
 /**
  * Where a press would be heard, for a press that has not happened. "neutral" is Spotify's own control saying that no
  * device is chosen. On the wide page it has no test ID, so it is looked for everywhere. It proves no local output.
- * "none" is a page without any player, "missing" one with a player that says nothing.
+ * An open picker and any mark of a device refuse by themselves, whatever they say. "none" is a page without any
+ * player, "missing" one with a player that says nothing.
  */
 export function destination(doc: Document, media: HTMLMediaElement[], owner: string) {
   const { output } = outputState(doc, media, owner);
   if (output) return output;
-  const label = (node: Element) => node.getAttribute('aria-label')?.trim() ?? '';
-  // Anything outside the lists that names another output counts, whichever bar it stands in.
-  const said = Array.from(doc.querySelectorAll<HTMLElement>('button,[role="button"],[role="status"],[role="alert"]'))
-    .filter(node => !node.closest('main,[role="main"],nav,[role="row"],[role="listitem"]') && visible(node));
-  if (said.some(node => [label(node), node.innerText?.trim()].some(text => text && !['', 'unknown'].includes(classify(text, node))))) return 'unknown';
-  const free = Array.from(doc.querySelectorAll<HTMLElement>('[aria-label="Connect to a device"]')).filter(visible);
+  const seen = (selector: string) => Array.from(doc.querySelectorAll<HTMLElement>(selector)).filter(visible);
+  const texts = (node: HTMLElement) => [node.getAttribute('aria-label'), node.innerText]
+    .map(text => text?.replace(/\s+/g, ' ').trim() ?? '').filter(Boolean);
+  // The results of a search can be a list box too, but only among the lists.
+  if (seen(pickers).some(node => !node.matches('[role="listbox"]') || node.matches(pickerPanel) || !node.closest(lists))) return 'unknown';
+  if (seen(marks).length) return 'unknown';
+  // Songs and lists are named by anybody, so what stands in their rows is never about a device.
+  const named = (node: HTMLElement, text: string) =>
+    !['', 'unknown'].includes(classify(text, node)) || /^(?:Listening|Playing) on\b/i.test(text);
+  if (seen('button,[role="button"]').some(node => !node.closest(lists + ',' + rows) && texts(node).some(text => named(node, text)))) return 'unknown';
+  if (seen(news).some(node => !node.closest(rows) && texts(node).some(text => named(node, text) ||
+    /\b(?:(?:playing|listening) on|connect(?:ed|ing|ion)?|cast(?:ing)?|transfer\w*)\b/i.test(text)))) return 'unknown';
+  const free = seen('[aria-label="Connect to a device"]');
   const [button] = free;
-  if (free.length === 1 && button.matches('button') && !button.innerText?.trim() && button.getAttribute('aria-pressed') !== 'true' &&
-      !button.closest(disabled) && !button.closest(pickerPanel + ',[role="dialog"]') && belongsTo(button, owner)) return 'neutral';
+  if (free.length === 1 && button.matches('button') && !button.innerText?.trim() && button.getAttribute('aria-pressed') === 'false' &&
+      !button.closest(disabled) && belongsTo(button, owner)) return 'neutral';
   return media.length || doc.querySelector(player) ? 'missing' : 'none';
 }
 

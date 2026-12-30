@@ -52,6 +52,18 @@ function clock(doc: Document, visible: Seen['visible']) {
   return at >= 0 && length > 0 && at <= length ? { at, length } : undefined;
 }
 
+// Whether no player shows anything that was, is or could be playing. A page that nobody has played on yet has its
+// controls switched off and names nothing. Anything else is somebody's song, here or on another device.
+function rests(doc: Document, media: HTMLMediaElement[], visible: Seen['visible']) {
+  const seen = (selector: string) => Array.from(doc.querySelectorAll<HTMLElement>(selector)).filter(visible);
+  const off = '[disabled],[aria-disabled="true"]';
+  return !media.some(element => element.currentSrc || element.srcObject || element.readyState > 0) &&
+    !seen('[data-testid="npv-container"],[data-testid="floating-now-playing-bar"],' + titles).length &&
+    !seen('[data-testid^="control-button-"]:not([data-testid="control-button-queue"])').some(node => !node.closest(off)) &&
+    !seen('button[aria-label^="Pause"],[role="button"][aria-label^="Pause"]').length &&
+    !seen('input[type="range"],[role="slider"]').some(node => /^Volume\b/i.test(node.getAttribute('aria-label')?.trim() ?? '') && !node.closest(off));
+}
+
 export function sight(doc: Document, { visible, idle, output, button, item }: Seen) {
   const media = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'));
   const active = media.filter(element => !element.paused && !element.ended);
@@ -67,7 +79,7 @@ export function sight(doc: Document, { visible, idle, output, button, item }: Se
   const doubt = Array.from(doc.querySelectorAll(ads)).some(visible) || names.size > 1 || (active.length > 0 && !local);
   const word = button?.getAttribute('aria-label')?.trim() ?? '';
   return {
-    output, idle: idle && !active.length, doubt,
+    output, idle: idle && rests(doc, media, visible), doubt,
     aimed: !!button && !!item && aimed(button, item),
     // A row that only plays when tapped doesn't say so, and then its action isn't known.
     action: /^(Play|Pause)\b/.exec(word)?.[1] ?? '',

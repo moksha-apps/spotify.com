@@ -254,7 +254,7 @@ function idle(doc: Document) {
   return Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video')).every(media => media.paused || media.ended) &&
     doc.defaultView?.navigator.mediaSession?.playbackState !== 'playing' &&
     !Array.from(doc.querySelectorAll('[data-testid="control-button-playpause"],[data-testid="npv-play-button"]'))
-      .some(button => button.getAttribute('aria-label') === 'Pause');
+      .some(button => /^Pause\b/.test(button.getAttribute('aria-label')?.trim() ?? ''));
 }
 
 // The phone layout shows the clock only in its full player. While just the small bar
