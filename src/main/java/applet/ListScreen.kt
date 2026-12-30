@@ -81,7 +81,7 @@ private val openToGuests = setOf("genre", "concerts")
                     second = "See it on Spotify", other = { app.visit(path) }) { app.choose(Tab.Search) }
             }
             else if (shown.isEmpty() && view.term.isNotBlank() && place.kind == "playlist" && app.owns(path)) item("absent") {
-                Empty("Not in this playlist", "Look in all of Spotify and add it.", Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), action = "Add songs") { app.prepare(Item(title, "playlist", path, art = place.art), ADD) }
+                Empty("Not in this playlist", "Look in all of Spotify and add it.", Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), "book", action = "Add songs") { app.prepare(Item(title, "playlist", path, art = place.art), ADD) }
             }
             else if (shown.isEmpty()) item("none") {
                 Empty("Nothing matches", "No loaded item fits this search or filter.", action = "Clear filters") {
