@@ -47,6 +47,8 @@ internal class Sight(reply: JSONObject, val asked: Long, val got: Long) {
     val item: String = sample?.optString("item").orEmpty()
     val at: Double = sample?.optDouble("at") ?: Double.NaN
     val left: Double = sample?.optDouble("left") ?: Double.NaN
+    /** When the song is over, by the phone's clock. Counted from before the question, so it is never too late. */
+    val over get() = asked + left.toLong()
     private val rate = sample?.optDouble("rate") ?: Double.NaN
     private val length = sample?.optDouble("length") ?: Double.NaN
 

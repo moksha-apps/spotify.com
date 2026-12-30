@@ -1,6 +1,7 @@
 package applet
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.*
 import computer.nirvana.moksha.sdk.Session
 import kotlinx.coroutines.*
@@ -40,6 +41,8 @@ internal class Sound(
         /** The document it is meant for, once that one has proven whose it is. */
         var page = ""
         var phase by mutableStateOf(Phase.Asked)
+        /** When the song that is heard is over, by the phone's clock. It only ever comes closer. */
+        var ends = Long.MAX_VALUE
         val over = CompletableDeferred<Unit>()
     }
 
@@ -78,8 +81,6 @@ internal class Sound(
     private val gate = Mutex()
     private var rests = 0
     private var begun = false
-    /** When the page last showed by its own clock what it does. */
-    private var seen = 0L
 
     /**
      * A start that may have reached Spotify's [page] and could still play. It goes once the page says that
@@ -127,38 +128,59 @@ internal class Sound(
         /** The press certainly never reached Spotify. */
         fun unsent() { if (loose?.turn == turn) loose = null }
 
-        /** Lets the page be heard, once [check] saw what was asked for playing. It is asked last, and once more afterwards. */
-        suspend fun open(check: suspend () -> Sight?): Boolean = open(own, check)
+        /**
+         * Lets the page be heard, once [check] saw what was asked for playing. It is asked last, and once more
+         * afterwards. For as long as anything is heard [look] keeps reading what plays.
+         */
+        suspend fun open(look: suspend () -> Sight?, check: suspend () -> Sight?): Boolean = open(own, look, check)
     }
 
-    private suspend fun open(own: Hold, check: suspend () -> Sight?): Boolean {
+    private suspend fun open(own: Hold, look: suspend () -> Sight?, check: suspend () -> Sight?): Boolean {
         fun live() = hold === own && own.due()
         // Whatever is asked of the page is asked while it is silent, and a stop never waits for that.
         if (!PLAYABLE || !live() || !silent) return false
         val seen = check() ?: return false
         val opened = withContext(NonCancellable) { gate.withLock {
             // Waiting for the gate counts as well. What was seen too long ago opens nothing.
-            if (!live() || SystemClock.elapsedRealtime() - seen.asked > FRESH) return@withLock false
+            val now = SystemClock.elapsedRealtime()
+            own.ends = seen.over
+            if (!live() || now - seen.asked > FRESH || now >= own.ends - LEAD) return@withLock false
             silent = false
             if (put(false) && live()) {
                 own.phase = Phase.Heard
                 loose = null
                 rests = 0
-                this@Sound.seen = SystemClock.elapsedRealtime()
                 true
             } else { shut(); false }
         } }
-        if (opened) scope.launch { attend(own) }
+        if (opened) scope.launch { attend(own, seen, look) }
         // The proof can have ended in the moment between the question and the sound.
         return opened && check() != null && live()
     }
 
-    /** Sound that nothing on the page accounts for ends by itself, also when the page stops answering. */
-    private suspend fun attend(own: Hold) {
-        while (hold === own) {
-            if (SystemClock.elapsedRealtime() - seen > BLIND) return stop()
-            delay(500)
+    /**
+     * Ends the sound a little before the song is over, by the phone's own clock, whether or not the page still answers.
+     * Meanwhile [look] reads the page again and again. A reading can only bring the end closer. One that no longer goes
+     * on from what was [seen] at the opening ends the sound at once, and so does a page that has not answered for [FRESH].
+     */
+    private suspend fun attend(own: Hold, seen: Sight, look: suspend () -> Sight?) = coroutineScope {
+        var last = seen
+        val reading = launch {
+            while (hold === own) {
+                delay(TICK)
+                val now = look() ?: continue
+                if (hold !== own) return@launch
+                // Against the opening as well, so that many small stops add up.
+                if (!now.follows(last) || !now.follows(seen)) return@launch stop()
+                own.ends = minOf(own.ends, now.over)
+                last = now
+            }
         }
+        while (hold === own) {
+            val now = SystemClock.elapsedRealtime()
+            if (now >= own.ends - LEAD || now - last.asked > FRESH) stop() else delay(minOf(TICK / 5, own.ends - LEAD - now))
+        }
+        reading.cancel()
     }
 
     /** Silences a page that has just opened. False when that could not be confirmed. */
@@ -198,6 +220,7 @@ internal class Sound(
 
     /** Ends the hold, silences the page at once and pauses what plays on it. */
     fun stop() {
+        hold?.takeIf { it.phase == Phase.Heard }?.let { ending = it.ends to SystemClock.elapsedRealtime() }
         end()
         val mine = turn
         stopping = true
@@ -233,10 +256,9 @@ internal class Sound(
 
     /**
      * What the page itself plays, each time it is read. Null when it does not say, or when what it shows
-     * plays somewhere else. That is never a pause here, and [attend] ends it when it lasts.
+     * plays somewhere else. That is never a pause here, and [attend] decides about it by itself.
      */
     fun saw(playing: Boolean?) {
-        if (playing != null) seen = SystemClock.elapsedRealtime()
         when (playing) {
             true -> {
                 rests = 0
@@ -342,9 +364,17 @@ internal class Sound(
     /** One more try for whoever is about to close the page. */
     suspend fun cut() = mute() || allowed
 
+    /** When the song that was heard last is over, and when its sound was told to stop, until that is confirmed. */
+    private var ending: Pair<Long, Long>? = null
+
     /** Until this succeeds [silent] is false, and nothing new is pressed or heard. */
     private suspend fun shut(): Boolean {
         silent = put(true)
+        if (silent) ending?.let { (over, asked) ->
+            ending = null
+            // Milliseconds against the end of the song, and nothing about what it was. Below zero is before it.
+            Log.i("MokshaSound", "end asked ${asked - over} silent ${SystemClock.elapsedRealtime() - over}")
+        }
         // While the page opens, [begin] tries again by itself and says how it ended.
         if (able && !silent && begun) lost()
         return silent
@@ -355,5 +385,8 @@ internal class Sound(
         catch (stop: CancellationException) { throw stop } catch (_: Exception) { false }
 }
 
-/** How long the page may be heard without showing that it plays. */
-private const val BLIND = 8_000L
+/** How long before the end of a song the page is told to be silent. It is an estimate of what that takes, and has to be measured. */
+private const val LEAD = 800L
+
+/** How often the page is read while it is heard. */
+private const val TICK = 250L

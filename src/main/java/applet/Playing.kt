@@ -399,7 +399,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
      */
     private suspend fun hear(key: Submission, first: Sight, path: String, item: String?, wanted: String, member: String, press: Sound.Press): Start {
         val seen = proof(first, wanted, { ours(member, press) }) { client.sight("main", path, item) } ?: return Start.Unsure
-        val open = press.open {
+        val open = press.open({ client.sight("main", path, item) }) {
             val agreed = neutral(path, item, member) != null && client.accountScope("main") == member
             // The checks before it take time, so only [Sight.follows] ties it to what was seen. Its own age counts at the opening.
             client.sight("main", path, item)?.takeIf { agreed && ours(member, press) && it.at > seen.at && it.follows(seen) }
