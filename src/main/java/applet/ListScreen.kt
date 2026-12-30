@@ -12,6 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 private val openToGuests = setOf("genre", "concerts")
+private val counted = Regex("([\\d.,]+) (songs?|episodes?)")
 
 /** A playlist, saved songs, a profile, a folder or any other list Spotify has on a page of its own. */
 @Composable internal fun ListScreen(app: App, place: Place) {
@@ -87,7 +88,12 @@ private val openToGuests = setOf("genre", "concerts")
                 Empty("Nothing matches", "No loaded item fits this search or filter.", action = "Clear filters") {
                     view.term = ""; view.kind = ""; view.place = ""; view.date = ""
                 }
-            } else item("foot") { ListFoot(app, path, shown.size, if (shown.size < all.size) "of ${all.size} loaded" else "loaded") }
+            } else item("foot") {
+                // Spotify's own count can say "songs" only when every one of them is here to be looked through.
+                val kind = first?.details.orEmpty().split(" · ").firstNotNullOfOrNull { counted.matchEntire(it) }
+                    ?.takeIf { it.groupValues[1].filter(Char::isDigit).toIntOrNull() == all.size }?.groupValues?.get(2) ?: "loaded"
+                ListFoot(app, path, shown.size, if (shown.size < all.size) "of ${all.size} $kind" else kind)
+            }
         }
         if (picked.on) BatchBar(app, picked)
     }
