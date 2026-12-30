@@ -73,7 +73,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
 
     /** Whether the page has to keep the desktop layout, which is the one that names the account. */
     var steady: () -> Boolean = { true }
-    /** The page was closed, and its account proof with it. */
+    /** Another page is about to take the place of the one that is open, or none at all. Its account proof ends before it does. */
     var closed: () -> Unit = {}
     /** This page may sound and could not be closed, so nothing of the session may stay open. */
     var loose: () -> Unit = {}
@@ -84,6 +84,8 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
     /** How many more documents may take the place of one that failed, for whatever reason, before the person is asked. */
     private var spare = 2
     private var mounted = false
+    /** The page that is open was asked for and is meant to stay. */
+    private var staying = false
     private var movedAt = 0L
     private var trip: Job? = null
     private var request: Job? = null
@@ -116,6 +118,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
             }
             if (last != null && !last.job.isCompleted) { last.job.join(); continue }
             check(asked || last == null || stale || last.wide != wide || spend()) { "Browse unavailable" }
+            retire()
             stale = false
             movedSince = false
             arrival = Arrival(wide).also { next ->
@@ -141,6 +144,15 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
 
     /** Tells one document from the one that takes its place. */
     var document = 0; private set
+    /** The document that may still say whose it is. Null as soon as another one is to take its place. */
+    val standing get() = document.takeIf { staying }
+
+    /** Whatever the open page has proven ends here, before anything else happens to it. */
+    private fun retire() {
+        if (!staying) return
+        staying = false
+        closed()
+    }
 
     /** The page has said whose it is, or that it has nothing but a notice. Nobody has to wait for its rows to know that it answers. */
     fun answered() { arrival?.known?.complete(Unit) }
@@ -165,7 +177,6 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
             arrival?.job?.cancelAndJoin()
             arrival = null
             if (!detach()) return null
-            closed()
             return work()
         } finally {
             movedAt = SystemClock.uptimeMillis()
@@ -206,11 +217,13 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
             }, android.graphics.Color.BLACK, if (wide) SiteOptions(desktop = DesktopPage()) else SiteOptions()) { }
             at = "/"
             silent = try { session.setAudioMuted("browse", true) } catch (_: Exception) { false }
+            staying = silent && !stale
         } finally { if (!silent) detach() }
     }
 
     /** Closes the page. One that may still sound and won't close takes the session with it. */
     private suspend fun detach(): Boolean = withContext(NonCancellable) {
+        retire()
         if (!mounted) return@withContext true
         val gone = withTimeoutOrNull(4000) {
             while (!(try { session.unmount("browse") } catch (_: Exception) { false })) delay(100)
@@ -244,6 +257,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
 
     /** The next use starts on a new page, for a sign-in that may have changed. */
     fun renew() {
+        retire()
         stale = true
         release()
         trip?.cancel()

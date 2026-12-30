@@ -266,14 +266,15 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     private fun lost() {
         if (shut || check == Check.Lists) return
         veil()
+        // Whoever was looking for a name before this may have found one that is over now.
+        doubt?.cancel()
+        rested = rested || catalog.resting
         if (asleep) return
         left(false)
-        if (doubt?.isActive == true) return
         doubt = scope.launch {
-            val rested = catalog.resting
             var state = ""
             catalog.awake()
-            val name = withTimeoutOrNull(if (rested) 45_000 else 20_000) {
+            val name = withTimeoutOrNull(if (rested) 45_000L else 20_000L) {
                 var name = named()
                 var turn = 0
                 while (name == null) {
@@ -288,14 +289,18 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             // A page that cannot name its account any more is not asked again. The next one starts fresh.
             // One that shows only a notice is looked at first, since that decides how often it opens again.
             if (name == null) return@launch recheck(anew = !blank(state) && more())
+            if (source != catalog.standing) return@launch recheck(anew = false)
             if (name != held) return@launch leave()
             unveil()
             round++
             // A page that was closed opens at Home again. Take it back to the list on the screen, so what
             // is shown and what can be changed stay the same thing.
             if (rested) wanted?.let { wanted = null; want(it) }
+            rested = false
         }
     }
+    /** The page was closed for a while since the proof ended. */
+    private var rested = false
 
     /**
      * Whether [given] has held without a break until now, and the page that is about to be sent somewhere says the
@@ -343,8 +348,18 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         // An answer can be the first to bring a denial that the page has already taken back.
         ?.also { if (it.count > 0 && heard[page] != it.page to it.count) told(page, it) }
 
-    private suspend fun named(page: String = "browse") = try { client.accountScope(page) }
-        catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
+    /** Whose [page] is right now. One with the lists that is about to go, or has gone since it was asked, names nobody. */
+    private suspend fun named(page: String = "browse"): String? {
+        val asked = catalog.standing
+        if (page == "browse" && asked == null) return null
+        val name = try { client.accountScope(page) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
+        if (page != "browse") return name
+        if (catalog.standing != asked) return null
+        source = asked
+        return name
+    }
+    /** The document that gave the last answer to that. A name counts only while the same one stands. */
+    private var source: Int? = null
 
     /** What the page with the lists says when it is asked. "broken" is Spotify's error page. */
     private suspend fun answer() = withTimeoutOrNull(1500) { client.ask("browse") }.orEmpty()
@@ -501,15 +516,15 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         val done = broken || !offline && wanted?.let { page(it).stuck } == true
         broken = false
         afresh()
-        if (held != null && (checking || disputed)) {
-            // The screen goes back to asking at once, and the page with the lists opens anew in any case.
+        if (held != null && (checking || disputed || done)) {
+            // The screen goes back to asking at once, and the page with the lists opens anew in any case. What was
+            // on the screen is asked for again once the new page and the one that plays have named the same person.
             tries++
             disputed = false
             dispute?.cancel()
-            doubt?.cancel()
-            move?.cancel()
             unsure = false
             asked++
+            pages.values.forEach { it.stuck = false }
             recheck()
             settle()
             if (renewing?.isActive != true) renewing = scope.launch { renew() }
@@ -519,10 +534,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         clash = false
         if (shut) { shut = false; catalog.renew() }
         pages.values.forEach { it.stuck = false }
-        if (done) {
-            // What was on the screen is asked for again, by a member's new page or right away.
-            if (account == Account.Member) { move?.cancel(); replace() } else wanted?.let { want(it, true) }
-        }
+        if (done) wanted?.let { want(it, true) }
         asked++
         round++
     }
@@ -544,11 +556,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         val again = shown && !renewed && !used && !catalog.busy && catalog.spend()
         if (shown) move?.cancel()
         home.stuck = !again
-        if (again) { renewed = true; replace() }
+        if (again) { renewed = true; recheck() }
     }
-
-    /** Opens another page for the lists, which goes where the person is as soon as it has named them. */
-    private fun replace() { halfway = true; catalog.renew(); round++ }
 
     /**
      * Opens the page that plays again when it is the one that objects. It asks first when something may be left
@@ -573,7 +582,6 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
      * plays said that nobody is here, that stands until it names the same person as the lists do.
      */
     fun moved() {
-        doubt?.cancel()
         move?.cancel()
         clash = false
         doubted = false
@@ -586,8 +594,14 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         round++
     }
 
-    /** A new page has to name the account. Everything personal waits out of sight, and only its answer ends that. */
+    /**
+     * A new page has to name the account. Everything personal goes out of sight before the old one does, whatever was
+     * still being asked there ends, and only the new page's answer brings it back.
+     */
     private fun recheck(anew: Boolean = true) {
+        doubt?.cancel()
+        move?.cancel()
+        rested = false
         seal++
         check = Check.Lists
         shut = false
@@ -615,7 +629,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         if (path == "/" && failed == catalog.document && catalog.at == "/" && account == Account.Member) {
             if (!force) return fell()
             page.stuck = false
-            return replace()
+            return recheck()
         }
         page.stuck = false
         // Leaving the queue's page and coming back makes Spotify draw it again, without costing the page its proof.
@@ -702,6 +716,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             ensureActive()
             if (known == null && held != null && check != Check.Lists) { lost(); awaitCancellation() }
             val member = known ?: identify() ?: awaitCancellation()
+            if (source != catalog.standing) { round++; awaitCancellation() }
             catalog.answered()
             if (held != null && member != held) leave()
             val first = held == null
