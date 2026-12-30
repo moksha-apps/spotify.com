@@ -86,7 +86,7 @@ private val topicPairs = topics.chunked(2)
                 else app.over.ask("Suggest while you type?", "Spotify receives what you’ve typed each time you pause, before you press Search.", "Turn on") { if (app.site.anonymous) search.suggest = true }
             }
         } } else if (recent.isEmpty() && opened.isEmpty()) item("none") {
-            Empty("Find what you love", "Search for songs, artists, podcasts, books and people.", Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), "podcast")
+            Empty("Find what you love", "Search for songs, artists, podcasts, books and people. What you look for stays here until the applet closes.", Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), "podcast")
         }
     }
 }
