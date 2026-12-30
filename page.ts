@@ -397,7 +397,7 @@ function depart(doc: Document, to: Departure) {
   // The results already stand here, so the words need not go out again.
   if (location.pathname + location.search === goal.pathname + goal.search) return true;
   // Whatever stands here was not found for these words.
-  leaveFor(doc.body);
+  leaveFor(doc.body, goal.pathname);
   view.history.pushState({}, '', goal.href);
   view.dispatchEvent(new PopStateEvent('popstate', { state: view.history.state }));
   return true;

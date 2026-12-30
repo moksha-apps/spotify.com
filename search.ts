@@ -2,6 +2,8 @@
 // or copy an entire card, which may also contain private playback state.
 const origins = new WeakMap<Element, string>();
 const normalize = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
+/** Where Spotify says that it found nothing. */
+const sayings = 'h1,h2,[data-testid="no-results-message"],[role="status"]';
 const types = new Map([
   ['all', 'all'], ['song', 'track'], ['songs', 'track'], ['track', 'track'], ['tracks', 'track'],
   ['album', 'album'], ['albums', 'album'], ['playlist', 'playlist'], ['playlists', 'playlist'],
@@ -76,9 +78,9 @@ export function searchSnapshot(body: Element) {
   if (!answers(body, term)) return;
   const hits = linkedResults(body, term, input === undefined && !!route.term && filters.size > 0)
     .filter(hit => kind === 'all' || (hit.byline === 'Audiobook' ? kind === 'book' : hit.kind === kind));
-  const empty = !hits.length && root && Array.from(root.querySelectorAll(
-    'h1,h2,[data-testid="no-results-message"],[role="status"]')).some(el => {
-    if (!el.getClientRects().length || el.closest('aside,nav,footer,[hidden],[inert],[aria-hidden=true],[role=dialog]')) return false;
+  const empty = !hits.length && root && Array.from(root.querySelectorAll(sayings)).some(el => {
+    // One that stood here before may still speak of another kind of result.
+    if (before?.has(el) || !el.getClientRects().length || el.closest('aside,nav,footer,[hidden],[inert],[aria-hidden=true],[role=dialog]')) return false;
     const match = /^No results (?:found )?for ["“](.+)["”][.]?$/i.exec(el.textContent?.trim() ?? '');
     return match && normalize(match[1]) === normalize(term);
   });
@@ -102,9 +104,9 @@ export function rememberLinks(body: Element) {
 }
 
 const inner = 'nav,aside,footer,[role=dialog]';
+const marks = '[role="gridcell"],[role="row"],[role="group"],[data-testid="track-row"],[data-testid="card-container"],p[id^="listrow-title-"]';
 /** Everything on a page that can be, or can hold, a result or a link to one kind of result. */
 function* rows(body: Element) {
-  const marks = '[role="gridcell"],[role="row"],[role="group"],[data-testid="track-row"],[data-testid="card-container"],p[id^="listrow-title-"]';
   for (const main of body.querySelectorAll('[data-testid="search-page"],main,[role="main"]')) {
     for (const node of main.querySelectorAll(marks + ',a[href]')) {
       if (node.closest(inner)) continue;
@@ -115,17 +117,55 @@ function* rows(body: Element) {
 
 /** What stood on the page when the applet last left for a search. There is none until it has done that. */
 let before: WeakSet<Element> | undefined;
+/** The links to each kind of result that stood there, if the applet left last for another kind of result for the same words. */
+let kept = new WeakSet<Element>();
 
-/** Called right before the applet takes this document to a search. Nothing that stands here now, Home included, was found for it. */
-export function leaveFor(body: Element) {
+/** The words that a link to one kind of result carries. Undefined for any other link, null when they can't be read. */
+function wordsOf(node: Element) {
+  const link = node as HTMLAnchorElement;
+  const words = node.matches('a[href]') && link.origin === node.ownerDocument.location.origin &&
+    /^\/(?:intl-[a-z-]+\/)?search\/([^/]+)(?:\/|$)/.exec(link.pathname)?.[1];
+  if (!words) return;
+  try { return normalize(decodeURIComponent(words)); } catch { return null; }
+}
+
+/** Whether [node] is a link to a kind of result for [term], or a group that holds nothing but such links. */
+function choices(node: Element, term: string) {
+  if (node.matches('a[href]')) return wordsOf(node) === term;
+  const links = Array.from(node.querySelectorAll('a[href]'));
+  return node.matches('[role="group"]') && !node.querySelector(marks) && links.length > 0 && links.every(link => wordsOf(link) === term);
+}
+
+/**
+ * Called right before the applet takes this document to the search [path]. Nothing that stands here now, Home
+ * included, was found for it. Only when these same words stand here already does Spotify keep the links to each kind of
+ * result, so those are left out. What they say, and which one is chosen, is checked with the answer.
+ */
+export function leaveFor(body: Element, path: string) {
   before ??= new WeakSet();
-  for (const node of rows(body)) before.add(node);
+  const field = searchInput(body);
+  const wanted = normalize(field ?? '');
+  const same = !!wanted && [body.ownerDocument.location.pathname, path].every(at => normalize(searchRoute(at, field)?.term ?? '') === wanted);
+  kept = new WeakSet();
+  for (const node of rows(body)) (same && choices(node, wanted) ? kept : before).add(node);
+  for (const node of body.querySelectorAll(sayings)) before.add(node);
+}
+
+/** Whether exactly one of [links] is marked as chosen, and it leads to the address that stands here or to the same kind of result. */
+function chosen(links: Element[], path: string, term: string) {
+  const plain = (text: string) => { try { return decodeURIComponent(text).replace(/^\/intl-[a-z-]+(?=\/)/, '').replace(/\/$/, ''); } catch { return; } };
+  const on = links.filter(link => link.matches('[aria-checked="true"],[aria-selected="true"]') || link.querySelector('[aria-checked="true"],[aria-selected="true"]'));
+  if (on.length !== 1) return false;
+  const there = (on[0] as HTMLAnchorElement).pathname;
+  const kind = searchRoute(there, term)?.kind;
+  return plain(there) !== undefined && plain(there) === plain(path) || !!kind && kind === searchRoute(path, term)?.kind;
 }
 
 /**
  * Whether what stands here was found for [term]. The address and the field name the new words long before the results do, so
  * once the applet has moved the page they prove nothing. Spotify replaces the results and the links to each kind of
- * result together, and those links carry the words. So nothing from before may be left, and every link has to name these.
+ * result together, and those links carry the words. So nothing marked before may be left, and every link has to name these.
+ * For the same words it keeps the links and marks another one as chosen, which then has to be the one for this address.
  */
 export function answers(body: Element, term: string) {
   if (!before) return true;
@@ -133,16 +173,16 @@ export function answers(body: Element, term: string) {
   const field = searchInput(body) ?? '';
   if (normalize(field) !== wanted || normalize(searchRoute(body.ownerDocument.location.pathname, field)?.term ?? '') !== wanted) return false;
   let named = false;
+  const links: Element[] = [];
   for (const node of rows(body)) {
     if (before.has(node)) return false;
-    const link = node as HTMLAnchorElement;
-    const words = node.matches('a[href]') && link.origin === body.ownerDocument.location.origin &&
-      /^\/(?:intl-[a-z-]+\/)?search\/([^/]+)(?:\/|$)/.exec(link.pathname)?.[1];
-    if (!words) continue;
-    try { if (normalize(decodeURIComponent(words)) !== wanted) return false; } catch { return false; }
-    named ||= link.getClientRects().length > 0;
+    const words = wordsOf(node);
+    if (words === undefined) continue;
+    if (words !== wanted) return false;
+    links.push(node);
+    named ||= node.getClientRects().length > 0;
   }
-  return named;
+  return named && (!links.some(link => kept.has(link)) || chosen(links, body.ownerDocument.location.pathname, term));
 }
 
 export function linkedResults(body: Element, term: string, confirmedRoute = false) {
