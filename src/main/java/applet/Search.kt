@@ -34,6 +34,8 @@ internal class Search(private val session: Session, private val catalog: Catalog
     private var suggesting = false
     /** The proof it was asked under ended, or the person left, before there was an answer. Nothing goes out again by itself. */
     var halted by mutableStateOf(false); private set
+    /** Spotify didn't answer these words, and they were asked for once more. When that fails too, its own page is the way on. */
+    var repeated by mutableStateOf(false); private set
     /** The request whose answer the screen waits for. An older one that ends late changes nothing. */
     private var current: Any? = null
     private var visited: String? = null
@@ -119,7 +121,11 @@ internal class Search(private val session: Session, private val catalog: Catalog
         none = false
     }
 
-    fun retry() = run()
+    fun retry() {
+        val again = failed && !halted
+        run()
+        repeated = again
+    }
 
     private fun run(suggestions: Boolean = false) {
         if (!searchable) return
@@ -136,6 +142,7 @@ internal class Search(private val session: Session, private val catalog: Catalog
         scroll = LazyListState()
         failed = false
         halted = false
+        repeated = false
         none = false
         loading = true
         catalog.replace({

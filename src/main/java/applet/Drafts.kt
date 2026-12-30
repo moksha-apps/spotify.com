@@ -285,7 +285,7 @@ internal fun App.prepare(list: Item, screen: String) {
                 // Back from another screen. The results are gone, and looking again is up to the person.
                 search.asked != asked -> item("again") { Empty("Look for “$asked” again?", "Its results went when you left this screen. What you picked is still here.", action = "Search again") { ask(asked) } }
                 search.loading && search.hits.isEmpty() -> item("wait") { RowBones(6) }
-                search.failed -> item("failed") { Empty("Search didn’t load", "Spotify’s results didn’t arrive. What you picked is still here.", action = "Try again") { search.retry() } }
+                search.failed -> item("failed") { Empty("Search didn’t load", "Spotify’s results didn’t arrive. What you picked is still here.", action = if (search.repeated) "" else "Try again") { search.retry() } }
                 search.none -> item("none") { Empty("Nothing for “$asked”", "Check the spelling, or try fewer words.") }
                 else -> rows("found", search.hits.map { it.item() }.filter { it.kind == "track" || it.kind == "episode" })
             } else {

@@ -108,7 +108,7 @@ internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent 
             app.site.offline && hits.isEmpty() -> {
                 val kept = app.site.kept.filter { it.title.contains(search.asked, true) || it.creator.contains(search.asked, true) }.distinctBy { it.path }.take(20)
                 if (kept.isEmpty()) item("absent") {
-                    Empty("Nothing here matches “${search.asked}”", "Only what was loaded before you went offline can be searched now.", action = "Try again") { app.site.reload(); search.retry() }
+                    Empty("Nothing here matches “${search.asked}”", "Only what was loaded before you went offline can be searched now.", action = "Try again") { app.site.reload() }
                 } else {
                     item("kept") { SectionTitle("Loaded on this phone") }
                     items(app, kept, "List", null)
@@ -119,7 +119,7 @@ internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent 
                 Column(Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), Arrangement.Center) {
                     Empty("Search didn’t load", if (search.checking) "Reading the results you opened on Spotify…"
                         else "The applet couldn’t read the results on Spotify’s page. You can use them there.",
-                        action = "Search again", second = "Search on Spotify",
+                        action = if (search.repeated) "" else "Search again", second = "Search on Spotify",
                         other = { app.host.website(PlayerPage.Search(search.asked, search.kind), "Search") }) { search.retry() }
                     if (search.available.isNotEmpty()) Text("Spotify shows these there: " + search.available.joinToString { it.label } + ".",
                         Modifier.padding(horizontal = 28.dp), small())
@@ -127,8 +127,11 @@ internal fun App.forgetSearches(done: () -> Unit = {}) = over.ask("Clear recent 
             }
             search.failed -> item("failed") {
                 Column(Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()), Arrangement.Center) {
-                    Empty(if (search.halted) "Search stopped" else "Search didn’t finish",
-                        if (search.halted) "It ended before Spotify answered. Your words are still here." else "Spotify didn’t answer in time.", action = "Search again") { search.retry() }
+                    if (search.halted) Empty("Search stopped", "It ended before Spotify answered. Your words are still here.", action = "Search again") { search.retry() }
+                    else if (search.repeated) Empty("Search didn’t finish", "Spotify’s results couldn’t be read. You can use them on its own page.",
+                        action = "Search on Spotify") { app.host.website(PlayerPage.Search(search.asked, search.kind), "Search") }
+                    else Empty("Search didn’t finish", "Spotify’s results couldn’t be read.", action = "Search again", second = "Search on Spotify",
+                        other = { app.host.website(PlayerPage.Search(search.asked, search.kind), "Search") }) { search.retry() }
                 }
             }
             search.none -> item("none") {
