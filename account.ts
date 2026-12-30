@@ -130,13 +130,26 @@ const untouched = (doc: Document, from: Look) => input(doc).count === from.input
 const same = (doc: Document, from: Look) =>
   untouched(doc, from) && doc.location.pathname === from.path && !denial(doc) && lost(doc) === from.lost;
 
-/** The one control that answers to [selector], if a person could see and press it and it sends no form. */
-function control(doc: Document, selector: string) {
+type Goal = (path: string) => boolean;
+/**
+ * The one control that answers to [selector], if a person could see and press it and the press does nothing but its own.
+ * That is a button that sends no form, acts for no other element and holds no other control. With [goal] it can also
+ * be a plain link, which has to say itself that it goes there.
+ */
+function control(doc: Document, selector: string, goal?: Goal) {
   const found = Array.from(doc.querySelectorAll<HTMLElement>(selector)).filter(seen);
   if (found.length !== 1) return;
-  const button = found[0] as HTMLButtonElement;
-  if (button.disabled || button.getAttribute('aria-disabled') === 'true' || button.form && button.type !== 'button') return;
-  return button.parentElement?.closest('a[href],button,label,summary,[role="button"],[role="link"]') ? undefined : button;
+  const [node] = found;
+  if (node.getAttribute('aria-disabled') === 'true' ||
+      node.parentElement?.closest('a[href],button,label,summary,[role="button"],[role="link"]')) return;
+  if (node.matches('button')) {
+    const button = node as HTMLButtonElement;
+    return button.disabled || button.form && button.type !== 'button' || button.matches('[form],[popovertarget],[commandfor]') ||
+      button.querySelector('a[href],button,label,input,select,textarea,[role="button"],[role="link"]') ? undefined : node;
+  }
+  const link = node as HTMLAnchorElement;
+  return goal && link.matches('a[href]:not([target],[download])') && link.origin === origin && !link.username && !link.password &&
+    goal(link.pathname) ? node : undefined;
 }
 
 const consent = '#onetrust-banner-sdk,#onetrust-consent-sdk';
@@ -145,8 +158,8 @@ const other = (doc: Document, mine: string) => Array.from(doc.querySelectorAll('
   .some(node => drawn(node) && !node.closest(consent + ',' + mine) && !node.querySelector(mine));
 
 /** Finds a control again and clicks it, or leaves everything alone when the page isn't as it was. */
-function press(doc: Document, from: Look, selector: string, mine: string, fits: (button: HTMLElement) => boolean = () => true) {
-  const button = control(doc, selector);
+function press(doc: Document, from: Look, selector: string, mine: string, fits: (button: HTMLElement) => boolean = () => true, goal?: Goal) {
+  const button = control(doc, selector, goal);
   if (!button || !fits(button) || !same(doc, from) || other(doc, mine)) return;
   button.click();
   return button;
@@ -252,11 +265,11 @@ async function phone(doc: Document) {
   // The moves that this look was seen to make, and the only ones it takes back.
   const steps: { from: string; to: string }[] = [];
   /** Clicks what leads to another address and follows it there. Any other address isn't this look's doing. */
-  const go = async (selector: string, there: (path: string) => boolean, guard = (click: () => void) => { click(); return true; },
+  const go = async (selector: string, there: Goal, guard = (click: () => void) => { click(); return true; },
     fits?: (button: HTMLElement) => boolean) => {
     const start = from.path;
     let gone: HTMLElement | undefined;
-    if (!guard(() => { gone = press(doc, from, selector, settings, fits); }) || !gone) return false;
+    if (!guard(() => { gone = press(doc, from, selector, settings, fits, there); }) || !gone) return false;
     await until(() => doc.location.pathname !== start, 3000);
     const to = doc.location.pathname;
     if (to === start || !there(to) || !untouched(doc, from)) return false;
@@ -268,6 +281,7 @@ async function phone(doc: Document) {
   if (menu() && !mine(doc, menu())) return 'unknown';
   let opened = menu();
   let asked = !!opened;
+  const whole = (root: Element) => root.isConnected && drawn(root) && Array.from(doc.querySelectorAll(settings)).filter(drawn).length === 1;
   try {
     if (!opened && !shown(doc, gears)) {
       if (from.path === '/') return 'unknown';
@@ -291,21 +305,17 @@ async function phone(doc: Document) {
     }
     const root = opened;
     // Both items count only in the very menu that this look opened, while it is the only one.
-    const whole = () => root.isConnected && drawn(root) && Array.from(doc.querySelectorAll(settings)).filter(drawn).length === 1;
     const item = (name: string) => settings + ' [data-testid="settings-menu-' + name + '"]';
-    const inside = (name: string) => whole() && Array.from(root.querySelectorAll<HTMLElement>(item(name))).find(drawn);
-    // A menu that offers no way to sign out belongs to nobody.
-    const profile = await until(() => inside('logout') && inside('profile') && control(doc, item('profile')), 3000);
-    if (!profile) return same(doc, from) && whole() && !inside('logout') && !inside('profile') ? 'guest' : 'unknown';
+    const inside = (name: string) => whole(root) && Array.from(root.querySelectorAll<HTMLElement>(item(name))).find(drawn);
     const user = (path: string) => /^\/(?:intl-[a-z-]+\/)?user\/([a-zA-Z0-9_.-]{1,128})\/?$/.exec(path)?.[1];
-    // A link says where it goes before it is clicked. An item without one has nowhere else to say it.
-    const goals = (button: HTMLElement) => [button, ...button.querySelectorAll('a[href]')]
-      .filter((node): node is HTMLAnchorElement => node.matches('a[href]')).map(link => link.origin === origin && !link.target ? user(link.pathname) : undefined);
+    // A menu without both may still be loading, so it says nothing about who is here.
+    const profile = await until(() => inside('logout') && inside('profile') && control(doc, item('profile'), path => !!user(path)), 3000);
+    if (!profile) return 'unknown';
+    // A link says where it goes before it is clicked. A button can't.
     let goal: string | undefined;
     const fits = (button: HTMLElement) => {
-      const all = goals(button);
-      goal = all[0];
-      return button === profile && !!inside('logout') && inside('profile') === button && all.every(id => id && id === goal);
+      goal = button.matches('a') ? user((button as HTMLAnchorElement).pathname) : undefined;
+      return button === profile && !!inside('logout') && inside('profile') === button;
     };
     if (!await go(item('profile'), path => !!user(path) && (!goal || user(path) === goal), undefined, fits)) return 'unknown';
     const id = user(from.path);
@@ -317,7 +327,7 @@ async function phone(doc: Document) {
   } finally {
     if (opened && menu() === opened) {
       const root = opened;
-      press(doc, from, settings + ' [data-testid="cancel-button"]', settings, button => root.isConnected && root.contains(button));
+      press(doc, from, settings + ' [data-testid="cancel-button"]', settings, button => whole(root) && root.contains(button));
       await until(() => menu() !== opened, 1000);
     }
     left = asked && (!opened || menu() === opened) ? { menu: opened, label: '', input: from.input } : undefined;
