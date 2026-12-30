@@ -156,6 +156,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     val homeless get() = failed == catalog.document
     /** The list a person asked for again while there was no connection. It loads once there is one. */
     var awaited by mutableStateOf<String?>(null); private set
+    /** The address of the screen in front. What was asked for again is dropped once the person has gone elsewhere. */
+    var facing: () -> String? = { wanted }
     /** Counts the rounds a person asked for. Each of them gets every try again. */
     private var asked = 0
     private var move: Job? = null
@@ -508,9 +510,11 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
         catalog.renew()
     }
 
-    fun reload() {
+    fun reload(anew: Boolean = false) {
         // The page has had its chance. While the phone is offline another one could only lose what is still drawn.
-        val done = broken || !offline && wanted?.let { page(it).stuck } == true
+        val done = anew || broken || !offline && wanted?.let { page(it).stuck } == true
+        // A Home that Spotify gave up on needs a new page, and that one waits for the connection.
+        if (offline && homeless && wanted == "/") awaited = "/"
         broken = false
         catalog.refill()
         if (held != null && (checking || disputed || done)) {
@@ -846,7 +850,13 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             if (ours()) offlineRows = drawn
             return
         }
-        awaited?.let { awaited = null; if (it == wanted) want(it, true) }
+        // The same document has no Home left to give, so asking for that again opens a new page, as it does online.
+        awaited?.let {
+            awaited = null
+            if (it != wanted || it != facing()) return@let
+            if (it == "/" && homeless) return reload(true)
+            want(it, true)
+        }
         val path = top.optString("page")
         if (path.isEmpty()) return
         if (moves && account == Account.Member && !catalog.moving) catalog.at = path

@@ -105,6 +105,7 @@ internal class App(
                 plans.clear()
             }
         }
+        site.facing = { actions.subject ?: trail.path }
         site.needed = { trail.paths + listOfNotNull(actions.subject) }
         player.said = over::say
         player.resuming = ::resume
