@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
@@ -201,7 +203,12 @@ class MainActivity : ComponentActivity() {
         session = client
         val receipts = noted.await()
         // Both pages of Spotify go under what is already drawn.
-        val catalogHost = FrameLayout(this).also { root.addView(it, 0) }
+        // The one with the lists is only ever read. Nobody can see it, so it takes no touch and is not read aloud.
+        val catalogHost = object : FrameLayout(this) {
+            override fun dispatchTouchEvent(event: MotionEvent) = false
+        }
+        catalogHost.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        root.addView(catalogHost, 0)
         val playerHost = FrameLayout(this).also { root.addView(it, 1) }
         val own = active
         val muted = prefs.all["mute-$own"].let { it != null && it != false }
@@ -227,6 +234,8 @@ class MainActivity : ComponentActivity() {
         val stage = Stage(client, scope, sound, webView, Attempts { getSharedPreferences("start", MODE_PRIVATE) })
         val site = Site(client, scope, catalog, stage)
         stage.site = site
+        val watch = unreached(catalogHost, site)
+        root.viewTreeObserver.addOnGlobalLayoutListener(watch)
         player.ours = { site.agreed }
         player.proven = { site.agreed && client.accountScope("main").let { it != null && it == site.owner } }
         val actions = Actions(client, receipts, site, over, scope)
@@ -247,7 +256,23 @@ class MainActivity : ComponentActivity() {
             client.onSignal { signal -> if (session === client) heard(client, signal) }.use {
                 client.failure.collect { if (it != null && session === client) error("Session closed") }
             }
-        } finally { tidy?.cancel() }
+        } finally { tidy?.cancel(); root.viewTreeObserver.removeOnGlobalLayoutListener(watch) }
+    }
+
+    /**
+     * The SDK says that a page didn't load only in a notice above that page, and this page lies under the screens.
+     * So its notice is looked for after each layout, and the screens say it in a row of their own.
+     */
+    private fun unreached(host: FrameLayout, site: Site): ViewTreeObserver.OnGlobalLayoutListener {
+        val id = resources.getIdentifier("moksha_offline", "string", packageName)
+        val words = if (id == 0) null else getString(id)
+        val found = ArrayList<View>()
+        return ViewTreeObserver.OnGlobalLayoutListener {
+            found.clear()
+            // Only views that are showing are found.
+            if (words != null) host.findViewsWithText(found, words, View.FIND_VIEWS_WITH_TEXT)
+            site.unreached = found.isNotEmpty()
+        }
     }
 
     private var playing: Deferred<Boolean>? = null

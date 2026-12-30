@@ -204,6 +204,7 @@ private fun ofSettings(path: String?) = path in setOf(SETTINGS, STORAGE, ABOUT) 
         site.offline && app.trail.tab == Tab.Search && app.trail.stack.isEmpty() && app.search.asked.isNotEmpty() ->
             Banner("You’re offline. Searching this phone only.", Icon.Offline, "Retry") { site.reload() }
         site.offline -> Banner("You’re offline. Showing what was here last.", Icon.Offline, "Retry") { site.reload() }
+        site.unreached -> Banner("Couldn’t reach Spotify. Check your connection.", Icon.Offline, "Try again") { site.reload() }
         site.clash -> Banner("Spotify has two different accounts open.", Icon.Person, "Log in") { app.host.login() }
         site.account == Account.Expired -> Banner("Spotify signed you out.", Icon.Person, "Log in") { app.host.login() }
         site.shut && site.owner != null -> Banner("Your lists stopped updating.", Icon.Warning, "Restart") {

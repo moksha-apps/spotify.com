@@ -133,6 +133,8 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
     val notice get() = stage.notice
     var offline by mutableStateOf(false); private set
     var broken by mutableStateOf(false); private set
+    /** The page with the lists couldn't be loaded, so there is nothing to read yet. The activity sees the SDK's notice. */
+    var unreached by mutableStateOf(false)
     /** Spotify has been asked several times and has not said who is signed in. */
     var unsure by mutableStateOf(false); private set
     private var offlineRows by mutableStateOf(emptyList<Item>())
@@ -512,7 +514,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
 
     fun reload(anew: Boolean = false) {
         // The page has had its chance. While the phone is offline another one could only lose what is still drawn.
-        val done = anew || broken || !offline && wanted?.let { page(it).stuck } == true
+        val done = anew || broken || !offline && (unreached || wanted?.let { page(it).stuck } == true)
         // A Home that Spotify gave up on needs a new page, and that one waits for the connection.
         if (offline && homeless && wanted == "/") awaited = "/"
         broken = false
@@ -531,7 +533,7 @@ internal class Site(private val client: Session, private val scope: CoroutineSco
             if (renewing?.isActive != true) renewing = scope.launch { renew() }
             return
         }
-        if (unsure) { unsure = false; wanted = null; catalog.renew() }
+        if (unsure || unreached && !offline) { unsure = false; wanted = null; catalog.renew() }
         clash = false
         if (shut) { shut = false; catalog.renew() }
         pages.values.forEach { it.stuck = false }
