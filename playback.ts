@@ -112,7 +112,8 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const owner = currentOwner(doc);
     if (!owner || doc.hidden || doc.defaultView?.navigator.onLine === false) return base;
     const media = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'));
-    const seen = sight(doc, { visible, idle: idle(doc), output: destination(doc, media, owner), action: occurrence(request, doc, visible)?.action });
+    const seen = sight(doc, { visible, idle: idle(doc), output: destination(doc, media, owner), owner,
+      item: request.item, place: occurrence(request, doc, visible) });
     return currentOwner(doc) === owner ? { ...base, member: true, ...seen } : base;
   }
 

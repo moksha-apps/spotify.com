@@ -367,24 +367,26 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
             if (!ours(member, press)) return@alone Start.Unproven
             val page = client.sight("main", path, item)?.page.orEmpty()
             if (page.isEmpty() || !press.bind(page) || !press.ready()) return@alone Start.Loud
+            var first: Sight? = null
             var key: Submission? = null
             for (look in 1..12) {
                 if (!ours(member, press)) return@alone Start.Unproven
                 val now = client.sight("main", path, item)
                 if (now != null && now.page != page) return@alone Start.Refused
                 if (now?.ready != true) { delay(350); continue }
+                first = now
                 // Whatever comes of it, this is the only time it is sent. The lists' page stays where it is meanwhile.
-                key = reserve { tap(path, item, member, press) }
+                key = reserve { tap(now, path, item, member, press) }
                 break
             }
-            hear(key ?: return@alone Start.Refused, page, path, item, wanted, member, press)
+            hear(key ?: return@alone Start.Refused, first ?: return@alone Start.Unsure, path, item, wanted, member, press)
         }
     }
 
     /** Keeps the lists' page where it is while something runs. Null, without running it, when that page is on its way. */
     var reserve: suspend (suspend () -> Submission?) -> Submission? = { it() }
 
-    /** The lists' page names the neutral output for [member] at this moment. Its document, or null. */
+    /** The lists' page names the neutral output for [member] at this moment, and nothing that plays. Its document, or null. */
     private suspend fun neutral(path: String, item: String?, member: String): String? =
         client.sight("browse", path, item)?.takeIf { it.quiet && client.accountScope("browse") == member }?.page
 
@@ -392,15 +394,15 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     private fun ours(member: String, press: Sound.Press) = press.live && owner == member && site.holder == member && site.agreed
 
     /**
-     * Opens the sound once [wanted] is seen to play in the very document that was pressed, with one more look at
-     * whose page it is and at what plays. Until then it stays silent. Without that proof the start stays unconfirmed.
+     * Opens the sound once [wanted] is seen to play in the very row that [first] saw ready, with one more look at both
+     * pages. The one at what plays comes last. Until then it stays silent. Without that proof the start stays unconfirmed.
      */
-    private suspend fun hear(key: Submission, page: String, path: String, item: String?, wanted: String, member: String, press: Sound.Press): Start {
-        val seen = proof(page, wanted, { ours(member, press) }) { client.sight("main", path, item) } ?: return Start.Unsure
+    private suspend fun hear(key: Submission, first: Sight, path: String, item: String?, wanted: String, member: String, press: Sound.Press): Start {
+        val seen = proof(first, wanted, { ours(member, press) }) { client.sight("main", path, item) } ?: return Start.Unsure
         val open = press.open {
-            ours(member, press) && client.accountScope("main") == member && client.sight("main", path, item).let {
-                it != null && it.page == page && it.plays && it.item == wanted && it.element == seen.element && it.at > seen.at && ours(member, press)
-            }
+            val agreed = neutral(path, item, member) != null && client.accountScope("main") == member
+            // The checks before it take time, so only [Sight.follows] ties it to what was seen. Its own age counts at the opening.
+            client.sight("main", path, item)?.takeIf { agreed && ours(member, press) && it.at > seen.at && it.follows(seen) }
         }
         // Until it is really heard the start stays kept, whatever was seen before.
         if (!open) return Start.Unsure
@@ -416,7 +418,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
      * followed to its end even when it is cancelled here, since only its record says whether it was sent. Until then
      * nothing else gets the page.
      */
-    private suspend fun tap(path: String, item: String?, member: String, press: Sound.Press): Submission? = withContext(NonCancellable) {
+    private suspend fun tap(first: Sight, path: String, item: String?, member: String, press: Sound.Press): Submission? = withContext(NonCancellable) {
         val target = MessageDigest.getInstance("SHA-256").digest((path + " " + item.orEmpty()).toByteArray())
             .joinToString("") { "%02x".format(it) }
         val key = try {
@@ -430,7 +432,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         if (!attempts.begin(key)) { attempts.end(key); return@withContext null }
         // The lists' page is asked again, and the page's own clock last, since the time that is left is told in that clock.
         val clock = if (neutral(path, item, member) == beside && ours(member, press)) client.sight("main", path, item) else null
-        if (clock?.ready != true || !ours(member, press) || !press.arm(clock) || !press.live) {
+        if (clock?.ready != true || !clock.beside(first) || !ours(member, press) || !press.arm(clock) || !press.live) {
             press.unsent()
             attempts.end(key)
             return@withContext null

@@ -11,11 +11,21 @@ type Seen = {
   visible: (node: Element) => boolean;
   idle: boolean;
   output: string;
-  /** What the one control for the wanted song says that it does, when there is exactly one. */
-  action?: string;
+  owner: string;
+  /** The song this is about. */
+  item?: string;
+  /** The row where it stands, when there is exactly one with exactly one control, and what that control says that it does. */
+  place?: { row: Element; action: string };
 };
 
-const ids = new WeakMap<HTMLMediaElement, string>();
+// Names that mean nothing outside this document. The same element, row or account always gets the same one.
+const ids = new WeakMap<Element, string>();
+const people = new Map<string, string>();
+function name<K>(names: { get(key: K): string | undefined; set(key: K, value: string): unknown }, key: K) {
+  const known = names.get(key) ?? crypto.randomUUID();
+  names.set(key, known);
+  return known;
+}
 
 function address(link: HTMLAnchorElement) {
   if (link.origin !== origin || link.username || link.password) return '';
@@ -52,7 +62,7 @@ function rests(doc: Document, media: HTMLMediaElement[], visible: Seen['visible'
     !seen('input[type="range"],[role="slider"]').some(node => /^Volume\b/i.test(node.getAttribute('aria-label')?.trim() ?? '') && !node.closest(off));
 }
 
-export function sight(doc: Document, { visible, idle, output, action = '' }: Seen) {
+export function sight(doc: Document, { visible, idle, output, owner, item, place }: Seen) {
   const media = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'));
   const active = media.filter(element => !element.paused && !element.ended);
   const links = Array.from(doc.querySelectorAll<HTMLAnchorElement>(titles)).filter(visible).map(address).filter(Boolean);
@@ -61,13 +71,20 @@ export function sight(doc: Document, { visible, idle, output, action = '' }: See
   const [element] = active;
   const local = active.length === 1 && names.size === 1 && !!time && !element.error && element.readyState >= 2 &&
     (!element.remote || element.remote.state === 'disconnected') &&
+    Number.isFinite(element.duration) && element.playbackRate > 0 &&
     Math.abs(element.duration - time.length) < 2 && Math.abs(element.currentTime - time.at) < 2;
-  if (local && !ids.has(element)) ids.set(element, crypto.randomUUID());
-  // Something plays that this can't tie to one item, or more than one thing is named.
-  const doubt = Array.from(doc.querySelectorAll(ads)).some(visible) || names.size > 1 || (active.length > 0 && !local);
+  // An advert, a second title or element, another song or another device. Waiting doesn't make any of these right.
+  const against = Array.from(doc.querySelectorAll(ads)).some(visible) || names.size > 1 || active.length > 1 ||
+    media.some(element => element.remote && element.remote.state !== 'disconnected') || (!!item && names.size === 1 && !names.has(item));
+  // Something plays that this can't tie to one item. A player that is still drawing itself looks like that too.
+  const doubt = against || (active.length > 0 && !local);
   return {
-    output, idle: idle && rests(doc, media, visible), doubt,
-    action,
-    ...(local && { sample: { element: ids.get(element), item: [...names][0], at: element.currentTime } }),
+    output, idle: idle && rests(doc, media, visible), doubt, against,
+    who: name(people, owner),
+    action: place?.action ?? '',
+    ...(place && { spot: name(ids, place.row) }),
+    // Everything about what plays comes from this one reading. What is left is told in milliseconds as they pass.
+    ...(local && { sample: { element: name(ids, element), item: [...names][0], at: element.currentTime, rate: element.playbackRate,
+      length: element.duration, left: (element.duration - element.currentTime) / element.playbackRate * 1000 } }),
   };
 }

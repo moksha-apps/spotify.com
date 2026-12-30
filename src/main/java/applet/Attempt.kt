@@ -11,6 +11,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import kotlin.math.abs
 
 /** How long after the tap Spotify's button may still be pressed for it. */
 internal const val PRESSABLE = 30_000L
@@ -19,14 +20,23 @@ internal const val PRESSABLE = 30_000L
 private const val SHOWN = 12_000L
 
 /** An answer that took longer says nothing about now. */
-private const val FRESH = 1_500L
+internal const val FRESH = 1_500L
+
+/** How far the end of a song may seem to move between two looks before that is a jump or a stop. */
+private const val DRIFT = 750.0
 
 /**
  * What one page showed about playing, read without pressing anything. [now] is the clock of the document [page],
- * and [got] the phone's clock when the answer came. [element] is the one local element that plays [item].
+ * and the phone's clock said [asked] before the question went out and [got] when the answer came. [who] and [spot]
+ * stand for the account and for the one row of the song, and mean nothing outside that document. [element] is the one
+ * local element that plays [item], and [left] the milliseconds until it is over.
  */
-internal class Sight(reply: JSONObject, val got: Long) {
+internal class Sight(reply: JSONObject, val asked: Long, val got: Long) {
     val page: String = reply.optString("page")
+    val who: String = reply.optString("who")
+    val spot: String = reply.optString("spot")
+    /** The page shows something that no waiting makes right. */
+    val against = reply.optBoolean("against", true) && reply.optBoolean("member")
     val now: Double = reply.optDouble("now")
     private val member = reply.optBoolean("member")
     private val output = reply.optString("output")
@@ -36,6 +46,9 @@ internal class Sight(reply: JSONObject, val got: Long) {
     val element: String = sample?.optString("element").orEmpty()
     val item: String = sample?.optString("item").orEmpty()
     val at: Double = sample?.optDouble("at") ?: Double.NaN
+    val left: Double = sample?.optDouble("left") ?: Double.NaN
+    private val rate = sample?.optDouble("rate") ?: Double.NaN
+    private val length = sample?.optDouble("length") ?: Double.NaN
 
     /** The page names an account and Spotify's neutral output, and nothing plays. A page that names no output is not this. */
     val quiet = member && neutral && !doubt && reply.optBoolean("idle")
@@ -43,9 +56,18 @@ internal class Sight(reply: JSONObject, val got: Long) {
      * The one control for the item stands ready and says that it plays it. A page without any player names no
      * output and doesn't contradict one either. A player that names nothing does.
      */
-    val ready = member && (neutral || output == "none") && !doubt && reply.optBoolean("idle") && reply.optString("action") == "Play"
-    /** One local element plays one item, and nothing speaks against it. */
-    val plays = member && neutral && !doubt && element.isNotEmpty() && !at.isNaN()
+    val ready = member && (neutral || output == "none") && !doubt && reply.optBoolean("idle") && reply.optString("action") == "Play" &&
+        who.isNotEmpty() && spot.isNotEmpty()
+    /** One local element plays one item, the row of that item says so too, and nothing speaks against it. */
+    val plays = member && neutral && !doubt && element.isNotEmpty() && at >= 0 && left > 0 && rate > 0 && length > 0 &&
+        who.isNotEmpty() && spot.isNotEmpty() && reply.optString("action") == "Pause"
+
+    /** The same document, account and row as [other]. */
+    fun beside(other: Sight) = page == other.page && who == other.who && spot == other.spot
+
+    /** The same element goes on with the same item since [before], at its own pace, without a jump or a stop. */
+    fun follows(before: Sight) = plays && beside(before) && item == before.item && element == before.element && rate == before.rate &&
+        length == before.length && at >= before.at && now >= before.now && abs(now + left - before.now - before.left) <= DRIFT
 }
 
 /** Null when the page can't say, or only said it too late. */
@@ -53,27 +75,30 @@ internal suspend fun Session.sight(context: String, path: String, item: String?)
     val ask = JSONObject().put("action", "sight").put("path", path)
     if (item != null) ask.put("item", item)
     return try {
-        withTimeoutOrNull(FRESH) { Sight(control(context, "playback", ask, ControlJson, ControlJson), SystemClock.elapsedRealtime()) }
+        val asked = SystemClock.elapsedRealtime()
+        withTimeoutOrNull(FRESH) { Sight(control(context, "playback", ask, ControlJson, ControlJson), asked, SystemClock.elapsedRealtime()) }
     } catch (stop: CancellationException) { throw stop } catch (_: Exception) { null }
 }
 
 /**
- * Follows [look] until [wanted] is seen to play in the document [page]: the same element moves on twice, with at
- * least 400 ms and at most [FRESH] between two looks. Null when that isn't seen, or something else is.
+ * Follows [look] until [wanted] is seen to play where [first] saw it stand ready: the same element moves on twice, with
+ * at least 400 ms and at most [FRESH] between two looks. Null when that isn't seen, and at once when something else is.
  */
-internal suspend fun proof(page: String, wanted: String, live: () -> Boolean, look: suspend () -> Sight?): Sight? = withTimeoutOrNull(SHOWN) {
+internal suspend fun proof(first: Sight, wanted: String, live: () -> Boolean, look: suspend () -> Sight?): Sight? = withTimeoutOrNull(SHOWN) {
     var last: Sight? = null
     var moves = 0
     while (live()) {
         val now = look()
-        if (now != null && now.page != page) return@withTimeoutOrNull null
-        // Another item that plays by itself is an answer too, and not the one that was asked for.
-        if (now?.plays == true && now.item != wanted) return@withTimeoutOrNull null
+        // A lost account, another row or another song is an answer too, and not the one that was asked for.
+        if (now != null && (now.against || !now.beside(first) || now.item.isNotEmpty() && now.item != wanted)) return@withTimeoutOrNull null
         val before = last
         when {
-            now == null || !now.plays -> { last = null; moves = 0 }
-            before == null || before.element != now.element || now.at < before.at || now.now - before.now > FRESH -> { last = now; moves = 0 }
-            now.now - before.now >= 400 && now.at > before.at -> { last = now; if (++moves == 2) return@withTimeoutOrNull now }
+            // Without an answer the count starts again. An answer that takes back what was seen ends it.
+            now == null -> { last = null; moves = 0 }
+            !now.plays -> if (before != null) return@withTimeoutOrNull null
+            before == null || now.now - before.now > FRESH || now.element == before.element && now.at == before.at -> { last = now; moves = 0 }
+            !now.follows(before) -> return@withTimeoutOrNull null
+            now.now - before.now >= 400 -> { last = now; if (++moves == 2) return@withTimeoutOrNull now }
         }
         delay(450)
     }

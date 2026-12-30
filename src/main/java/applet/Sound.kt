@@ -127,28 +127,30 @@ internal class Sound(
         /** The press certainly never reached Spotify. */
         fun unsent() { if (loose?.turn == turn) loose = null }
 
-        /** Lets the page be heard, once what was asked for is playing. [check] is asked last. */
-        suspend fun open(check: suspend () -> Boolean): Boolean = open(own, check)
+        /** Lets the page be heard, once [check] saw what was asked for playing. It is asked last, and once more afterwards. */
+        suspend fun open(check: suspend () -> Sight?): Boolean = open(own, check)
     }
 
-    private suspend fun open(own: Hold, check: suspend () -> Boolean): Boolean {
+    private suspend fun open(own: Hold, check: suspend () -> Sight?): Boolean {
         fun live() = hold === own && own.due()
         // Whatever is asked of the page is asked while it is silent, and a stop never waits for that.
-        if (!PLAYABLE || !live() || !silent || !check()) return false
+        if (!PLAYABLE || !live() || !silent) return false
+        val seen = check() ?: return false
         val opened = withContext(NonCancellable) { gate.withLock {
-            if (!live()) return@withLock false
+            // Waiting for the gate counts as well. What was seen too long ago opens nothing.
+            if (!live() || SystemClock.elapsedRealtime() - seen.asked > FRESH) return@withLock false
             silent = false
             if (put(false) && live()) {
                 own.phase = Phase.Heard
                 loose = null
                 rests = 0
-                seen = SystemClock.elapsedRealtime()
+                this@Sound.seen = SystemClock.elapsedRealtime()
                 true
             } else { shut(); false }
         } }
         if (opened) scope.launch { attend(own) }
         // The proof can have ended in the moment between the question and the sound.
-        return opened && check() && live()
+        return opened && check() != null && live()
     }
 
     /** Sound that nothing on the page accounts for ends by itself, also when the page stops answering. */
