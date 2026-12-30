@@ -32,8 +32,6 @@ internal class Search(private val session: Session, private val catalog: Catalog
     var available by mutableStateOf(emptyList<SearchKind>()); private set
     var scroll by mutableStateOf(LazyListState()); private set
     private var suggesting = false
-    /** The last search used the desktop layout. */
-    private var wide = false
     /** The proof it was asked under ended, or the person left, before there was an answer. Nothing goes out again by itself. */
     var halted by mutableStateOf(false); private set
     /** The request whose answer the screen waits for. An older one that ends late changes nothing. */
@@ -121,14 +119,12 @@ internal class Search(private val session: Session, private val catalog: Catalog
         none = false
     }
 
-    /** Spotify's other layout may answer when the first one did not. */
-    fun retry() = run(mobile = failed && wide)
+    fun retry() = run()
 
-    private fun run(suggestions: Boolean = false, mobile: Boolean = false) {
+    private fun run(suggestions: Boolean = false) {
         if (!searchable) return
         turn++
         val wanted = term
-        val desktop = !mobile && (catalog.steady() || kind !in listOf(SearchKind.Albums, SearchKind.Songs))
         clearReturn()
         val by = holder()
         val first = pass()
@@ -141,15 +137,14 @@ internal class Search(private val session: Session, private val catalog: Catalog
         failed = false
         halted = false
         none = false
-        wide = desktop
         loading = true
         catalog.replace({
             if (suggestions) delay(600)
             val own = first ?: proof(by)
-            val page = PlayerPage.Search(wanted, kind)
-            val path = if (desktop) page.desktopPath else if (mobile) page.mobilePath else page.path
+            // Only the desktop layout is known to tie its results to the words.
+            val path = PlayerPage.Search(wanted, kind).desktopPath
             catalog.again(path)
-            catalog.mount(desktop)
+            catalog.mount(desktop = true)
             // A new page needs a moment before it can say whose it is.
             withTimeoutOrNull(if (suggestions) 5_000 else 8_000) {
                 while (pass()?.let { it.owner == own.owner && it.seal == own.seal } == true && !(if (suggestions) nobody(false) else honors(own, false))) delay(200)

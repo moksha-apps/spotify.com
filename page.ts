@@ -2,7 +2,7 @@ import { accountNews, checkAccount, denials, lost, onDenial, wasDenied, watchAcc
 import { bookPage, bookLibrary, artistInfo, episodeInfo, showInfo } from './details';
 import { desktopArtist, desktopEpisode, desktopShow, moreEpisodes } from './desktop';
 import { actionReader, supported } from './actions';
-import { answers, leaveFor, searchRoute, searchSnapshot, searchInput, rememberLinks } from './search';
+import { leaveFor, searchRoute, searchSnapshot, rememberLinks } from './search';
 import { playerReader } from './playback';
 import * as output from './output';
 import { currentOwner, currentTrack, emptyPlaylist, homeFailed, landing, listPreview, standing, visibleCollection } from './collection';
@@ -88,51 +88,11 @@ function searchNotice(body: Element): string | undefined {
   }
 }
 
-const normalizedTerm = (term: string) => term.trim().replace(/\s+/g, ' ').toLowerCase();
-
-// Keep the original route of each occurrence, including rows in a replaced container.
-// A route change alone cannot make retained rows fresh.
-const seenOn = new WeakMap<Element, string>();
-
-function searchList(body: Element) {
-  const page = body.querySelector('[data-testid="search-page"]');
-  const region = page ?? body.querySelector('main,[role="main"]');
-  if (!region) return null;
-  const lists = region.querySelectorAll('[data-testid="infinite-scroll-list"]');
-  if (lists.length === 1) return lists[0];
-  if (!page) return null;
-  const grids = page.querySelectorAll('[data-testid="track-list"],[data-testid="search-tracks-result"]');
-  if (grids.length === 1) return grids[0];
-  // Only use a shared parent for a flat list composed entirely of track rows.
-  const rows = page.querySelectorAll('[data-testid="track-row"]');
-  const parent = rows[0]?.parentElement;
-  return parent && rows.length === parent.childElementCount &&
-    Array.from(rows).every(row => row.parentElement === parent) ? parent : null;
-}
-
-function searchRows(container: Element) {
-  const direct = container.querySelectorAll(':scope > [role="group"]');
-  return direct.length ? direct : container.querySelectorAll('[data-testid="track-row"]');
-}
-
-function freshList(doc: Document, container: Element): boolean {
-  const path = doc.location.pathname;
-  let count = 0, stale = false;
-  for (const row of searchRows(container)) {
-    if (!row.querySelector('p[id^="listrow-title-"],a[href*="/track/"]')) continue;
-    const original = seenOn.get(row);
-    if (original && original !== path) stale = true;
-    else seenOn.set(row, path);
-    if (++count === 30) break;
-  }
-  return count > 0 && !stale;
-}
-
 function playerSearch(body: Element) {
   const doc = body.ownerDocument;
   if (doc.location.origin !== 'https://open.spotify.com') return { payload: '' };
   if (!searchRoute(doc.location.pathname)) return { payload: '' };
-  return results(body, true);
+  return results(body);
 }
 
 // Only include named public sections. An artist page may also show private recommendations.
@@ -273,7 +233,7 @@ function podcastPage(body: Element, id: string, type: 'episode' | 'show') {
     episodes: Array.from(entries, ([id, title]) => ({ id, title }))})};
 }
 
-function results(body: Element, returning = false) {
+function results(body: Element) {
   const location = body.ownerDocument.location;
   if (location.origin !== 'https://open.spotify.com') return { payload: '' };
   const route = searchRoute(location.pathname);
@@ -281,92 +241,32 @@ function results(body: Element, returning = false) {
   if (route) {
     if (result?.hits.length || result?.empty) return { payload: JSON.stringify(result) };
     if (!route.term && !result) return { payload: JSON.stringify({ ready: true }) };
-    if (route.kind !== 'album' && route.kind !== 'track') {
-      const notice = searchNotice(body);
-      const state = result ?? { term: route.term, kind: route.kind, filters: [] };
-      return { payload: JSON.stringify({ ...state, matched: !!result, hits: undefined, ...(notice ? { notice } : { pending: 'rows' }) }) };
-    }
-  }
-  if (!route) {
-    // Guest search sometimes redirects to Home. It is safe to replace
-    // this initial browse document, but never use it as a result page.
-    if (!returning && /^\/(?:intl-[a-z-]+\/)?$/.test(location.pathname) &&
-        body.ownerDocument.readyState !== 'loading' && body.querySelector('main,[role="main"]'))
-      return { payload: JSON.stringify({ready: true}) };
-    const show = /^\/(?:intl-[a-z-]+\/)?show\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
-    if (!returning && (show || /^\/(?:intl-[a-z-]+\/)?author\/[A-Za-z0-9]{22}\/?$/.test(location.pathname))) {
-      const book = bookPage(body.ownerDocument);
-      if (book) return {payload: JSON.stringify({book})};
-    }
-    if (!returning && show) return podcastPage(body, show[1], 'show');
-    const episode = /^\/(?:intl-[a-z-]+\/)?episode\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
-    if (!returning && episode) return podcastPage(body, episode[1], 'episode');
-    const artist = /^\/(?:intl-[a-z-]+\/)?artist\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
-    if (!returning && artist) return artistPage(body, artist[1]);
-    const response = album(body);
-    if (!response.album) {
-      const release = /^\/(?:intl-[a-z-]+\/)?album\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
-      const notice = release && searchNotice(body);
-      if (release && notice) return { payload: JSON.stringify({ id: release[1], notice }) };
-    }
-    return { payload: response.album };
-  }
-  const { kind, term } = route;
-  const page = body.querySelector('[data-testid="search-page"]');
-  const input = searchInput(body);
-  if (!input) {
     const notice = searchNotice(body);
-    if (notice) return { payload: JSON.stringify({ term, kind, notice }) };
-    const pending = page ? 'field' : body.querySelector('main,nav,[role="main"]') ? 'layout' : 'page';
-    return { payload: JSON.stringify({ term, kind, pending }) };
+    const state = result ?? { term: route.term, kind: route.kind, filters: [] };
+    return { payload: JSON.stringify({ ...state, matched: !!result, hits: undefined, ...(notice ? { notice } : { pending: 'rows' }) }) };
   }
-  if (normalizedTerm(input) !== normalizedTerm(term)) return { payload: JSON.stringify({ term, kind, pending: 'input' }) };
-  if (!result && !answers(body, term, new Set())) return { payload: JSON.stringify({ term, kind, pending: 'answer' }) };
-  const container = searchList(body);
-  const waiting = (pending: string) => ({ payload: JSON.stringify({
-    term, kind, pending, matched: !!result, filters: result?.filters,
-  }) });
-  if (!container) {
-    if (page?.querySelector('a[href*="/search/song/"]')) return waiting('route');
-    if (page?.querySelector('[data-testid="track-row"],a[href*="/track/"]')) return waiting('mixed');
-    if (page?.querySelector('[id^="listrow-title-"]')) return waiting('layoutRows');
-    return waiting('list');
+  // Guest search sometimes redirects to Home. It is safe to replace
+  // this initial browse document, but never use it as a result page.
+  if (/^\/(?:intl-[a-z-]+\/)?$/.test(location.pathname) &&
+      body.ownerDocument.readyState !== 'loading' && body.querySelector('main,[role="main"]'))
+    return { payload: JSON.stringify({ready: true}) };
+  const show = /^\/(?:intl-[a-z-]+\/)?show\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
+  if (show || /^\/(?:intl-[a-z-]+\/)?author\/[A-Za-z0-9]{22}\/?$/.test(location.pathname)) {
+    const book = bookPage(body.ownerDocument);
+    if (book) return {payload: JSON.stringify({book})};
   }
-  if (!freshList(body.ownerDocument, container)) return waiting(searchRows(container).length ? 'titles' : 'rows');
-  const hits = new Map<string, { id: string; title: string; byline: string; art: string }>();
-  for (const row of searchRows(container)) {
-    if (seenOn.get(row) !== location.pathname) continue;
-    const titleNode = row.querySelector('p[id^="listrow-title-"]');
-    const id = /^listrow-title-([A-Za-z0-9]{22})$/.exec(titleNode?.id ?? '')?.[1];
-    const byline = text(titleNode?.parentElement?.nextElementSibling ?? null);
-    const art = cover(row.querySelector('img'));
-    if (kind === 'track') {
-      const link = row.querySelector<HTMLAnchorElement>('a[href*="/track/"]');
-      const target = link && link.origin === location.origin && !link.username && !link.password &&
-        link.getClientRects().length ? /^\/(?:intl-[a-z-]+\/)?track\/([a-zA-Z0-9]{22})\/?$/.exec(link.pathname)?.[1] : null;
-      if (target && id && target !== id) continue;
-      const key = target || id;
-      const name = text(titleNode ?? link);
-      if (!key || !name || /^(Album|EP|Single|Playlist|Artist|Podcast|Episode)\b/i.test(byline)) continue;
-      // A full browse load is a dedicated category document. The shared player
-      // can retain a different category's rows and needs a track-specific marker.
-      if (!target && !/^Song\b/i.test(byline) && !row.matches('[data-testid="track-row"]')) {
-        const loaded = performance.getEntriesByType('navigation')[0]?.name;
-        if (returning || !loaded || new URL(loaded).pathname !== location.pathname) continue;
-      }
-      const artists = Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href*="/artist/"]'))
-        .filter(a => a.origin === location.origin).slice(0, 6).map(text).filter(Boolean);
-      hits.set(key, {id: key, title: name, byline: artists.join(', ').slice(0, 200) || byline || 'Song', art});
-    } else {
-      if (!container.matches('[data-testid="infinite-scroll-list"]') ||
-          row.matches('[data-testid="track-row"]') || row.querySelector('a[href*="/track/"]')) continue;
-      const title = text(titleNode);
-      if (!id || !title || (returning && !/^(Album|Single|EP)\b/i.test(byline))) continue;
-      hits.set(id, {id, title, byline, art});
-    }
-    if (hits.size >= 30) break;
+  if (show) return podcastPage(body, show[1], 'show');
+  const episode = /^\/(?:intl-[a-z-]+\/)?episode\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
+  if (episode) return podcastPage(body, episode[1], 'episode');
+  const artist = /^\/(?:intl-[a-z-]+\/)?artist\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
+  if (artist) return artistPage(body, artist[1]);
+  const response = album(body);
+  if (!response.album) {
+    const release = /^\/(?:intl-[a-z-]+\/)?album\/([A-Za-z0-9]{22})\/?$/.exec(location.pathname);
+    const notice = release && searchNotice(body);
+    if (release && notice) return { payload: JSON.stringify({ id: release[1], notice }) };
   }
-  return hits.size ? { payload: JSON.stringify({ term, kind, hits: [...hits.values()] }) } : waiting('category');
+  return { payload: response.album };
 }
 
 const actions = actionReader(currentOwner, supported);
@@ -497,8 +397,7 @@ function depart(doc: Document, to: Departure) {
   // The results already stand here, so the words need not go out again.
   if (location.pathname + location.search === goal.pathname + goal.search) return true;
   // Whatever stands here was not found for these words.
-  leaveFor(doc.body, goal.pathname);
-  for (const row of doc.querySelectorAll('[data-testid="track-row"],[data-testid="infinite-scroll-list"] > [role="group"]')) seenOn.set(row, location.pathname);
+  leaveFor(doc.body);
   view.history.pushState({}, '', goal.href);
   view.dispatchEvent(new PopStateEvent('popstate', { state: view.history.state }));
   return true;
@@ -550,8 +449,6 @@ startAgent(definePageModule({
     const rememberSearch = () => {
       if (!doc.body || !/^\/(?:intl-[a-z-]+\/)?search(?:\/|$)/.test(doc.location.pathname)) return;
       rememberLinks(doc.body);
-      const previous = searchList(doc.body);
-      if (previous) freshList(doc, previous);
     };
     doc.addEventListener('pointerdown', rememberSearch, true);
     doc.addEventListener('beforeinput', rememberSearch, true);
