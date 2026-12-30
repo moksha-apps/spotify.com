@@ -270,7 +270,7 @@ function results(body: Element) {
 }
 
 const actions = actionReader(currentOwner, supported);
-const { playback, pauseLocal, startPlan, startEvidence } = playerReader(currentOwner, output, false);
+const { playback, pauseLocal, startPlan, startEvidence, watch } = playerReader(currentOwner, output, false);
 
 // Rows carry the address they were read from, so a list never appears under
 // another page's name. The route changes first and the list follows, so rows that
@@ -443,6 +443,8 @@ startAgent(definePageModule({
   start(page) {
     const doc = page.document;
     if (doc.location.origin !== 'https://open.spotify.com') return;
+    // Before anything of Spotify's runs, so that no handler of its own sees a press first.
+    watch(doc);
     watchAccount(doc);
     // A manual search can happen while there is no native feed subscription.
     // Capture existing occurrences before the site handles a category tap or edit.

@@ -40,10 +40,10 @@ internal class Sight(reply: JSONObject, val got: Long) {
     /** The page names an account and Spotify's neutral output, and nothing plays. A page that names no output is not this. */
     val quiet = member && neutral && !doubt && reply.optBoolean("idle")
     /**
-     * The one control for the item stands ready, and states both the item and Play. A page without any player names no
+     * The one control for the item stands ready and says that it plays it. A page without any player names no
      * output and doesn't contradict one either. A player that names nothing does.
      */
-    val ready = member && (neutral || output == "none") && !doubt && reply.optBoolean("idle") && reply.optBoolean("aimed") && reply.optString("action") == "Play"
+    val ready = member && (neutral || output == "none") && !doubt && reply.optBoolean("idle") && reply.optString("action") == "Play"
     /** One local element plays one item, and nothing speaks against it. */
     val plays = member && neutral && !doubt && element.isNotEmpty() && !at.isNaN()
 }

@@ -692,6 +692,7 @@ class MainActivity : ComponentActivity() {
                 if (!app.sound.bring()) return@launch
                 if (!app.sound.quiet()) return@launch tell(app, "The sound isn’t off yet, so Spotify stayed closed. Try again.")
                 var goal = page?.path
+                if (app.sound.sealed) app.stage.alone { check(app.stage.unseal(page?.path ?: "/")) }
                 if (search != null) {
                     goal = app.search.open(search, app.stage)
                     if (!search.live) return@launch tell(app, "The search changed, so Spotify stayed closed")
@@ -765,6 +766,7 @@ class MainActivity : ComponentActivity() {
             try {
                 if (!app.sound.bring()) return@launch
                 if (!app.sound.quiet()) return@launch app.over.say("The sound isn’t off yet, so Spotify stayed closed. Try again.")
+                if (app.sound.sealed) app.stage.alone { check(app.stage.unseal("/")) }
                 if (!front(client, app, { WebsiteSheet("Allow protected audio", "Answer Android here, then close this page") })) return@launch app.over.say("Spotify didn’t open. Try again.")
                 awayFrom()
                 if (session === client) done()

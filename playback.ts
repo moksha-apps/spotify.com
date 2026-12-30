@@ -11,7 +11,7 @@ type OutputReader = typeof import('./output');
 const route = (path: string) => path.replace(/^\/intl-[a-z-]+(?=\/|$)/, '').replace(/\/$/, '') || '/';
 
 // What can be asked for while playing from the applet is off. None of it starts or changes what plays.
-const harmless = ['where', 'sight', 'stopLocal', 'sounding', 'idle', 'Ready', 'Close'];
+const harmless = ['where', 'sight', 'stopLocal', 'sounding', 'idle', 'Close'];
 
 /** With [on] false every command that could start or change what plays is refused here, whoever sends it. */
 export function playerReader(currentOwner: (doc: Document) => string | false | null,
@@ -70,27 +70,40 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     }
     const { request } = landed;
     const wanted = /^\/(?:track|episode)\/[A-Za-z0-9]{22}$/.exec(request.item ?? request.path ?? '')?.[0];
-    if (wanted ? wanted === item : !!startButton(request, doc, visible, /^Pause\b/)) landed.item = item;
+    if (wanted === item) landed.item = item;
   }
 
-  // The last look before a press takes effect is at the press itself. It watches the
-  // one button that is about to be pressed and leaves every other tap alone.
-  let unshield = () => {};
-  function shield(doc: Document, args: StartRequest, button: Element) {
-    unshield();
+  // Once a press was armed here, this document belongs to it for good. The page is out of sight then, so every real
+  // press comes from the applet, and only one may pass: the one click on the bound control, with everything about it
+  // still true at that very moment. Anything else is stopped before the page or its handlers get to see it, however
+  // late it comes. No timer and no stop opens the document again. Only another document does.
+  let sealed = false;
+  let bound: { control: Element; turn: number; request: Request; fit: () => boolean } | undefined;
+
+  function stands(event: Event) {
+    const path = event.composedPath();
+    return !!bound && path.includes(bound.control) && path.indexOf(bound.control) <=
+      path.findIndex(node => (node as Element).matches?.('a,button,input,select,textarea,[role="button"],[role="link"]')) &&
+      ripe(bound.turn) && bound.fit();
+  }
+
+  /** Watches [doc] from its first moment, ahead of every handler of the page. */
+  function watch(doc: Document) {
     const view = doc.defaultView;
-    if (!view || args.turn === undefined) return;
-    const turn = args.turn;
-    const done = () => { view.removeEventListener('click', last, true); clearTimeout(timer); };
-    unshield = done;
-    const last = (event: Event) => {
-      if (!event.isTrusted || !event.composedPath().includes(button)) return;
-      done();
-      if (ripe(turn)) landed = { turn, request: args };
-      else { event.stopImmediatePropagation(); event.preventDefault(); }
+    if (!on || !view) return;
+    const check = (event: Event) => {
+      if (!sealed || !event.isTrusted) return;
+      const click = event.type === 'click';
+      // Keys never belong to a start.
+      if (!event.type.startsWith('key') && !odd.includes(event.type) && stands(event)) {
+        if (click) { landed = { turn: bound!.turn, request: bound!.request }; bound = undefined; }
+        return;
+      }
+      event.stopImmediatePropagation();
+      if (event.cancelable) event.preventDefault();
     };
-    const timer = setTimeout(done, 5000);
-    view.addEventListener('click', last, true);
+    for (const type of [...presses, ...odd, 'keydown', 'keypress', 'keyup'])
+      view.addEventListener(type, check, { capture: true, passive: false });
   }
 
   // Reads what stands on the page and leaves it, and everything remembered here, alone.
@@ -99,8 +112,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const owner = currentOwner(doc);
     if (!owner || doc.hidden || doc.defaultView?.navigator.onLine === false) return base;
     const media = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'));
-    const seen = sight(doc, { visible, idle: idle(doc), output: destination(doc, media, owner),
-      button: startButton(request, doc, visible) ?? startButton(request, doc, visible, /^Pause\b/), item: request.item ?? request.path });
+    const seen = sight(doc, { visible, idle: idle(doc), output: destination(doc, media, owner), action: occurrence(request, doc, visible)?.action });
     return currentOwner(doc) === owner ? { ...base, member: true, ...seen } : base;
   }
 
@@ -108,12 +120,13 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     if (document.location.origin !== origin) { previous = undefined; return {}; }
     if (!on && request.action && !harmless.includes(request.action)) return {};
     if (request.action === 'arm') {
-      // It is meant for this very document, and never for longer than half a minute.
-      if (request.turn === undefined || request.turn <= floor || request.page !== page) return {};
+      // It is meant for this very document, once in its life, and never for longer than half a minute.
+      if (sealed || request.turn === undefined || request.turn <= floor || request.page !== page) return {};
       const left = (request.until ?? NaN) - performance.now();
       if (!(left > 0 && left <= 30_000)) return {};
       until = request.until!;
       armed = floor = request.turn;
+      sealed = true;
       return { armed, page };
     }
     if (request.action === 'where')
@@ -142,12 +155,6 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     if (document.hidden || document.defaultView?.navigator.onLine === false) return {};
     const owner = currentOwner(document);
     if (!owner) return {};
-    if (request.action === 'Ready') {
-      const full = Array.from(document.querySelectorAll('[data-testid="npv-container"]')).some(visible);
-      // The list that is already playing offers Pause instead, and needs no press.
-      const already = !request.item && !!startButton(request, document, visible, /^Pause\b/);
-      return { ready: !!startButton(request, document, visible), covered: full, already };
-    }
     if (request.action === 'Close') return closePlayer(document, visible);
     const media = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'));
     const output = readOutput(document, media, owner);
@@ -203,34 +210,30 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
   function startPlan({ document: doc }: { document: Document }, args: StartRequest) {
     const owner = currentOwner(doc);
     const href = doc.location.href;
-    const button = startButton(args, doc, visible);
-    const fit = () => {
-      const seen = look(doc, args);
-      return 'aimed' in seen && seen.aimed && seen.action === 'Play' && ['neutral', 'none'].includes(seen.output) && seen.idle && !seen.doubt;
-    };
-    if (!on || !owner || !button || !ripe(args.turn) || !fit() || !args.submissionId || !args.attemptId || !args.target) throw Error('Nothing to play here');
+    const found = occurrence(args, doc, visible);
     const same = () => doc.location.href === href && currentOwner(doc) === owner;
-    const wanted = /^\/(?:track|episode)\/[A-Za-z0-9]{22}$/.exec(args.item ?? args.path ?? '')?.[0];
-    const named = () => Array.from(doc.querySelectorAll<HTMLAnchorElement>('[data-testid="npv-metadata-container"] a[href]'))
-      .some(link => visible(link) && link.origin === origin && link.pathname.replace(/^\/intl-[a-z-]+\//, '/') === wanted);
-    const playing = () => Array.from(doc.querySelectorAll('[data-testid="npv-play-button"],[data-testid="play-button"],[data-testid="control-button-playpause"]'))
-      .some(node => /^Pause\b/.test(node.getAttribute('aria-label') ?? ''));
-    // Spotify took the press once a play button turns into Pause. When something
-    // played before, only the chosen item or this page's own button can say so.
-    // Whether anything sounds is for the player's clock to say.
-    const before = playing();
-    const accepted = () => same() && playing() &&
-      (!before || (wanted ? named() : !args.item && !!startButton(args, doc, visible, /^Pause\b/)));
+    // Everything the press relies on, read from the page as it stands now.
+    const fit = () => {
+      const now = occurrence(args, doc, visible);
+      const seen = look(doc, args);
+      return same() && !!now && now.control === found?.control && now.row === found.row && 'output' in seen &&
+        seen.action === 'Play' && ['neutral', 'none'].includes(seen.output) && seen.idle && !seen.doubt;
+    };
+    if (!on || !sealed || landed || !owner || !found || !ripe(args.turn) || !fit() || !args.submissionId || !args.attemptId || !args.target)
+      throw Error('Nothing to play here');
+    // Spotify took the press once a play button turns into Pause. Whether anything sounds is for the player's clock to say.
+    const accepted = () => same() && Array.from(doc.querySelectorAll('[data-testid="npv-play-button"],[data-testid="control-button-playpause"]'))
+      .some(node => /^Pause\b/.test(node.getAttribute('aria-label')?.trim() ?? ''));
     return {
-      steps: [{ op: 'click', input: 'trusted', target: { css: locator(button) } }],
+      steps: [{ op: 'click', input: 'trusted', target: { css: locator(found.control) } }],
       guard(element: Element | null) {
-        if (!on || !same() || !ripe(args.turn) || !fit() || element !== button || startButton(args, doc, visible) !== button) return false;
+        bound = undefined;
+        if (landed || element !== found.control || !ripe(args.turn) || !fit()) return false;
         pressed = { args, accepted };
-        shield(doc, args, button);
+        bound = { control: found.control, turn: args.turn!, request: args, fit };
         return true;
       },
-      // This is asked only once the press has been sent, so what is tapped from here on is not ours.
-      until: () => { unshield(); return accepted(); }, deadlineMs: before ? 3000 : 6000,
+      until: accepted, deadlineMs: 6000,
     };
   }
 
@@ -245,7 +248,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     return { revision: String(revision) };
   }
 
-  return { playback, pauseLocal, startPlan, startEvidence };
+  return { playback, pauseLocal, startPlan, startEvidence, watch };
 }
 
 // True when nothing here could make a sound: every element is paused, and the
@@ -273,38 +276,41 @@ function closePlayer(doc: Document, visible: OutputReader['visible']) {
   return { dispatched: true };
 }
 
-// The page's own play button, and only the one that belongs to the page or row
-// the listener chose.
-function startButton(request: Request, doc: Document, visible: OutputReader['visible'], word = /^Play\b/): HTMLElement | undefined {
-  const kind = /^\/(album|artist|playlist|show|episode|track|collection)\/[A-Za-z0-9]+$/.exec(request.path ?? '')?.[1];
-  if (!kind || doc.location.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '') !== request.path) return;
-  const main = doc.querySelector('main,[role="main"]');
-  const usable = (button: HTMLButtonElement) => visible(button) &&
-    !button.disabled && !button.closest('[aria-disabled=true],[hidden],[inert],[aria-hidden=true]') &&
-    word.test(button.getAttribute('aria-label')?.trim() ?? '');
-  function only(buttons: Iterable<HTMLButtonElement>) {
-    const found = Array.from(buttons).filter(usable);
-    return found.length === 1 ? found[0] : undefined;
-  }
-  if (!request.item) {
-    if (!main) return only(Array.from(doc.querySelectorAll<HTMLButtonElement>('button[data-testid="play-button"]'))
-      .filter(button => !button.closest('[data-testid="track-row"],[data-testid="npv-container"],[data-testid="floating-now-playing-bar"],section,aside')));
-    const bars = Array.from(main.querySelectorAll('[data-testid="action-bar-row"]')).filter(visible);
-    return bars.length === 1 ? only(bars[0].querySelectorAll<HTMLButtonElement>('button[data-testid="play-button"]')) : undefined;
-  }
-  const uri = /^\/(track|episode)\/([A-Za-z0-9]{22})$/.exec(request.item);
-  if (!uri) return;
-  if (!main) {
-    // On the phone layout a tap on the row itself plays it. Its title carries the item's own address.
-    const wanted = 'spotify:' + uri[1] + ':' + uri[2];
-    const rows = Array.from(doc.querySelectorAll<HTMLElement>('[data-testid="track-row"]')).filter(row => visible(row) &&
-      !row.closest('[aria-disabled=true]') && row.getAttribute('aria-labelledby')?.split(' ')[0].endsWith(wanted));
-    return rows.length === 1 ? rows[0] : undefined;
-  }
-  const rows = Array.from(main.querySelectorAll('[data-testid="track-row"],[role="row"]')).filter(row => visible(row) &&
-    Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href]')).some(link => link.origin === origin &&
-      link.pathname.replace(/^\/intl-[a-z-]+\//, '/') === request.item));
-  return rows.length === 1 ? only(rows[0].querySelectorAll('button')) : undefined;
+const presses = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'click'];
+// Nothing here ever sends one of these.
+const odd = ['auxclick', 'dblclick', 'contextmenu', 'dragstart', 'beforeinput', 'wheel'];
+
+const plain = (text?: string | null) => text?.replace(/\s+/g, ' ').trim() ?? '';
+
+/**
+ * The one place on a public list where the wanted song stands, with the one control there that says exactly what it
+ * does to that song. The whole-list button, a row that only plays when tapped, a song that stands there twice and a
+ * control with any other words are nothing this may press.
+ */
+function occurrence(request: Request, doc: Document, visible: OutputReader['visible']) {
+  if (!/^\/(?:album|artist|playlist)\/[A-Za-z0-9]{22}$/.test(request.path ?? '') || route(doc.location.pathname) !== request.path) return;
+  if (!/^\/track\/[A-Za-z0-9]{22}$/.test(request.item ?? '')) return;
+  const mains = doc.querySelectorAll('main,[role="main"]');
+  if (mains.length !== 1) return;
+  const links = Array.from(mains[0].querySelectorAll<HTMLAnchorElement>('a[href]'));
+  const names = (link: HTMLAnchorElement) => link.origin === origin && !link.username && !link.password ? route(link.pathname) : '';
+  // Hidden ones count too. Wherever else the song stands, it isn't certain which of them a press would start.
+  const own = links.filter(link => names(link) === request.item);
+  const row = own[0]?.closest('[data-testid="tracklist-row"],[data-testid="track-row"],[role="row"]');
+  if (!row || !visible(row) || own.some(link => !row.contains(link)) || row.querySelector('[role="row"]')) return;
+  if (links.some(link => row.contains(link) && /^\/(?:track|episode)\//.test(names(link)) && names(link) !== request.item)) return;
+  const controls = Array.from(row.querySelectorAll<HTMLElement>('button,[role="button"]'))
+    .filter(node => /^(?:Play|Pause|Resume)\b/i.test(plain(node.getAttribute('aria-label')) || plain(node.innerText)));
+  const [control] = controls;
+  if (controls.length !== 1 || !control.matches('button:not([disabled])') || !visible(control) ||
+      control.closest('[aria-disabled="true"],a') || control.querySelector('a,button,input,[role="button"]')) return;
+  const label = plain(control.getAttribute('aria-label'));
+  const title = plain(own.find(link => plain(link.innerText))?.innerText);
+  // "Play next" and its like do something else, also where a song happens to be called that.
+  if (/^Play (?:next|last|later|all|now)$/i.test(label)) return;
+  const [, action, rest] = /^(Play|Pause)(?: (.+))?$/.exec(label) ?? [];
+  if (!action || rest && (!title || rest !== title && !rest.startsWith(title + ' by '))) return;
+  return { row, control, action };
 }
 
 const seconds = (time: string) => time.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);

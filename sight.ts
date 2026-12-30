@@ -11,9 +11,8 @@ type Seen = {
   visible: (node: Element) => boolean;
   idle: boolean;
   output: string;
-  /** The one control or row that would start [item], when there is exactly one. */
-  button?: HTMLElement;
-  item?: string;
+  /** What the one control for the wanted song says that it does, when there is exactly one. */
+  action?: string;
 };
 
 const ids = new WeakMap<HTMLMediaElement, string>();
@@ -22,17 +21,6 @@ function address(link: HTMLAnchorElement) {
   if (link.origin !== origin || link.username || link.password) return '';
   const path = link.pathname.replace(/^\/intl-[a-z-]+\//, '/').replace(/\/$/, '');
   return one.test(path) ? path : '';
-}
-
-// The row around the control has to state the item's own address, and no other one.
-// That the page stands at the right address says nothing about what a button on it plays.
-function aimed(button: HTMLElement, item: string) {
-  const row = button.closest('[data-testid="track-row"],[role="row"]');
-  if (!row) return false;
-  const named = new Set(Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href]'), address).filter(Boolean));
-  const uri = /spotify:(track|episode):([A-Za-z0-9]{22})$/.exec(row.getAttribute('aria-labelledby')?.split(' ')[0] ?? '');
-  if (uri) named.add('/' + uri[1] + '/' + uri[2]);
-  return named.size === 1 && named.has(item);
 }
 
 const seconds = (text?: string | null) => {
@@ -64,7 +52,7 @@ function rests(doc: Document, media: HTMLMediaElement[], visible: Seen['visible'
     !seen('input[type="range"],[role="slider"]').some(node => /^Volume\b/i.test(node.getAttribute('aria-label')?.trim() ?? '') && !node.closest(off));
 }
 
-export function sight(doc: Document, { visible, idle, output, button, item }: Seen) {
+export function sight(doc: Document, { visible, idle, output, action = '' }: Seen) {
   const media = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'));
   const active = media.filter(element => !element.paused && !element.ended);
   const links = Array.from(doc.querySelectorAll<HTMLAnchorElement>(titles)).filter(visible).map(address).filter(Boolean);
@@ -77,12 +65,9 @@ export function sight(doc: Document, { visible, idle, output, button, item }: Se
   if (local && !ids.has(element)) ids.set(element, crypto.randomUUID());
   // Something plays that this can't tie to one item, or more than one thing is named.
   const doubt = Array.from(doc.querySelectorAll(ads)).some(visible) || names.size > 1 || (active.length > 0 && !local);
-  const word = button?.getAttribute('aria-label')?.trim() ?? '';
   return {
     output, idle: idle && rests(doc, media, visible), doubt,
-    aimed: !!button && !!item && aimed(button, item),
-    // A row that only plays when tapped doesn't say so, and then its action isn't known.
-    action: /^(Play|Pause)\b/.exec(word)?.[1] ?? '',
+    action,
     ...(local && { sample: { element: ids.get(element), item: [...names][0], at: element.currentTime } }),
   };
 }

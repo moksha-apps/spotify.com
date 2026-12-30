@@ -24,7 +24,9 @@ import java.util.UUID
  */
 internal enum class Start { Playing, Unsure, Refused, Unproven, Ask, Loud }
 
-private val single = Regex("/(track|episode)/[A-Za-z0-9]{22}")
+/** What a start can be asked for: one public song, in the row where a public list shows it. */
+private val song = Regex("/track/[A-Za-z0-9]{22}")
+private val list = Regex("/(album|artist|playlist)/[A-Za-z0-9]{22}")
 
 /**
  * Spotify's page that plays. Its document asks Android for protected audio as it loads, and moving the
@@ -122,6 +124,9 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         return at == path
     }
 
+    /** Puts a new document in place of one that takes no touch, before the person gets to see it. */
+    suspend fun unseal(path: String) = !sound.sealed || load(path) || replaced
+
     /** Null when the page can't say, also when it is broken. A broken page has to be replaceable too. */
     private suspend fun where(path: String): JSONObject? = try {
         withTimeoutOrNull(2_000) { control(JSONObject().put("action", "where").put("path", path.substringBefore('?'))) }
@@ -141,6 +146,8 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
     /** Stays in the same document, so whatever is playing carries on. [allowed] is asked before each try. */
     suspend fun slide(path: String, allowed: suspend () -> Boolean = { true }): Boolean {
         seat++
+        // It would keep refusing every touch, also the person's own.
+        if (sound.sealed) return false
         repeat(3) {
             if (!allowed()) return false
             away = true
@@ -340,15 +347,16 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
      */
     suspend fun start(path: String, item: String?, member: String, press: Sound.Press, clean: Boolean): Start {
         val live = { press.live && site.holder == member }
-        // For a whole list no control says which song it starts. The queue is never shown on this page.
-        val wanted = (item ?: path).takeIf(single::matches)
-        if (!PLAYABLE || wanted == null || path == "/queue") return Start.Refused
+        // The button of a whole list doesn't say which song it starts, and neither does a page that isn't a list.
+        val wanted = item?.takeIf { song.matches(it) && list.matches(path) }
+        if (!PLAYABLE || wanted == null) return Start.Refused
         if (attempts.kept()) return Start.Unsure
         suspend fun renewed(): Start {
             alone { live() && load(path, press) }
             return if (!live()) Start.Refused else if (!settled) Start.Ask else Start.Loud
         }
-        if (!clean) return renewed()
+        // A document that a press was armed in takes no other one.
+        if (!clean || sound.sealed) return renewed()
         if (!settled) return Start.Ask
         withTimeoutOrNull(PRESSABLE) { snapshotFlow { owner == member || !live() }.first { it } }
         if (!live()) return Start.Refused
@@ -365,15 +373,20 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
                 val now = client.sight("main", path, item)
                 if (now != null && now.page != page) return@alone Start.Refused
                 if (now?.ready != true) { delay(350); continue }
-                // The lists' page has to name the neutral output, for the same account at this moment.
-                if (client.sight("browse", path, item)?.quiet != true || client.accountScope("browse") != member) return@alone Start.Refused
-                // Whatever comes of it, this is the only time it is sent.
-                key = tap(path, item, member, press)
+                // Whatever comes of it, this is the only time it is sent. The lists' page stays where it is meanwhile.
+                key = reserve { tap(path, item, member, press) }
                 break
             }
             hear(key ?: return@alone Start.Refused, page, path, item, wanted, member, press)
         }
     }
+
+    /** Keeps the lists' page where it is while something runs. Null, without running it, when that page is on its way. */
+    var reserve: suspend (suspend () -> Submission?) -> Submission? = { it() }
+
+    /** The lists' page names the neutral output for [member] at this moment. Its document, or null. */
+    private suspend fun neutral(path: String, item: String?, member: String): String? =
+        client.sight("browse", path, item)?.takeIf { it.quiet && client.accountScope("browse") == member }?.page
 
     /** The press stands, and both pages name [member] right now. */
     private fun ours(member: String, press: Sound.Press) = press.live && owner == member && site.holder == member && site.agreed
@@ -409,10 +422,11 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
             Submission("main", "startPlaying", target, UUID.randomUUID().toString(), UUID.randomUUID().toString(),
                 client.actionRevision("main", "startPlaying", target))
         } catch (_: Exception) { return@withContext null }
-        if (!PLAYABLE || !ours(member, press)) return@withContext null
+        val beside = neutral(path, item, member)
+        if (!PLAYABLE || beside.isNullOrEmpty() || !ours(member, press)) return@withContext null
         if (!attempts.begin(key)) { attempts.end(key); return@withContext null }
-        // The page's clock is read last, since the time that is left is told to the page in its own clock.
-        val clock = if (ours(member, press)) client.sight("main", path, item) else null
+        // The lists' page is asked again, and the page's own clock last, since the time that is left is told in that clock.
+        val clock = if (neutral(path, item, member) == beside && ours(member, press)) client.sight("main", path, item) else null
         if (clock?.ready != true || !ours(member, press) || !press.arm(clock) || !press.live) {
             press.unsent()
             attempts.end(key)

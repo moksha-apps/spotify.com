@@ -88,6 +88,8 @@ internal class Sound(
     private class Loose(val turn: Int, val page: String)
     private var loose by mutableStateOf<Loose?>(null)
     val unsettled get() = loose != null
+    /** A press was armed in the document that is there now. It lets nothing else be touched, so it has to go before anybody uses it. */
+    var sealed by mutableStateOf(false); private set
 
     /** What one press may do, for as long as it stands. */
     inner class Press internal constructor(private val own: Hold) {
@@ -114,6 +116,7 @@ internal class Sound(
         suspend fun arm(clock: Sight): Boolean {
             if (!PLAYABLE || !live || !silent || loose != null || clock.page != own.page) return false
             val until = clock.now + (own.until - clock.got)
+            sealed = true
             val page = control(JSONObject().put("action", "arm").put("turn", turn).put("page", own.page).put("until", until))?.optString("page").orEmpty()
             if (page != own.page || !live) return false
             loose = Loose(turn, page)
@@ -262,6 +265,7 @@ internal class Sound(
      */
     suspend fun replaced(page: String): Boolean {
         if (loose?.page != page) loose = null
+        sealed = false
         if (hold?.page.let { !it.isNullOrEmpty() && it != page }) stop()
         unresolved = false
         return !able || (!allowed && (mute() || mute()))

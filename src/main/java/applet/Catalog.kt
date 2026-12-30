@@ -261,8 +261,20 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         arrival?.job?.takeIf { it.isActive }?.cancel()
     }
 
+    private var held by mutableStateOf(false)
+
+    /** Runs [work] while the page stays where it is, and whatever wants to move it waits. Null when it is on its way already. */
+    suspend fun <T> reserve(work: suspend () -> T?): T? {
+        if (held || moving || trip?.isActive == true) return null
+        held = true
+        try { return work() } finally { held = false }
+    }
+
+    private suspend fun free() { if (held) snapshotFlow { held }.first { !it } }
+
     /** [allowed] is asked right before anything is sent, each time. */
     suspend fun load(path: String, desktop: Boolean, allowed: suspend () -> Boolean = { true }) {
+        free()
         movedSince = true
         if (steady() && slide(path, allowed)) return
         check(allowed())
@@ -281,6 +293,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
      * False when the page certainly stayed, null when the move wasn't confirmed.
      */
     suspend fun once(path: String, over: suspend () -> Unit, send: suspend (String) -> Boolean?): Boolean? {
+        free()
         val was = at
         movedSince = true
         movedAt = SystemClock.uptimeMillis()
@@ -329,6 +342,7 @@ internal class Catalog(private val session: Session, private val host: FrameLayo
         val going = scope.async {
             mount()
             if (anew || again && at == path) {
+                free()
                 movedSince = true
                 movedAt = SystemClock.uptimeMillis()
                 check(session.loadPath("browse", written(address(path))))

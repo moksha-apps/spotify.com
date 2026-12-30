@@ -114,6 +114,7 @@ internal class App(
         site.tell = over::say
         // One that was under way when the applet last ended is still nobody's to repeat.
         player.kept = { stage.attempts.left }
+        stage.reserve = catalog::reserve
         if (PLAYABLE) scope.launch { stage.attempts.kept() }
         stage.spare = { lasting ->
             sure("Load Spotify’s page again?", "You had it open. Anything you left unfinished there is lost.", "Load it again", "Keep it", lasting)
