@@ -1,6 +1,7 @@
 // Inspect the search document only. Never infer a result type from its art
 // or copy an entire card, which may also contain private playback state.
-const origins = new WeakMap<Element, string>();
+// Which search a result was first read under, where it led to then, and after which move of the applet that was.
+const origins = new WeakMap<Element, { key: string; link: string; turn: number }>();
 const normalize = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
 /** Where Spotify says that it found nothing. */
 const sayings = 'h1,h2,[data-testid="no-results-message"],[role="status"]';
@@ -41,8 +42,8 @@ export function searchInput(body: Element) {
 function identity(body: Element) {
   const path = body.ownerDocument.location.pathname;
   const input = searchInput(body);
-  const term = searchRoute(path, input)?.term || input || '';
-  return path + '\n' + normalize(term);
+  const route = searchRoute(path, input);
+  return (route?.kind ?? path) + '\n' + normalize(route?.term || input || '');
 }
 
 // A search can stay at /search on a phone. Require a matching field and a
@@ -80,7 +81,7 @@ export function searchSnapshot(body: Element) {
     .filter(hit => kind === 'all' || (hit.byline === 'Audiobook' ? kind === 'book' : hit.kind === kind));
   const empty = !hits.length && root && Array.from(root.querySelectorAll(sayings)).some(el => {
     // One that stood here before may still speak of another kind of result.
-    if (before?.has(el) || !el.getClientRects().length || el.closest('aside,nav,footer,[hidden],[inert],[aria-hidden=true],[role=dialog]')) return false;
+    if (said.get(el) === normalize(el.textContent ?? '') || !el.getClientRects().length || el.closest('aside,nav,footer,[hidden],[inert],[aria-hidden=true],[role=dialog]')) return false;
     const match = /^No results (?:found )?for ["“](.+)["”][.]?$/i.exec(el.textContent?.trim() ?? '');
     return match && normalize(match[1]) === normalize(term);
   });
@@ -99,25 +100,39 @@ export function rememberLinks(body: Element) {
   if (!links) return;
   const key = identity(body);
   for (let i = 0; i < Math.min(links.length, 320); i++) {
-    if (!origins.has(links[i])) origins.set(links[i], key);
+    if (!origins.has(links[i])) origins.set(links[i], { key, link: leads(links[i]), turn });
   }
 }
 
 const inner = 'nav,aside,footer,[role=dialog]';
-const marks = '[role="gridcell"],[role="row"],[role="group"],[data-testid="track-row"],[data-testid="card-container"],p[id^="listrow-title-"]';
-/** Everything on a page that can be, or can hold, a result or a link to one kind of result. */
-function* rows(body: Element) {
-  for (const main of body.querySelectorAll('[data-testid="search-page"],main,[role="main"]')) {
-    for (const node of main.querySelectorAll(marks + ',a[href]')) {
-      if (node.closest(inner)) continue;
-      if (node.matches(marks) || /^\/(?:intl-[a-z-]+\/)?(?:search|track|artist|author|album|playlist|show|episode|genre|user)\//.test((node as HTMLAnchorElement).pathname)) yield node;
+const pages = '[data-testid="search-page"],main,[role="main"]';
+const groups = '[role="grid"],section';
+const drawn = (node: Element) => node.getClientRects().length > 0;
+/** What a result leads to. Spotify may put another result into the same element, and only this tells them apart. */
+const leads = (node: Element) => node.matches('a[href]') ? (node as HTMLAnchorElement).pathname : node.id;
+/** The list that a result belongs to, or the page when Spotify marks none. */
+const listOf = (node: Element) => node.closest(groups) ?? node.closest(pages);
+
+/** Everything on a page that is a result, or a link to one kind of result. */
+function* links(body: Element) {
+  const known = new Set<Element>();
+  for (const main of body.querySelectorAll(pages)) {
+    for (const node of main.querySelectorAll('p[id^="listrow-title-"],a[href]')) {
+      if (known.has(node) || node.closest(inner)) continue;
+      known.add(node);
+      if (node.matches('p') || /^\/(?:intl-[a-z-]+\/)?(?:search|track|artist|author|album|playlist|show|episode|genre|user)\//.test((node as HTMLAnchorElement).pathname)) yield node;
     }
   }
 }
 
-/** What stood on the page when the applet last left for a search. There is none until it has done that. */
-let before: WeakSet<Element> | undefined;
-/** The links to each kind of result that stood there, if the applet left last for another kind of result for the same words. */
+/** How often the applet has left for a search in this document. */
+let turn = 0;
+/** What stood on the page when it last did: each result, and the results of each list. */
+let marked = new WeakMap<Element, { link: string; list: Element | null }>();
+let lists = new WeakMap<Element, { node: Element; link: string }[]>();
+/** The sentences that said nothing was found, with their words. */
+let said = new WeakMap<Element, string>();
+/** The links to each kind of result that stood there, if the applet left for the same words. */
 let kept = new WeakSet<Element>();
 
 /** The words that a link to one kind of result carries. Undefined for any other link, null when they can't be read. */
@@ -129,26 +144,72 @@ function wordsOf(node: Element) {
   try { return normalize(decodeURIComponent(words)); } catch { return null; }
 }
 
-/** Whether [node] is a link to a kind of result for [term], or a group that holds nothing but such links. */
-function choices(node: Element, term: string) {
-  if (node.matches('a[href]')) return wordsOf(node) === term;
-  const links = Array.from(node.querySelectorAll('a[href]'));
-  return node.matches('[role="group"]') && !node.querySelector(marks) && links.length > 0 && links.every(link => wordsOf(link) === term);
+/**
+ * Called right before the applet takes this document to the search [path]. Nothing that stands here now, Home included,
+ * was found for it.
+ */
+export function leaveFor(body: Element, path: string) {
+  const field = searchInput(body);
+  const wanted = normalize(field ?? '');
+  const [here, there] = [body.ownerDocument.location.pathname, path].map(at => searchRoute(at, field));
+  const same = !!wanted && [here, there].every(at => normalize(at?.term ?? '') === wanted);
+  // The same words with other spaces or capitals have the same results, and what was marked before still counts.
+  if (same && here?.kind === there?.kind) return;
+  turn++;
+  marked = new WeakMap();
+  lists = new WeakMap();
+  said = new WeakMap();
+  kept = new WeakSet();
+  for (const node of links(body)) {
+    const words = wordsOf(node);
+    if (words !== undefined) {
+      if (same && words === wanted) kept.add(node);
+      continue;
+    }
+    const list = listOf(node);
+    const link = leads(node);
+    marked.set(node, { link, list });
+    if (!list) continue;
+    if (!lists.has(list)) lists.set(list, []);
+    lists.get(list)!.push({ node, link });
+  }
+  for (const node of body.querySelectorAll(sayings)) said.set(node, normalize(node.textContent ?? ''));
 }
 
 /**
- * Called right before the applet takes this document to the search [path]. Nothing that stands here now, Home
- * included, was found for it. Only when these same words stand here already does Spotify keep the links to each kind of
- * result, so those are left out. What they say, and which one is chosen, is checked with the answer.
+ * Whether Spotify has filled [list] again since the applet left. It may do that with new elements or with the ones that
+ * were there. Either one of the old results is gone from it, or every element is new.
  */
-export function leaveFor(body: Element, path: string) {
-  before ??= new WeakSet();
-  const field = searchInput(body);
-  const wanted = normalize(field ?? '');
-  const same = !!wanted && [body.ownerDocument.location.pathname, path].every(at => normalize(searchRoute(at, field)?.term ?? '') === wanted);
-  kept = new WeakSet();
-  for (const node of rows(body)) (same && choices(node, wanted) ? kept : before).add(node);
-  for (const node of body.querySelectorAll(sayings)) before.add(node);
+function filled(list: Element) {
+  const old = lists.get(list);
+  if (!old) return true;
+  const now = new Set<string>();
+  for (const node of list.querySelectorAll('p[id^="listrow-title-"],a[href]')) if (drawn(node) && listOf(node) === list) now.add(leads(node));
+  return old.some(({ link }) => !now.has(link)) || old.every(({ node }) => !list.contains(node));
+}
+
+/**
+ * Tells for each result whether it belongs to the search at [key]. A list counts only once it was filled again. A result
+ * that stayed in such a list, unchanged, was found for both searches. Without a list to tell by, it is left out.
+ */
+function belonging(key: string) {
+  const seen = new Map<Element, boolean>();
+  return (node: Element) => {
+    const list = listOf(node);
+    if (turn && list) {
+      if (!seen.has(list)) seen.set(list, filled(list));
+      if (!seen.get(list)) return false;
+    }
+    const link = leads(node);
+    const old = marked.get(node);
+    const stayed = !!old && old.link === link;
+    if (stayed && (old.list !== list || !list?.matches(groups))) return false;
+    const first = origins.get(node);
+    // Read under another search. Only a move by the applet since then can have made it a result of this one.
+    if (first && first.link === link && first.key !== key && (!stayed || first.turn === turn)) return false;
+    origins.set(node, { key, link, turn });
+    return true;
+  };
 }
 
 /** Whether exactly one of [links] is marked as chosen, and it leads to the address that stands here or to the same kind of result. */
@@ -162,32 +223,25 @@ function chosen(links: Element[], path: string, term: string) {
 }
 
 /**
- * Whether what stands here was found for [term]. The address and the field name the new words long before the results do, so
- * once the applet has moved the page they prove nothing. Spotify replaces the results and the links to each kind of
- * result together, and those links carry the words. So nothing marked before may be left, and every link has to name these.
- * For the same words it keeps the links and marks another one as chosen, which then has to be the one for this address.
+ * Whether this page has come to the search for [term]. The address and the field name the new words long before the results
+ * do. The links to each kind of result carry the words too and change with the results, so every one that shows has to
+ * name them. For the same words Spotify keeps those links and marks another one as chosen, which then has to be the one for
+ * this address. Which results are new is for [belonging] to say.
  */
 export function answers(body: Element, term: string) {
-  if (!before) return true;
+  if (!turn) return true;
   const wanted = normalize(term);
   const field = searchInput(body) ?? '';
-  if (normalize(field) !== wanted || normalize(searchRoute(body.ownerDocument.location.pathname, field)?.term ?? '') !== wanted) return false;
-  let named = false;
-  const links: Element[] = [];
-  for (const node of rows(body)) {
-    if (before.has(node)) return false;
-    const words = wordsOf(node);
-    if (words === undefined) continue;
-    if (words !== wanted) return false;
-    links.push(node);
-    named ||= node.getClientRects().length > 0;
-  }
-  return named && (!links.some(link => kept.has(link)) || chosen(links, body.ownerDocument.location.pathname, term));
+  const { pathname } = body.ownerDocument.location;
+  if (normalize(field) !== wanted || normalize(searchRoute(pathname, field)?.term ?? '') !== wanted) return false;
+  const kinds = Array.from(links(body)).filter(node => wordsOf(node) !== undefined && drawn(node));
+  return kinds.length > 0 && kinds.every(link => wordsOf(link) === wanted) &&
+    (!kinds.some(link => kept.has(link)) || chosen(kinds, pathname, term));
 }
 
 export function linkedResults(body: Element, term: string, confirmedRoute = false) {
   const doc = body.ownerDocument;
-  const path = identity(body);
+  const belongs = belonging(identity(body));
   const root = body.querySelector('[data-testid="search-page"]') ?? body.querySelector('main,[role="main"]');
   if (!root || doc.location.origin !== 'https://open.spotify.com') return [];
   const links = root.querySelectorAll<HTMLAnchorElement>('a[href]');
@@ -203,9 +257,7 @@ export function linkedResults(body: Element, term: string, confirmedRoute = fals
     const kind = match[1] || match[3];
     const id = match[2] || match[4];
     if (id === '.' || id === '..' || (kind === 'genre' && id.includes('.'))) continue;
-    const original = origins.get(anchor);
-    if (original && original !== path) continue;
-    origins.set(anchor, path);
+    if (!belongs(anchor)) continue;
     const container = anchor.closest('[data-testid="card-container"],[data-testid="track-row"],[role="group"]') ?? anchor;
     const node = anchor.querySelector('h3,h4,[id^="listrow-title-"],[data-testid="episode-title"],[data-testid="card-title"],[data-encore-id="cardTitle"]') ??
       (container !== anchor && container.querySelectorAll('a[href]').length === 1 ?
@@ -232,9 +284,7 @@ export function linkedResults(body: Element, term: string, confirmedRoute = fals
     const node = titles[i];
     if (!node.id || !node.getClientRects().length ||
         node.closest('nav,aside,footer,[role=dialog],[aria-hidden=true],[hidden],[inert],[data-testid="npv-container"]')) continue;
-    const original = origins.get(node);
-    if (original && original !== path) continue;
-    origins.set(node, path);
+    if (!belongs(node)) continue;
     const card = node.closest('[role="group"],[data-testid="track-row"]');
     const subtitle = card?.querySelector('[data-testid="listrow-subtitle"],[id^="listrow-subtitle-"]') ??
       node.parentElement?.nextElementSibling;
