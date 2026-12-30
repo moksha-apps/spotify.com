@@ -80,20 +80,21 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
     val finding = term.isNotBlank()
     fun note(section: String, usual: String = "") = if (finding) section else usual
     val here = "This applet"; val there = "On Spotify"; val phone = "On this phone"
-    val account = topics.filter { shows(it.first, it.third) }
     // One that has a screen of its own is found under that name already.
-    val single = if (finding) prefNames.filter { (name, _, section) -> name != section && shows(name) } else emptyList()
-    val hidden = shows("Private session", "Privacy") && app.hidden != null && app.site.owner != null
-    val theme = shows("Appearance", "Theme", "Dark", "Display")
-    val text = shows("Text size", "Font", "Display")
-    val compact = shows("Compact library", "Covers", "Names only")
-    val still = shows("Reduce motion", "Animation")
-    val plays = shows("Plays on artist pages")
-    val sleep = shows("Sleep timer")
-    val mute = shows("Mute this applet", "Sound", "Audio", "Volume") && app.sound.able
-    val storage = shows("Storage", "Covers", "Recent searches")
-    val moksha = shows("Moksha Settings", "Browser", "Developer tools")
-    val about = shows("About", "Version")
+    val single = if (finding) (prefNames + pointers).filter { (name, _, section) -> name != section && shows(name, section) } else emptyList()
+    // A screen found only by what it holds steps back for the very setting that was meant.
+    val account = topics.filter { (name, _, about) -> shows(name, there) || shows(about) && single.none { it.third == name } }
+    val hidden = shows("Private session", "Privacy", there) && app.hidden != null && app.site.owner != null
+    val theme = shows("Appearance", "Theme", "Dark", "Display", here)
+    val text = shows("Text size", "Font", "Display", here)
+    val compact = shows("Compact library", "Covers", "Names only", here)
+    val still = shows("Reduce motion", "Animation", here)
+    val plays = shows("Plays on artist pages", here)
+    val sleep = shows("Sleep timer", here)
+    val mute = shows("Mute this applet", "Sound", "Audio", "Volume", here) && app.sound.able
+    val storage = shows("Storage", "Covers", "Recent searches", phone)
+    val moksha = shows("Moksha Settings", "Browser", "Developer tools", phone)
+    val about = shows("About", "Version", phone)
 
     if (!finding) Group(here)
     if (theme) MenuRow("Appearance", icon = Icon.Sun, note = note(here), value = host.appearance.label, chevron = true) {
@@ -119,7 +120,7 @@ private val sizes = listOf("Smaller" to .9f, "System size" to 1f, "Larger" to 1.
         val on = app.hidden == true
         SwitchRow("Private session", on, note(there, "Nobody sees what you play while it’s on"), Icon.Hidden) { app.privacy(!on) }
     }
-    for ((name, path, section) in single) MenuRow(name, icon = topics.first { it.first == section }.second, note = "$there · $section", chevron = true) { app.open(path, section) }
+    for ((name, path, section) in single) MenuRow(name, icon = topics.first { it.first == section }.second, note = section, chevron = true) { app.open(path, section) }
     if (account.isNotEmpty()) {
         for ((name, icon, about) in account) MenuRow(name, icon = icon, note = note(there, about), chevron = name in prepared,
             trailing = if (name in prepared) null else ({ Glyph(Icon.Out, colors.muted, size = 18.dp) })) {
