@@ -1,6 +1,6 @@
 # Spotify for Android
 
-Browse Spotify as a guest, find a track on an album or narrow a podcast's episode list before opening the web player. The applet keeps the album filter when you visit the player and come back.
+Browse Spotify as a guest or open your library after Spotify confirms who's signed in. Search for albums, explore artists and filter podcast episodes. **Playback and native changes to Spotify data are off.** You can prepare a change here and finish it on Spotify's own page.
 
 <p align="center">
   <a href="docs/screenshots/welcome.png"><img src="docs/screenshots/welcome.png" width="230" alt="Welcome with Log in and Look around first below a wave illustration"></a>
@@ -8,21 +8,24 @@ Browse Spotify as a guest, find a track on an album or narrow a podcast's episod
   <a href="docs/screenshots/search.png"><img src="docs/screenshots/search.png" width="230" alt="Search with category filters, optional live suggestions and a recent search with a Remove button"></a>
 </p>
 
-*Welcome, Home and Search in the Moksha theme. Android Layoutlib rendered the applet's screens with sample data. Tap an image for the full view.*
+*Earlier Android Layoutlib previews with sample data. The current Home and Search controls differ. Tap an image for the full view.*
 
 ## Try it
 
-- **Find a track.** Choose **Look around first**, open **Search** and select **Albums**. Search for *Kind of Blue*, open an edition and type *So What* in **Find a song or artist**. Tap the track to see its artist links or use **Share** to open the Android share sheet.
-- **Find a podcast episode.** Tap **Podcasts** on guest Home to start a search. If you already have a Spotify show link, choose **Show or author link** in Search, paste it and tap **Load details**. Filter the loaded episodes by title. When Spotify supplies timestamped transcript lines, you can search those lines and choose a time to open in the player.
-- **Choose what you send as you type.** By default, tap **Go** to search. If you enable live suggestions, the applet sends your text to Spotify after you type at least three characters and pause. Use **Remove** or **Clear all** to forget recent searches.
+1. Choose **Look around first** on Welcome. If a saved profile opens instead, go straight to **Search**.
+2. Type a query and press the keyboard **Search** key. Choose **Albums** in the results, open an album and tap **Find in this album** to filter by song or artist.
+3. Hold a song or use **More** for linked artists, credits or **Share** when available. Tapping the song requests playback and normally reports that playing is off.
+4. To find an episode, search and choose **Podcasts & Shows**. Open a show and use **Find in this list**. Open an episode for its description, chapters and searchable transcript when supplied. A timestamp can ask to open Spotify at that moment.
 
-Open **Profile and appearance** to switch between the Moksha theme and Classic dark or change the text size. The applet saves both choices on this device.
+Search waits for submission by default. Only when Spotify confirms guest status does typing reveal **Suggest while I type**. If you opt in, the applet can send your edits to Spotify after you type at least three characters and pause. Signed-in searches require submission. You can remove individual recent entries or confirm **Clear**.
 
 ## When Spotify opens
 
-Spotify handles sign-in and playback. You can decline the protected media request and keep browsing. For protected playback, use Android System WebView. If you choose GeckoView for browsing, sign in separately there.
+One browser page reads lists and search results behind the Android screens. The other opens for sign-in and manual steps. Check the destination and account before continuing. Android can ask about protected media on a site visit. Granting permission cannot turn on native playback in this build. Changing browsers can require a separate login.
 
-This is an early development build. The applet can show only the items it can identify on the current Spotify page. If search stalls, **Search in Spotify** lets you try the site. Check the prompt before continuing because reloading the player can interrupt playback. Library stays private until the applet can verify your Spotify account.
+If **Home didn't load** appears, choose **Try again** or inspect Spotify's page. An offline retry waits for the connection and checks which page is still requested. If Search fails, try **Search again** or **Search on Spotify**. Signed-in visitors usually need to retype the words there. Closing the website can restore matching results.
+
+Open **Your account** and **Settings** to change appearance, text size or motion. If Spotify cannot confirm the account, private lists stay hidden. Settings is also available during an account check.
 
 ## For developers
 
@@ -30,7 +33,7 @@ The applet uses Kotlin and Jetpack Compose with separate Moksha browser profiles
 
 ## Build the default Dev APK
 
-The manifest is [moksha.json](moksha.json). The generated Android dependencies in [build.gradle.kts](build.gradle.kts) use Moksha 0.12.0. The player relies on the protected media and mute support in Moksha commit `9b560305300e90a76c2c223e0f62852c1a3db2ba`, including `SiteOptions.protectedMedia`, `Session.setAudioMuted` and muted renderer recovery. The current applet also needs Moksha Settings, browser selection and generated browser trust assets. Check these capabilities when choosing a checkout. The SDK version alone is insufficient.
+The manifest is [moksha.json](moksha.json). The generated Android dependencies in [build.gradle.kts](build.gradle.kts) use Moksha 0.12.0. Use a matching source checkout with Moksha Settings, browser selection, browser trust assets, protected media support and browser mute. The SDK version alone does not establish compatibility.
 
 Use the matching Moksha source checkout for the CLI, Android SDK export and TypeScript tools. Follow its [setup guide](https://github.com/nirvanacp/moksha/blob/develop/CONTRIBUTING.md) first. Point `ANDROID_HOME` at the Android SDK and `JAVA_HOME` at JDK 17. Set `MOKSHA_HOME` to the absolute root of that prepared checkout.
 
@@ -47,12 +50,12 @@ Use only the standalone developer APK in `build/outputs/apk/standalone/developer
 
 ## Source map
 
-[The page entry](page.ts) connects [collection reads](collection.ts) and [playback observations](playback.ts) to the [Compose screens](src/main/java/applet/). Keep playback on open.spotify.com and authentication on the visible site. A Connect mirror can advance without playing local audio. Require a local media clock for transport. Confirm before replacing a playing document.
+[The page entry](page.ts) connects [account checks](account.ts), [search](search.ts), [collections](collection.ts) and [playback observations](playback.ts) to the [Compose screens](src/main/java/applet/). The [native playback switch](src/main/java/applet/Sound.kt) is off. The [page](actions.ts) and [native](src/main/java/applet/Actions.kt) lists of permitted Spotify changes are empty.
 
 The applet bundles the license notices for [Zen Maru Gothic](src/main/assets/licenses/zenmarugothic-OFL.txt) and [IBM Plex Mono](src/main/assets/licenses/ibmplexmono-OFL.txt).
 
 ## Verify a profile
 
-Open the player and use Spotify's visible sign-in flow. Return to the profile picker and add a profile. The new player must start without the previous account. Switch back and check that only the original profile has its session. A profile number identifies a local browser slot. It does not prove Spotify account ownership.
+A stored profile selects a local browser session. If the saved selection is missing, choose a profile even when only one is listed. For an authorized isolation check, compare a signed-in profile with a new one through **Your account**. The new profile should start signed out. After switching back, confirm that private rows appear only after Spotify identifies the original account again.
 
 See [Contributing](CONTRIBUTING.md), [project instructions](AGENTS.md) and [open checks](TODO.md).
