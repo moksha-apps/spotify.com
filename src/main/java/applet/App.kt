@@ -307,9 +307,10 @@ internal class App(
 
     /** Spotify may have taken a press. Nothing starts again before the person has looked, and nothing starts by that alone. */
     private fun unsure() {
+        val seen = stage.attempts.names
         over.ask("Playback couldn’t be confirmed", "Check Spotify on your devices. The sound stayed off here, and nothing was tried again.",
             "I checked", "Not now") {
-            scope.launch { stage.attempts.reviewed() }
+            scope.launch { stage.attempts.reviewed(seen) }
         }
     }
 

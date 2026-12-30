@@ -90,28 +90,40 @@ private val lock = Mutex()
 internal class Attempts(private val open: () -> SharedPreferences) {
     /** A start is kept, as far as the last look at the notes says. */
     var left by mutableStateOf(false); private set
+    /** The names of what was kept at that look. */
+    var names: Set<String> = emptySet(); private set
 
     /** Whether a start is kept. Notes that can't be read may hold one. */
     suspend fun kept() = notes { true }.let { left }
 
-    /** Keeps [key]. False when another start is kept, or when this one could not be. Nothing may be sent then. */
+    private fun note(key: Submission) = JSONObject().put("context", key.context).put("command", key.command)
+        .put("target", key.target).put("submissionId", key.submissionId).put("attemptId", key.attemptId)
+        .put("beforeRevision", key.beforeRevision).toString()
+
+    /**
+     * Keeps [key]. False when another start is kept, or when this one isn't certain to be on the phone, alone and
+     * unchanged. Nothing may be sent then.
+     */
     suspend fun begin(key: Submission) = notes { store ->
-        store.all.isEmpty() && store.edit().putString(key.attemptId, JSONObject().put("context", key.context).put("command", key.command)
-            .put("target", key.target).put("submissionId", key.submissionId).put("attemptId", key.attemptId)
-            .put("beforeRevision", key.beforeRevision).toString()).commit()
+        store.all.isEmpty() && store.edit().putString(key.attemptId, note(key)).commit() && open().all == mapOf(key.attemptId to note(key))
     }
 
-    /** It is certain what came of [key]. */
-    suspend fun end(key: Submission) = notes { it.edit().remove(key.attemptId).commit() }
+    /** It is certain what came of [key]. Only its own note goes, and only while it still says what was written for it. */
+    suspend fun end(key: Submission) = notes { store ->
+        store.all[key.attemptId] == note(key) && store.edit().remove(key.attemptId).commit()
+    }
 
-    /** The person looked for themselves. */
-    suspend fun reviewed() = notes { it.edit().clear().commit() }
+    /** The person looked for themselves, at the starts named [seen]. One that was kept since stays. */
+    suspend fun reviewed(seen: Set<String>) = notes { store ->
+        store.edit().also { edit -> seen.forEach(edit::remove) }.commit()
+    }
 
     private suspend fun notes(work: (SharedPreferences) -> Boolean) = withContext(NonCancellable) { lock.withLock {
         val (done, more) = withContext(Dispatchers.IO) {
-            runCatching { work(open()) }.getOrDefault(false) to runCatching { open().all.isNotEmpty() }.getOrDefault(true)
+            runCatching { work(open()) }.getOrDefault(false) to runCatching { open().all.keys.toSet() }.getOrNull()
         }
-        left = more
+        names = more.orEmpty()
+        left = more?.isEmpty() != true
         done
     } }
 }

@@ -397,13 +397,15 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
      */
     private suspend fun hear(key: Submission, page: String, path: String, item: String?, wanted: String, member: String, press: Sound.Press): Start {
         val seen = proof(page, wanted, { ours(member, press) }) { client.sight("main", path, item) } ?: return Start.Unsure
-        attempts.end(key)
         val open = press.open {
             ours(member, press) && client.accountScope("main") == member && client.sight("main", path, item).let {
                 it != null && it.page == page && it.plays && it.item == wanted && it.element == seen.element && it.at > seen.at && ours(member, press)
             }
         }
-        return if (open) Start.Playing else Start.Loud
+        // Until it is really heard the start stays kept, whatever was seen before.
+        if (!open) return Start.Unsure
+        attempts.end(key)
+        return Start.Playing
     }
 
     private suspend fun control(input: JSONObject) = try { client.control("main", "playback", input, ControlJson, ControlJson) }
@@ -424,6 +426,7 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         } catch (_: Exception) { return@withContext null }
         val beside = neutral(path, item, member)
         if (!PLAYABLE || beside.isNullOrEmpty() || !ours(member, press)) return@withContext null
+        // A note that may be there without being whole goes again. Nothing was sent, and no other note is touched.
         if (!attempts.begin(key)) { attempts.end(key); return@withContext null }
         // The lists' page is asked again, and the page's own clock last, since the time that is left is told in that clock.
         val clock = if (neutral(path, item, member) == beside && ours(member, press)) client.sight("main", path, item) else null
@@ -444,7 +447,8 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
         } catch (_: Exception) { try { client.lookup(key)?.status } catch (_: Exception) { null } }
         // A press is never repeated by itself, so Moksha's own record of it is done with.
         if (status != null) try { client.markReviewed(key) } catch (_: Exception) { }
-        if (status in listOf(null, "confirmed", "uncertain", "dispatched")) return@withContext key
+        // Only these two say that no touch went out. Anything else, and no answer at all, may have reached Spotify.
+        if (status != "cancelled" && status != "rejected") return@withContext key
         press.unsent()
         attempts.end(key)
         null
