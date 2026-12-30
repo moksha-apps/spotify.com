@@ -365,8 +365,8 @@ internal class Stage(private val client: Session, private val scope: CoroutineSc
                 val now = client.sight("main", path, item)
                 if (now != null && now.page != page) return@alone Start.Refused
                 if (now?.ready != true) { delay(350); continue }
-                // Both pages have to name the same quiet, neutral output. One that names none is not neutral.
-                if (client.sight("browse", path, item)?.quiet != true) return@alone Start.Refused
+                // The lists' page has to name the neutral output, for the same account at this moment.
+                if (client.sight("browse", path, item)?.quiet != true || client.accountScope("browse") != member) return@alone Start.Refused
                 // Whatever comes of it, this is the only time it is sent.
                 key = tap(path, item, member, press)
                 break

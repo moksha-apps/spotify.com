@@ -11,6 +11,9 @@ const status = '[data-testid="connect-bar"],' + pickerPanel + ' [aria-current="t
   '[data-testid="npv-connect-button"],[data-testid="cast-button"])';
 const notices = pickerPanel + ' :is([role="alert"],[role="status"])';
 const controls = panel + ' :is(button,[role="button"],input[type="range"],[role="slider"])';
+// Any part of a player, drawn or not.
+const player = panel + ',[data-testid^="npv-"],[data-testid^="control-button-"],[data-testid^="playback-"],[data-testid^="connect-"],' +
+  '[data-testid^="now-playing-"],[aria-label="Connect to a device"]';
 const disabled = '[disabled],[aria-disabled="true"]';
 const owners = new WeakMap<Element, string>();
 
@@ -47,17 +50,23 @@ function classify(label: string, node: Element) {
 }
 
 /**
- * Where a press would be heard, for a press that has not happened. "neutral" is Spotify's own control in the
- * player saying that no device is chosen. It proves no local output. "missing" is a page that says nothing.
+ * Where a press would be heard, for a press that has not happened. "neutral" is Spotify's own control saying that no
+ * device is chosen. On the wide page it has no test ID, so it is looked for everywhere. It proves no local output.
+ * "none" is a page without any player, "missing" one with a player that says nothing.
  */
 export function destination(doc: Document, media: HTMLMediaElement[], owner: string) {
   const { output } = outputState(doc, media, owner);
   if (output) return output;
-  const free = Array.from(doc.querySelectorAll<HTMLElement>(controls)).filter(node =>
-    visible(node) && !node.closest(disabled) && belongsTo(node, owner) &&
-    [node.getAttribute('aria-label')?.trim(), node.innerText?.trim()].filter(Boolean).every(label => /^Connect to a device$/i.test(label!)) &&
-    !!(node.getAttribute('aria-label')?.trim() || node.innerText?.trim()));
-  return free.length === 1 ? 'neutral' : 'missing';
+  const label = (node: Element) => node.getAttribute('aria-label')?.trim() ?? '';
+  // Anything outside the lists that names another output counts, whichever bar it stands in.
+  const said = Array.from(doc.querySelectorAll<HTMLElement>('button,[role="button"],[role="status"],[role="alert"]'))
+    .filter(node => !node.closest('main,[role="main"],nav,[role="row"],[role="listitem"]') && visible(node));
+  if (said.some(node => [label(node), node.innerText?.trim()].some(text => text && !['', 'unknown'].includes(classify(text, node))))) return 'unknown';
+  const free = Array.from(doc.querySelectorAll<HTMLElement>('[aria-label="Connect to a device"]')).filter(visible);
+  const [button] = free;
+  if (free.length === 1 && button.matches('button') && !button.innerText?.trim() && button.getAttribute('aria-pressed') !== 'true' &&
+      !button.closest(disabled) && !button.closest(pickerPanel + ',[role="dialog"]') && belongsTo(button, owner)) return 'neutral';
+  return media.length || doc.querySelector(player) ? 'missing' : 'none';
 }
 
 export function outputState(doc: Document, media: HTMLMediaElement[], owner: string) {

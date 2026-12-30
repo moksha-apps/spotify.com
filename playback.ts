@@ -206,7 +206,7 @@ export function playerReader(currentOwner: (doc: Document) => string | false | n
     const button = startButton(args, doc, visible);
     const fit = () => {
       const seen = look(doc, args);
-      return 'aimed' in seen && seen.aimed && seen.action === 'Play' && seen.output === 'neutral' && seen.idle && !seen.doubt;
+      return 'aimed' in seen && seen.aimed && seen.action === 'Play' && ['neutral', 'none'].includes(seen.output) && seen.idle && !seen.doubt;
     };
     if (!on || !owner || !button || !ripe(args.turn) || !fit() || !args.submissionId || !args.attemptId || !args.target) throw Error('Nothing to play here');
     const same = () => doc.location.href === href && currentOwner(doc) === owner;
