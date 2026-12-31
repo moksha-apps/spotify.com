@@ -1,0 +1,65 @@
+package applet
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+
+/**
+ * What plays next, in Spotify's own order. A row moves only after Spotify has moved it. The list comes from
+ * another page than the sound, so it shows only while both name the same song.
+ */
+@Composable internal fun QueueScreen(app: App) {
+    val listed = app.site.queue
+    val playing = app.player.song
+    val same = playing != null && listed.filter { it.queueGroup.equals("Now playing", true) }.singleOrNull()?.id == playing
+    val groups = remember(listed, same) { if (same) listed.groupBy { it.queueGroup }.mapValues { keyed(it.value) } else emptyMap() }
+    // Right after a song change one page is ahead of the other for a moment.
+    val apart by produceState(false, same, playing) { value = false; if (!same) { delay(4000); value = true } }
+    val options = app.actions.options
+    val clear = options.firstOrNull { it.path == "/queue" && it.label == "Clear queue" }
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("Queue", { app.back() }, cross = true) {
+            if (clear != null && same) Link("Clear", Modifier.padding(horizontal = 12.dp)) { app.actions.choose(clear, "/queue") }
+        }
+        LazyColumn(Modifier.weight(1f), state = app.site.view("/queue").scroll, contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (groups.isEmpty()) item("wait") {
+                if (app.member && listed.isEmpty()) Waiting(app, "/queue") { RowBones(6) }
+                else if (app.member && playing == null) Empty("Nothing is playing here", "Your queue shows once something plays in this applet.")
+                else if (app.member && !apart) RowBones(6)
+                else if (app.member) Empty("This queue can’t be shown", "Spotify’s list doesn’t match what’s playing here. It may belong to another device.",
+                    action = "Open Spotify") { app.host.website() }
+                else Empty("Nothing is queued", "Log in to see what Spotify plays next.", action = "Log in") { app.host.login() }
+            }
+            for ((group, items) in groups) {
+                item("g-$group") { Label(group, Modifier.padding(start = Gutter, top = 18.dp, bottom = 6.dp), colors.muted) }
+                items(items, key = { group + it.first }, contentType = { "row" }) { (_, item) ->
+                    val here = options.filter { it.path == item.path }
+                    val now = group.equals("Now playing", true)
+                    // Spotify's queue page cannot be pressed from here, and the song alone would replace the queue.
+                    MediaRow(item.title, item.creator, glide(), item.art, explicit = item.explicit,
+                        current = now, playing = app.player.sounding, enabled = !item.unavailable,
+                        trailing = {
+                            if (!now) here.firstOrNull { it.label == "Move up" }?.let { IconButton(Icon.Up, "Move ${item.title} up", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it, "/queue") } }
+                            if (!now) here.firstOrNull { it.label == "Move down" }?.let { IconButton(Icon.Down, "Move ${item.title} down", tint = colors.muted, size = 20.dp, target = 44.dp) { app.actions.choose(it, "/queue") } }
+                        },
+                        menu = { app.menu(item, "/queue") }) { if (item.unavailable) app.open(item) else app.menu(item, "/queue") }
+                }
+            }
+            if (groups.isNotEmpty()) item("foot") { ListFoot(app, "/queue", listed.size) }
+        }
+    }
+}
+
+/** Spotify makes these. Each one is prepared here first, over whatever page is open. */
+internal fun App.create() {
+    val app = this
+    over.open("Create") {
+        if (!member) Text("Log in to make playlists. You can still search and look around.", Modifier.padding(Gutter), small())
+        MenuRow("Playlist", icon = Icon.AddToList, note = "Songs or episodes, in your order") { newPlaylist() }
+        MenuRow("Blend", icon = Icon.People, note = "A shared mix of your taste and a friend’s") { over.close(); app.open(BLEND, "Blend") }
+        MenuRow("Playlist folder", icon = Icon.Folder, note = "Keep playlists together", line = false) { newFolder() }
+    }
+}

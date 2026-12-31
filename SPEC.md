@@ -1,83 +1,120 @@
-# Spotify product specification
+# Spotify applet behavior
 
-People browse Home, Search and Library or use Create while the current item stays above navigation. Spotify's web player supplies playback. The target describes one Spotify account. Resolve how that scope fits existing isolated profiles before changing account behavior.
+Use the applet to browse Spotify, find music and spoken audio, inspect lists and prepare changes. For example, search for an album, open it, filter the songs and use a row's menu to see the credited artists. Tapping the song itself asks to play it. **Playback is off in this build.** Spotify's own page handles sign-in and every change to Spotify data.
 
-These are target behaviors. Verify site permissions, account eligibility and device support before offering an action. The [task list](TODO.md) tracks delivery and open decisions.
+The applet draws Android screens from what Spotify makes available on two pages. One reads lists, search results and details behind the screens. The other can come forward for login, the original page or a manual task. They can load at different times and disagree about sign-in. Public browsing can work while a private list remains unavailable. See the [site notes](docs/site.md) for evidence and the [work list](TODO.md) for the full screen and flow inventory.
 
-## 1. Entry and consent
+## Opening the applet
 
-Allow signed-out exploration. Use Spotify's own pages for authentication, password, plan and payment. Explain setup progress through account, library and player readiness. Ask separately for protected playback and keep browsing available after refusal. Support reconnection, logout and a clearly labeled private session that can end early.
+- On a fresh start, Welcome has a scrollable introduction, Moksha Settings and two choices at the bottom. Log in waits for Spotify to open. Look around first finishes the introduction and allows browsing. A returning profile normally skips Welcome unless its choice is still pending.
+- Log in opens Spotify's visible page. Complete authentication there and close it. The applet checks again before accepting a login. Closing early can return to Welcome. An incomplete or inconclusive login offers another attempt or the original page. A browser startup failure offers Try again and browser settings.
+- A profile number selects a separate local browser session. A valid saved selection opens directly. If the selection is missing or invalid, choose a readable profile even if only one remains. Adding one starts a separate session. Switching asks first and reopens the applet. A failed save reports the problem.
+- If stored profile information exists but none is readable, retry or confirm setting up a new profile when available. The chooser withholds Add if it finds unreadable slots. The applet attempts to preserve unreadable records before starting over. This cannot recover a lost sign-in.
+- Spotify must identify the current account before the applet shows private data. During a re-check it covers private rows, search history and drafts. Settings remains available. If the pages disagree, try again or open Spotify to resolve it. A timeout can show the unresolved message while a page is still loading. Expiry offers Log in. Losing the account clears its navigation, searches and prepared changes.
 
-## 2. Home and recent activity
+## Moving around
 
-Show six frequent destinations above the site's ordered shelves. Scroll across or open an entire shelf. Filter to music, podcasts or audiobooks. Open personal mixes, recent plays, new releases, new episodes, artist suggestions and listening activity. Find friends and follow people subject to privacy.
+Home, Search and Library each keep up to 20 open pages. Switching tabs returns to the last page in that tab. Tap the selected tab again to return to its root. At the Home or Library root, reselecting requests the top of the list. Create opens a sheet over the current page. Settings, playlist editing and Add songs hide the bottom controls. Queue hides the tabs.
 
-## 3. Item menus and recommendations
+Scroll down a page or sideways through shelves and long rows of choices. A press dims the target and can shrink it slightly. Moving into a scroll cancels the press. Tap a card to open it, or hold it for its menu. Rows also offer More where shown. Artwork can expand from the selected card as the next page moves in. Tabs fade and shift with a sliding selection mark. Reduce motion uses fades in place of page movement.
 
-Use a long press or overflow menu consistently. Let listeners like or unlike, add to a playlist or queue, exclude an item from taste calculations, start radio, navigate to artists and releases, inspect credits and share. Mark explicit or unavailable music and explain restrictions. Offer Undo for reversible changes.
+Back closes the active question, sheet, enlarged cover, player or local search before leaving its page. Tap the dim area to cancel a question or dismiss a menu. Drag a sheet down by its handle or pull past the top of its contents. A short drag can settle back. On supported Android versions a Back gesture previews the return. Cancel it to stay. At a tab root Back returns to Home, then leaves the applet. Keyboard dismissal can consume Back first.
 
-## 4. Browse, search and events
+During a session, a page can retain its scroll, filter and order. After Android recreates the applet, it restores the selected tab and eligible addresses in that tab. Public details can reopen immediately. Private addresses wait for the same account and yield to newer navigation. Draft editors and artist shelves are omitted. A Home shelf can lose its title. Do not rely on exact position or unsaved text surviving recreation.
 
-Browse categories, moods and genre collections. Show recent terms, removable history and live suggestions. Filter results across songs, artists, playlists, albums, shows, episodes, books, profiles and genres. Filter concerts by date and place. Show venue and time before opening an outside ticket seller with a clear return.
+## Home, activity and discovery
 
-## 5. Personal library
+Guest Home offers Log in. When there are no Home rows it shows Music, Podcasts, Audiobooks, New releases, Focus and Workout. Each tile submits a search. Podcasts chooses Podcasts & Shows. The others search All.
 
-Search and filter by type, creator or ownership. Allow clearing the selected filter, sorting by recent use, date added, name, creator or custom order, and switching between compact, regular and two grid sizes. Pin items, save or remove releases, shows and books, and manage nested playlist folders.
+Member Home greets the listener by time of day. The bell opens What's new and the clock opens Recently played. Up to six Home or Quick access links precede horizontal shelves. Large text can collapse pairs to single rows. Music, Podcasts and Audiobooks appear as filters when more than one kind is available. Tap a filter again to remove it. Filtering returns to the top. A playlist can mix kinds.
 
-Create playlists and Blends, invite a friend and browse Liked Songs with filters, playback and bulk actions. Put saved episodes within reach. Allow offline reading of lists and covers only. Never offer song-file downloads.
+Open a shelf heading to see its loaded cards in a grid. The shelf can change as Spotify refreshes. If it disappears, go back to Home. During a proof check the applet hides the shelf name. Recents offers filters for the available kinds. What's new offers Music and Podcasts & shows once it has rows. No rows leads to discovery or retry. The applet cannot infer a complete history, listening dates or friends' activity.
 
-## 6. Playlist ownership
+## Search and concerts
 
-Show owner, cover, visibility, track count, duration and current track. Allow play, shuffle, queue, search, manual order and sorting by track metadata. Add songs, handle duplicates, remove individually or in bulk and drag to reorder. Let owners edit metadata and artwork, change visibility, manage invitations and contributors, share, move, exclude from taste and delete. Support saving, copying and reporting another person's playlist. Revert refused edits with an explanation.
+Browse all shows topics and a concerts shortcut. Tap the field for recent terms and recently opened results. Tap a term to repeat it or an item to open it. Remove entries individually or confirm Clear. The applet keeps up to ten distinct submitted terms and twelve opened destinations in memory. Opening Spotify, stopping the applet or losing the account clears this history. A submitted term can remain in the field through a site visit.
 
-## 7. Artists and albums
+The field accepts up to 90 characters. Press the keyboard Search key to submit. Blank input and single or double dots do nothing. With no history, unsubmitted text can leave an empty area beneath the field. Only a confirmed guest with text in the field sees Suggest while I type. Turning it on asks first. Subsequent edits with at least three trimmed characters can request results after a 600 ms pause and a fresh guest check. This shows results without completing words. Signing in turns suggestions off.
 
-Offer popular tracks, discography, appearances, similar artists, biography and radio. Follow, hide, share or report an artist. Show album details, enlarged cover, track order and current playback. Allow saving, playback, sharing and advance saves for upcoming releases.
+Changing the words withdraws previous hits. Search shows placeholders while it waits. The result tabs scroll horizontally through All, Songs, Artists, Playlists, Albums, Podcasts & Shows, Episodes, Audiobooks, Profiles and Genres & moods. Changing category searches the submitted words again. All labels the first accepted hit Top result. It groups the remaining hits by kind and shows up to five distinct destinations per group, with See all where supported. Albums and Playlists use grids. Other filtered results use rows. Back out of the field to clear it and return to Browse all.
 
-## 8. Spoken audio
+| State | What happens next |
+| --- | --- |
+| Confirmed no matches | The message repeats the query and suggests changing it. A filtered miss keeps the tabs. |
+| Unreadable answer | The reader allows 15 seconds after setup. Search again retries. A second ordinary failure offers Search on Spotify. Repeating the same address can still time out. |
+| Interrupted search | The words stay. Search again requires a deliberate press. A cancelled suggestion disappears. |
+| Search on Spotify | A signed-in visitor usually types again on a blank search page unless the current page already matches. A confirmed guest can carry the query over. A changed request can cancel opening. |
+| Return after failure | The applet looks for matching live results for up to seven seconds. A mismatch keeps the failure and can show available site filters. |
+| Offline without hits | Search matches up to 20 distinct loaded titles or creators. A miss here says nothing about the full catalog. |
 
-Browse podcast collections and shows with descriptions, ratings, following, episode alerts, filtering, sorting, search, hiding and reporting. Resume episodes, mark them played and save to Your Episodes. Provide transcripts and chapter navigation when available. Browse books by author, sample locked titles, use Spotify for purchases and retain chapter progress through completion.
+Open linked genres as lists. Concerts can narrow loaded listings by text, venue and date. Type a city or venue to match the displayed venue text. Choose a date from those loaded or reset to Any date. Use the event menu to open Spotify for details and ticket availability. There is no native ticket purchase or location lookup.
 
-## 9. Player and devices
+## Item menus, sharing and website visits
 
-Expand the mini player into artwork, seek, playback, shuffle, repeat, save, lyrics, song background and Android media controls. Separate now playing, manually added items and source continuation. Support queue reordering, removal and clearing. Identify the active Connect or Cast device, adjust volume and handle transfer failure without claiming local audio.
+Tap a track or book chapter to request playback. Tap an episode row to read the episode. Its Play button makes a separate request. A marked unavailable item offers Close or Find another version, which searches Songs using the title and creator. Explicit labels depend on the page.
 
-Use 15-second skips, speed and a cancellable sleep timer for spoken audio. Show chapters, episode transcripts where available and book authors. Keep playing state accurate through ads, interruptions and remote playback.
+Hold an item or use More. The menu can show placeholders while Spotify supplies actions. It offers linked artists, show, profile or album when identified. Credits lists performers and offers the site for more. Log in to save appears for guests. A generic saved state does not identify the destination list. A missing option can mean the page supplied no usable control.
 
-## 10. Profiles and settings
+Share offers Copy link or Send with another app for supported public addresses. Android lets the person choose a recipient or cancel. Albums, tracks, artists, shows, episodes and playlists also offer Copy embed code. Profiles support links only. Copy and share failures show a message.
 
-Let people edit their public identity, preview its public appearance, inspect monthly top artists and tracks, public playlists and social connections. Support following, blocking and unblocking. Send reports to Spotify. Make preferences searchable and distinguish account changes from device settings. Offer version, updates and original-page access.
+See it on Spotify brings the website forward. The applet first requests silence and can decline to open if it cannot confirm it. Replacing a previously visited document can prompt about losing unfinished work. If the destination or account changes, the applet can stop the visit or show a generic heading. Check the visible page before acting. Android can ask about protected media when the site opens. Closing the page returns to the applet for a fresh check. Outside links use a separate browser sheet where supported. If opening fails or the browser cannot show it, copy the address.
 
-## Interaction details
+## Library and playlists
 
-Resolve the single-account product scope against existing browser profiles without exposing another listener's library.
+Guests can open public artist, album, show, episode and author details, genres and concert listings. Other lists, including individual playlists and profiles, offer login or the original site. Signed-out Library offers Log in or Look around first, which opens Search. A verified library adds Liked Songs and Your Episodes when missing from the unfiltered loaded list. Search within Library focuses a local field. It matches titles, creators and albums. A miss offers a full Spotify search. Clearing filters recovers hidden rows. A library with no readable rows offers a new playlist, podcasts or retry.
 
-Let people hold items or use the menu to start artist radio, queue a release, add it to a playlist, remove a recent item or share. Show the shared song and taste match for a daily Blend.
+Filter by available kinds and narrow playlists to By you or By others. Choose Compact list, List, Small grid or Large grid. Sort in Spotify's order or alphabetically, by creator, album, date, length or release year where the data permits. Latest date uses the displayed date. It need not be the date added. List tools operate on loaded rows only.
 
-Keep the current row visible in album and playlist views. Support enlarged artwork, search within collections and artist, album, title, date or duration ordering where applicable.
+Open a playlist, folder, saved collection or profile to see available artwork, owner, metadata and rows. Search and sort within the list. A playlist footer uses the total when known and otherwise reports loaded rows. Opening search in a playlist clears the kind filter and hides sorting. Back closes the field and returns to the top. A failed search in an owned playlist offers Add songs. A missing playlist can be private, removed or unreadable. Retry or inspect the original page.
 
-Confirm wider changes such as making a playlist public, deleting folders, removing duplicates, clearing the queue or signing out. Offer Undo on reversible edits.
+An identified empty playlist offers discovery. An empty folder offers creation. A verified empty Your Episodes offers Find podcasts. Liked Songs uses "No songs to show yet" when the applet cannot read songs. A zero on a header can belong to the previous page. Select several toggles up to 20 distinct paths and offers actions common to the selection. Back clears selection. Changes still require Spotify. For duplicates, choose the exact copy there.
 
-## Preferences and storage
+### Create and edit
 
-Set language, autoplay, crossfade and duration, podcast silence skipping, moving covers and interruption behavior.
+- Create offers Playlist, Blend and Playlist folder. Guests see a sign-in reminder. Preparing a library change requires sign-in. Enter a name for a playlist or folder, or read how to invite someone to a Blend. Spotify can create a playlist immediately on its own Create command.
+- An owned playlist offers Edit details, Add songs, Move to folder, Invite others and Delete. Edit details requires a name and accepts an optional description up to 300 characters. Leaving the description blank keeps the existing one. Cover changes and reordering stay on Spotify.
+- Add songs searches for tracks or episodes and can show loaded recent and liked items. Pick or remove up to 20, check existing membership and distinguish identical names by address. Leaving can discard search results while keeping picks. Search again to restore the results.
+- Choose a loaded folder or prepare a new one. Folders offer rename and a deletion question with a count when available. Check duplicate names and the fate of contained playlists on the site. Liked Songs can guide copying into a new playlist.
+- Next shows instructions and copyable values where applicable. Check the account, open Spotify and complete the steps yourself. Saving, liking, pinning, following, changing roles or visibility, hiding, taste exclusions and removing items all follow this rule. A draft is local to the session. A pending change warning offers review without repeating the action.
 
-Set listening visibility, recent artists, default playlist privacy, blocked people, explicit content, hidden artists and taste exclusions.
+## Artists and albums
 
-Choose quality by network, normalization and volume level. Provide local equalizer presets, six adjustable bands and reset only where supported.
+Artists can show monthly listeners, Popular, play counts, releases, biography and outside links. Popular starts with up to five songs. Expand or collapse popular tracks and longer text. Filter labelled releases by Albums, Singles and EPs or Compilations. Discography opens a separate page with its own sort and layout. Fans also like and Appears on open their own loaded shelves. Back returns through the artist. An empty artist offers the original page.
 
-Configure compact layout, play counts, screen wake during lyrics, motion and text size. Manage artist, podcast, playlist and concert notifications and lock-screen controls.
+Album headers can show artwork, linked artist, song count and total duration when all lengths are known. A partial list reports the first loaded songs. Tap the cover for a full-size view with Close and Back. Find in this album matches song or artist. Choose track order, title, artist or length. Clear a failed filter. Each credited artist can have a separate menu entry. More by links below the tracks can also open the artist. A current-song jump requires an unambiguous match in a complete album and clears a filter that hides the match when you choose the jump.
 
-Show storage used by lists and covers. Confirm clearing and report the resulting space.
+Public detail pages show known information while loading. Failure offers Try again and See it on Spotify. Some failures offer Spotify's other layout. This choice applies to details only.
 
-## Recovery and decisions
+## Podcasts, episodes and books
 
-Distinguish loading and failed Home, Library, album and search views, offline results, ticket failures, session expiry and incompatible site changes.
+Open a show for its artwork, description, links, rating and episodes when supplied. About expands the description. A visible rating opens a star choice and instructions to finish on Spotify. Filter loaded episode titles, sort alphabetically or reverse site order with Oldest first. An unplayed option appears when the reader can distinguish rows by duration. Load more episodes requests another group. If nothing arrives, retry or use Spotify.
 
-Explain denied or unsupported protected audio, unavailable tracks, player startup failures, remote timeouts, lyrics limits and missing playlists. Confirm signed-in menus and consequential actions with controlled data.
+Episode detail separates Description, Chapters and Transcript. A missing description or unreadable transcript gets its own message. Search the loaded transcript by text. The reader accepts up to 48 timed lines and 100 chapter links within a shared size budget. Choosing a time asks before opening that moment on Spotify while native seeking is disabled. Check transcript and comments on the site when needed.
 
-Verify the proposed four pins, seven-day invitations, 90-day playlist recovery, six-hour private sessions and monthly lyrics allowance.
+Books can link to authors and an author can list books. Search within loaded books or chapters. The reader accepts up to 32 books or 100 linked chapters per page. Available progress can identify a chapter to Continue. A sample or preview points to Spotify for access options. Spotify manages purchases and progress. A chapter tap still takes the disabled playback path.
 
-Reconcile equalizer state, timer cancellation, taste exclusions versus hidden artists, event date versus place, empty likes guidance, edit selection and errors, storage return and mini-player persistence.
+## Player, queue and devices
 
-Define signed-out Library and Create, routes to followers and alert consent, removal of likes, follow prompts and unpinning across item types.
+The normal response to Play is "Playing is off in this version, so nothing was started". This also precedes the guest login prompt. Native starts, transport commands and unmute are disabled. A visible website can have its own player. A moving timeline can describe another device. No screen proves local speaker output.
+
+The small bar can stay hidden before a site visit. Without a readable item it can point back to Spotify or describe uncertain output. With a current item it shows title, artwork and progress. Tap or drag it up to expand. Drag down or use Back to collapse. The device sheet explains the detected output or connection problem and leaves device selection and volume to Spotify. Queue needs a matching current item. Its waiting, inactive, unavailable and empty states differ. After a short wait a mismatch offers the site instead. A readable queue groups the current item, manual entries and continuation where Spotify identifies them. Tap a queue row for its menu. Move and Clear depend on the available controls and remain manual.
+
+The player design includes pause, previous and next, shuffle, repeat, time preview by tap or drag, spoken skips and speed choices. These controls cannot operate transport in this build. The sleep timer sheet offers 5, 10, 15, 30, 45 or 60 minutes and an item end when known. A running timer offers Turn off. Undo cancels a new timer. Stopping the applet cancels it too. A timer setting does not enable playback.
+
+The protected audio explanation, uncertain-start review, Stop overlay and automatic cutoff belong to the disabled start path. In that path, Not now keeps playback off. Opening the site for Android's question returns to a new Play request. An uncertain start asks the listener to check their devices and never automatically repeats the press. Future playback needs a new deliberate request, a verified account, the exact item and confirmed local output. Lyrics, automatic continuation, remote control and Android media controls remain open work.
+
+## Profiles, settings and storage
+
+Your account lists numbered profiles, current sign-in state, profile switching and Settings. Members can open their profile when identified, What's new, Recently played or Find people. Find people focuses Search in Profiles. Profile pages can show public playlists, Followers and Following. Prepare a display name on your own profile. Other profiles can offer Follow, Block or Report through Spotify.
+
+Search Settings by name or section. Clearing the field restores the groups and member Log out. Confirming Log out opens Spotify, where the person completes it.
+
+- **This applet** includes Moksha theme or Classic dark, Smaller through Largest text with System size, compact library, reduced motion, artist play counts, sleep timer and a mute preference where supported. Turning off that preference cannot enable sound.
+- **On Spotify** includes Profile and account, Privacy and social, Notifications and a private session switch when detected. A private session notice offers End through Spotify. Prepare language, moving covers, streaming quality, even volume and explicit content choices locally. Next explains what to set there. Equalizer and Volume level lead to Audio quality guidance. Blocked people leads to Privacy and social.
+- **On this phone** includes Storage, Moksha Settings and About. Confirm clearing cached covers to see freed bytes. Clear recent searches separately. The count includes both terms and opened results. Lists live in memory and the applet stores no songs. Moksha Settings manages browser choice and developer tools. About shows the installed version or a development label and opens the original site.
+
+## Connection and recovery
+
+A notice can offer cookie choices, an offer, login, review, retry or restart. A connection failure on the hidden page produces an animated row with Try again. Offline views can retain previously loaded rows while ownership holds. An offline retry waits for connectivity. On reconnect the applet checks which page is still requested before retrying. A second failure can require another tap.
+
+Home can fail even with a connection. Try again requests a fresh load. Search and Library can remain usable. If the lists page closes or stops updating, restart can reopen it. A player page can fail independently. Recovery time depends on Spotify, browser startup and account proof.

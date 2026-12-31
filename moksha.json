@@ -15,7 +15,7 @@
     },
     {
       "id": "browse",
-      "startUrl": "https://open.spotify.com/search",
+      "startUrl": "https://open.spotify.com/",
       "lazy": true
     }
   ],
@@ -27,8 +27,26 @@
     "diagnostics"
   ],
   "feeds": {
+    "guestHome": { "context": "main" },
+    "signedOut": { "context": "main" },
+    "signedOutLists": { "context": "browse" },
     "collection": {
+      "context": "browse",
+      "cache": "private",
+      "accountReader": "currentOwner"
+    },
+    "library": {
+      "context": "browse",
+      "cache": "private",
+      "accountReader": "currentOwner"
+    },
+    "currentTrack": {
       "context": "main",
+      "cache": "private",
+      "accountReader": "currentOwner"
+    },
+    "itemActions": {
+      "context": "browse",
       "cache": "private",
       "accountReader": "currentOwner"
     },
@@ -36,6 +54,12 @@
       "context": "main",
       "fields": {
         "album": "string"
+      }
+    },
+    "returnedDetails": {
+      "context": "main",
+      "fields": {
+        "payload": "string"
       }
     },
     "returnedAlbums": {
@@ -51,7 +75,20 @@
       }
     }
   },
-  "commands": {},
+  "commands": {
+    "changeItem": {
+      "context": "browse",
+      "actionClass": "once",
+      "accountReader": "currentOwner",
+      "evidenceReader": "changeResult"
+    },
+    "startPlaying": {
+      "context": "main",
+      "actionClass": "once",
+      "accountReader": "currentOwner",
+      "evidenceReader": "startResult"
+    }
+  },
   "services": [],
   "classification": "memory"
 }

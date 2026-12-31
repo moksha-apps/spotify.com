@@ -4,7 +4,37 @@ Problem ID: spotify-android
 Problem: Build a Spotify Android client on Moksha
 Spirit animal: 🐋 Whale
 
-## Observation boundary
+## How the current reader uses Spotify
+
+These observations describe specific layouts. Spotify can show controls that the applet cannot identify or operate. The [product spec](../SPEC.md) describes what a person can do now. The [work list](../TODO.md) records missing evidence.
+
+### Account and list ownership
+
+The [account reader](../account.ts) can open the wide layout's account menu behind the applet. It looks for one visible menu with a logout marker and a single visible Profile link on the Spotify origin. It checks the original account button, label and document again. The label alone cannot establish identity.
+
+The phone layout can instead expose Home, the settings button and a menu. The reader looks for Profile and Log out together in the same menu it opened, follows Profile and checks the resulting user route. It tries to undo only its own navigation. **Log out does not identify the account.** Neither a public profile, a playlist creator nor the absence of a login button is sufficient. A page with no conflicting signal can still lack a named owner.
+
+The [session code](../src/main/java/applet/Site.kt) tracks both pages, rechecks ownership and hides private lists on disagreement. A sign-in offer can appear briefly while Spotify loads. A short notice in place of the page can mean a load failure. Neither establishes who is signed in.
+
+### Search evidence
+
+On an observed category change, Spotify kept ten category links, moved the selected chip and changed the address. On an earlier build a first search succeeded while later searches with other words timed out. Reuse of result elements is one possible explanation. The phone check did not establish that cause.
+
+The [search reader](../search.ts) compares the address, visible input and category evidence. During a change it remembers earlier elements and destinations. Hiding one old link cannot release an unchanged neighbor. Legitimate overlap can be withheld, and replacing every element can admit stale content. An unchanged empty heading can also leave a search unread. See [the current phone run](verification.md#current-dev-build) for the narrower result actually observed.
+
+### Empty lists and changes
+
+The [collection reader](../collection.ts) distinguishes a playlist's own track list from recommendations. It checks the playlist identity and empty-list suggestions. Your Episodes has a separate podcast discovery link. Liked Songs has no verified empty signal. A transient zero can belong to a previous page. The applet does not infer an empty collection from that number.
+
+The [page action reader](../actions.ts) and [Android action handler](../src/main/java/applet/Actions.kt) permit no Spotify writes. The website can display a playlist title without a unique destination or a save notice without naming the item. Observing a control, delivering a press and attributing a result to that exact occurrence are separate checks. A listener on one document cannot protect a replacement document.
+
+### Idle output on the phone
+
+On the earlier idle Home check at `44ece64`, the narrow page had no main region, rows, labelled Play or visible media element. The wide page showed a disabled volume input and a disabled Pause button. Connect to a device was enabled. Card play controls were hidden until hover. This check covered neither an open album nor a playlist or track page. A neutral Connect button gives no assurance of local output. A named output or picker can still escape the current scan inside main content.
+
+## Earlier website observations
+
+The following sections record desktop and mobile layouts from earlier investigations. Instructions about reading the site describe the layout under observation. They do not enable transport, account changes or older navigation in this build.
 
 These are observations from a signed-in desktop web player. Repeat them on Android before relying on selectors, playback rights or layout. The tab disappeared twice during Home filter changes. Reopening the player restored the signed-in session. No account changes were needed. A control's presence says nothing about entitlement or success.
 
@@ -23,7 +53,7 @@ These are observations from a signed-in desktop web player. Repeat them on Andro
 
 The player exposed shuffle, previous, pause, next, repeat, queue, Connect, mute and full screen. A pause label appeared even with a zero-length timeline and an empty queue offering Find something to play. Require item identity and playback progress before claiming success. The volume range ran from zero to one. Another range resized the library. Never select by range index. Connect reported no other devices. Keep local and remote state distinct.
 
-Still to trace with suitable access: signed-out and restricted playback, ads, timed lyrics, queue edits and history, device transfer, chapter seeking, audiobook previews and locked chapters, saved albums, library filters, notification detail, account switching, and owned playlist creation, editing, folders and collaborator permissions. Use synthetic playlists only. Stop before sending invitations or making purchases. No background, hardware or playback behavior follows from these desktop observations.
+The first desktop check left restricted playback, ads, timed lyrics, queue edits, transfers, chapter seeking, book access, notifications and collaborator permissions unverified. Use synthetic playlists only. Stop before sending invitations or making purchases. No background, hardware or playback behavior follows from these desktop observations.
 
 ## Library and history follow-up
 
@@ -33,7 +63,7 @@ Opening the Liked Songs collection directly worked. Its grid had Title, Album, D
 
 Create then Playlist immediately created an empty list with an automatic name. The empty page exposed Choose photo, Name & details, Add and a song or episode search limited to 80 characters. Editing exposed a name field, optional description, photo actions and a privacy toggle. Choosing private changed the toggle to Make public. Save opened a second confirmation with Cancel and Make private. Only after that confirmation did the header and menu reflect the new name and private state. Re-read both before reporting success. Do not replay Create on timeout.
 
-The private owner's menu included Edit details, Delete, Make public, Invite collaborators, taste exclusion, Move to folder, Share and desktop handoff. Move to folder opened a second menu with Create folder. No invitation sent, no folders created and no deletion attempted. Playlist track edits remain unverified.
+The private owner's menu included Edit details, Delete, Make public, Invite collaborators, taste exclusion, Move to folder, Share and desktop handoff. Move to folder opened a second menu with Create folder. No invitation sent, no folders created and no deletion attempted. The separate duplicate-entry check below covers only the observed desktop list.
 
 Browse then Audiobooks led to a genre hub with releases, editorial playlists, author links and recommendations. A book used the same show route as a podcast. Check cover and chapter controls before choosing the layout. The detail offered Save, Download, description expansion, a trailer button, ratings and recommendations. Main and chapter controls reported unavailable independently of the trailer. Load more chapters increased the number of play controls from seven to thirteen. A chapter is not playable merely because it has a button. An author page showed Follow, Audiobooks, About and per-book save, download and link controls.
 
@@ -41,7 +71,7 @@ Browse then Audiobooks led to a genre hub with releases, editorial playlists, au
 
 A second album confirmed the desktop album page marker and entity header. Use the header's h1 and creator link. The track list included a grid header at row index one. Read the visible number cell when numeric. A grid position can include disc separators. One track listed four artist links. Read its internal track link separately, then its artist links and final time cell. Preserve repeated recordings as separate rows. Verify a separate layout before applying this rule to phones.
 
-The first Compose reader shows up to 50 currently mounted tracks after leaving a visible album. It omits duration when the final cell contains something other than a timestamp. It cannot establish completeness for a virtualized album. An absent grid supplies no list. No automatic navigation or media request occurs.
+The first Compose reader showed up to 50 mounted tracks after leaving a visible album. It omitted duration when the final cell contained something other than a timestamp. This check could not establish completeness for a virtualized album.
 
 ## Editing duplicate playlist entries on desktop
 
@@ -65,12 +95,8 @@ In the signed-in desktop web player, a public show search linked to a /show/ add
 
 On Samsung b42941e the show address and heading matched but the adapter reported links outside the verified list. Never use arbitrary episode links from elsewhere on a show page. Only accept individual title elements. Whole cards can include private listening progress. No website progress labels belong in the public result.
 
-In the subsequent signed-in desktop Home check, user-widget-link was a visible button with an expansion state and label. It neither contained nor sat inside a profile anchor. Its label is not a stable owner identifier. The private collection must remain unavailable unless the page supplies independent account proof.
+In the subsequent signed-in desktop Home check, user-widget-link was a visible button with an expansion state and label. It neither contained nor sat inside a profile anchor. Its label is not a stable owner identifier. The applet needs independent account proof before displaying private rows.
 
 The direct mobile show on 2bf972f then reached a bounded list but could not confirm an episode title in the permitted markup. Use a desktop layout for reading titles only when the show address and heading were confirmed and the mobile list structure failed. Do not change the player, protected media options, owner proof or service entitlements to try a layout.
 
-On 1159564 a direct track query reached the matching search input but no validated rows. Switching to Albums kept the words and populated releases, including Kind of Blue. Matching by style alone would confuse songs and albums. An in-page return needs a song label, track-specific marker or matching direct track link in addition to the route, query and fresh row checks.
-
-## Current-page collection
-
-After visiting Spotify, choose Home & Library from this page. Read at most 100 loaded links. Only a unique visible profile link inside Spotify’s account widget can establish ownership. Exclude company navigation, hidden items, overlays, unrelated hosts and unrecognized destinations. A playlist creator cannot identify the signed-in account. The current page can include recommendations. Do not infer that an item was saved or that the list is complete. Mobile widget availability, account loss, rapid return and filtered lists need phone evidence.
+On 1159564 a direct track query reached the matching search input but no validated rows. Switching to Albums kept the words and populated releases, including the expected album. Matching by style alone would confuse songs and albums. An in-page return needs a song label, track-specific marker or matching direct track link in addition to the route, query and fresh row checks.
